@@ -1,0 +1,319 @@
+{
+  "$defs": {
+    "Approval": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "approved",
+            "draft",
+            "demo_unapproved"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "approved_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Approved By"
+        },
+        "approved_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Approved At"
+        },
+        "document_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Document Ref"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "Approval",
+      "type": "object"
+    },
+    "DeviceSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "device_type": {
+          "title": "Device Type",
+          "type": "string"
+        },
+        "type_marking": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Printed type text expected on the device, if verifiable",
+          "title": "Type Marking"
+        },
+        "device_id_label": {
+          "description": "Exact printed device identification label",
+          "title": "Device Id Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "device_type",
+        "device_id_label"
+      ],
+      "title": "DeviceSpec",
+      "type": "object"
+    },
+    "Normalization": {
+      "additionalProperties": false,
+      "description": "Explicit, reference-controlled normalization applied identically to expected and detected text.\nNo character substitutions (e.g. O->0) are ever performed.",
+      "properties": {
+        "unicode_nfkc": {
+          "default": true,
+          "title": "Unicode Nfkc",
+          "type": "boolean"
+        },
+        "whitespace": {
+          "default": "remove_all",
+          "enum": [
+            "remove_all",
+            "trim",
+            "keep"
+          ],
+          "title": "Whitespace",
+          "type": "string"
+        },
+        "case_sensitive": {
+          "default": true,
+          "title": "Case Sensitive",
+          "type": "boolean"
+        },
+        "unify_dashes": {
+          "default": true,
+          "title": "Unify Dashes",
+          "type": "boolean"
+        }
+      },
+      "title": "Normalization",
+      "type": "object"
+    },
+    "Position": {
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "description": "1-based physical position in the row reading order",
+          "minimum": 1,
+          "title": "Position",
+          "type": "integer"
+        },
+        "terminal_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Explicit terminal identity; null if not specified",
+          "title": "Terminal Id"
+        },
+        "expected_ferrule": {
+          "title": "Expected Ferrule",
+          "type": "string"
+        }
+      },
+      "required": [
+        "position",
+        "expected_ferrule"
+      ],
+      "title": "Position",
+      "type": "object"
+    },
+    "Row": {
+      "additionalProperties": false,
+      "properties": {
+        "row_id": {
+          "title": "Row Id",
+          "type": "string"
+        },
+        "roi_type": {
+          "enum": [
+            "upper_terminal_row",
+            "lower_terminal_row"
+          ],
+          "title": "Roi Type",
+          "type": "string"
+        },
+        "reading_order": {
+          "enum": [
+            "left_to_right",
+            "right_to_left"
+          ],
+          "title": "Reading Order",
+          "type": "string"
+        },
+        "terminal_identity_basis": {
+          "enum": [
+            "terminal_marking",
+            "none"
+          ],
+          "title": "Terminal Identity Basis",
+          "type": "string"
+        },
+        "expected_orientation": {
+          "anyOf": [
+            {
+              "enum": [
+                "UPRIGHT",
+                "ROTATED_90",
+                "ROTATED_180",
+                "ROTATED_270"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Orientation"
+        },
+        "required_checks": {
+          "items": {
+            "enum": [
+              "ferrule_label",
+              "terminal_assignment",
+              "sequence",
+              "orientation"
+            ],
+            "type": "string"
+          },
+          "title": "Required Checks",
+          "type": "array"
+        },
+        "positions": {
+          "items": {
+            "$ref": "#/$defs/Position"
+          },
+          "minItems": 1,
+          "title": "Positions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "row_id",
+        "roi_type",
+        "reading_order",
+        "terminal_identity_basis",
+        "required_checks",
+        "positions"
+      ],
+      "title": "Row",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "panelsight.reference.v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "reference_id": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Reference Id",
+      "type": "string"
+    },
+    "revision": {
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Revision",
+      "type": "string"
+    },
+    "title": {
+      "default": "",
+      "title": "Title",
+      "type": "string"
+    },
+    "approval": {
+      "$ref": "#/$defs/Approval"
+    },
+    "device": {
+      "$ref": "#/$defs/DeviceSpec"
+    },
+    "normalization": {
+      "$ref": "#/$defs/Normalization"
+    },
+    "rows": {
+      "items": {
+        "$ref": "#/$defs/Row"
+      },
+      "minItems": 1,
+      "title": "Rows",
+      "type": "array"
+    },
+    "required_coverage": {
+      "items": {
+        "enum": [
+          "device",
+          "device_id",
+          "upper_terminal_row",
+          "lower_terminal_row"
+        ],
+        "type": "string"
+      },
+      "title": "Required Coverage",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "reference_id",
+    "revision",
+    "approval",
+    "device",
+    "rows",
+    "required_coverage"
+  ],
+  "title": "GoldenReference",
+  "type": "object"
+}
