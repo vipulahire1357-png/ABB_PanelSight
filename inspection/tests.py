@@ -5,26 +5,21 @@ from django.test import TestCase,override_settings
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
-from .models import Project,GoldenReference,Inspection,ReferenceGenerationJob
-from .engine import evaluate,reference_hash,validate_observations,parse_roi
-class EngineTests(TestCase):
- def setUp(self):
-  self.ref={'device_id':'BAR1','device_type':'VMR','terminals':[{'terminal_id':'L1','expected_ferrule':'-BAR1-L1','side':'upper'}]}
-  self.obs={'coverage_complete':True,'detections':[{'type':'device_id_label','text':'BAR1','bbox_xyxy_px':[1,1,50,20],'terminal_id':'','confidence':1.0},{'type':'ferrule','text':'-BAR1-L1','bbox_xyxy_px':[1,30,70,60],'terminal_id':'L1','confidence':1.0}]}
- def test_matching(self):self.assertEqual(evaluate(self.ref,self.obs)[0],'PASS')
- def test_wrong_ferrule(self):
-  self.obs['detections'][1]['text']='WRONG';self.assertEqual(evaluate(self.ref,self.obs)[0],'FAIL')
- def test_incomplete(self):
-  self.obs['coverage_complete']=False;self.assertEqual(evaluate(self.ref,self.obs)[0],'REVIEW')
- def test_unknown_terminal_review(self):
-  self.obs['detections'][1]['terminal_id']='';self.assertEqual(evaluate(self.ref,self.obs)[0],'REVIEW')
- def test_missing_id_review(self):
-  self.obs['detections']=self.obs['detections'][1:];self.assertEqual(evaluate(self.ref,self.obs)[0],'REVIEW')
- def test_roi_reject(self):
+from .models import Project,GoldenReference,Inspection,ReferenceGenerationJob,InspectionSession,InspectionSessionRequirement
+from .engine import parse_roi
+from .sessions import session_summary
+from panelsight.domain.observation import ObservationDocument
+
+class BoundaryTests(TestCase):
+ def test_roi_rejects_inverted_coordinates(self):
   with self.assertRaises(ValueError):parse_roi('[100,1,90,5]',200,200)
- def test_schema_reject(self):
-  with self.assertRaises(ValueError):validate_observations({'detections':[{'type':'ferrule','text':'X','bbox_xyxy_px':[2,2,2,3]}]},100,100)
- def test_reference_hash_stable(self):self.assertEqual(reference_hash(self.ref),reference_hash(dict(reversed(list(self.ref.items())))))
+ def test_canonical_observation_rejects_object_outside_image(self):
+  data={'engine_version':'test','extraction_id':'x','created_at':'2026-01-01T00:00:00Z','completed_at':'2026-01-01T00:00:01Z',
+   'images':[{'image_id':'image_001','file_name':'panel.png','sha256':'0'*64,'width_px':100,'height_px':100}],
+   'rois':[{'roi_id':'roi_001','image_id':'image_001','roi_type':'general','bbox_xyxy_px':[0,0,100,100]}],
+   'objects':[{'object_id':'object_001','candidate_id':'c1','image_id':'image_001','object_class':'ferrule','ocr_text':'-A1','status':'READABLE','bbox_xyxy_px':[90,90,120,99]}],
+   'provider':'mock','model':'test'}
+  with self.assertRaises(ValueError):ObservationDocument.model_validate(data)
 class PortalTests(TestCase):
  def setUp(self):
   self.user=get_user_model().objects.create_user('quality',password='Password123!',is_staff=True)
@@ -60,8 +55,10 @@ class PortalTests(TestCase):
  def test_reference_upload_enqueues_without_running_inference_in_request(self):
   source=Path(__file__).resolve().parent.parent/'sample_images'/'panel_pass.png'
   upload=SimpleUploadedFile('reference.png',source.read_bytes(),content_type='image/png')
+  from PIL import Image
+  with Image.open(source) as image:roi=json.dumps([0,0,image.width,image.height])
   with TemporaryDirectory() as media,override_settings(MEDIA_ROOT=media):
-   response=self.client.post(reverse('generate_reference'),{'project':self.project.pk,'device_type':'Contactor','device_id':'Q1','images':[upload]})
+   response=self.client.post(reverse('generate_reference'),{'project':self.project.pk,'device_type':'Contactor','device_id':'Q1','image':upload,'roi_json':roi,'submission_key':'test-reference-001'})
    self.assertEqual(response.status_code,302)
    self.assertIn('/references/jobs/',response.url)
    job=ReferenceGenerationJob.objects.get(device_id='Q1')
@@ -73,7 +70,16 @@ class PortalTests(TestCase):
   source=Path(__file__).resolve().parent.parent/'sample_images'/'panel_pass.png'
   upload=SimpleUploadedFile('inspect.png',source.read_bytes(),content_type='image/png')
   with TemporaryDirectory() as media,override_settings(MEDIA_ROOT=media):
-   response=self.client.post(reverse('inspect'),{'project':self.project.pk,'reference':reference.pk,'image':upload,'roi_json':'','notes':''})
+   response=self.client.post(reverse('inspect'),{'project':self.project.pk,'reference':reference.pk,'image':upload,'roi_json':'','notes':'','submission_key':'test-inspection-001'})
    self.assertEqual(response.status_code,302)
    inspection=Inspection.objects.get(project=self.project,reference=reference)
    self.assertEqual(inspection.verdict,Inspection.Verdict.PENDING)
+ def test_session_aggregate_tracks_required_device_references(self):
+  self.client.post(reverse('create_reference'),{'project':self.project.pk,'device_type':'VMR','device_id':'BAR1','reading_order':'left_to_right','terminals':'L1 | -BAR1-L1 | upper','approval':'on'})
+  reference=GoldenReference.objects.get(project=self.project,device_id='BAR1')
+  session=InspectionSession.objects.create(project=self.project,operator=self.user)
+  requirement=InspectionSessionRequirement.objects.create(session=session,reference=reference)
+  summary=session_summary(session)
+  self.assertEqual(summary['required_count'],1)
+  self.assertEqual(summary['pending_count'],1)
+  self.assertEqual(summary['devices'][0]['requirement'],requirement)

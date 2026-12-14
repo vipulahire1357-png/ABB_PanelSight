@@ -1,20 +1,24 @@
-# Production readiness blockers and transparent validation statement
+# Production readiness and validation status
 
-PanelSight now includes a Django image-generated reference draft and staff review workflow over the existing Python engine. Main blockers:
+The workspace now contains a unified reference-free observation engine, reviewed Golden Reference workflow, confirmed ROI upload, multi-device inspection sessions and project-scoped evidence exports. Those code paths still require runtime validation before operational acceptance.
 
-1. Merge actual generated ZIP engine with web orchestration; preserve existing crop-level concurrency, caching, strict native Gemini schemas and Set-of-Mark overlays.
-2. Verify actual Abby gateway request schema, model ID and response fields with authorized test data.
-3. The existing Gemini adapter uses `google-genai`'s supported but legacy `generateContent` interface. Current Google documentation recommends the Interactions API for new integrations; migrate only after validating SDK version, image input, structured-output schema, thinking settings, caching and stateless data-retention behavior.
-4. Add per-job cancellation and detailed stage progress. A persistent SQLite-backed worker now runs generation/inspection outside web requests, polls for jobs, and requeues stale work after restart; worker recovery still needs runtime validation.
-5. Add project-level ownership and least-privilege roles beyond the current authenticated/staff distinction.
-6. Independent engineering approval is still needed; staff who create a draft can approve it, and a free-text drawing reference is not a controlled signature.
-7. Verify terminal assignment and completeness using a calibrated visual workflow; high confidence alone is not sufficient proof. The first-pass AI may hallucinate terminal associations.
-8. Build labeled real-world validation data; measure false PASS, mismatch recall, OCR accuracy, and review rate. No metrics should be asserted without measurement.
-9. Port inspection execution to hardened WSGI + HTTPS, media access policy, malware/file inspection, retention and failure recovery.
-10. Run fresh Windows 10/11 installation and GUI acceptance tests. This workspace's `.venv` points to a Python 3.11 executable that is no longer available, so Django runtime tests and migration checks could not be executed here.
+## Validation still required
 
-## Implementation status
+1. Restore the Python 3.11 installation referenced by `.venv\pyvenv.cfg`, then run Django system checks, migration checks and the test suite. This workspace could not run them because the configured base executable is missing.
+2. Apply migration `0005_sessions_and_observation_artifacts` to a backed-up development database and verify existing users, references, inspections, media and evidence remain intact.
+3. Verify the Abby gateway request/response schema, approved model ID, image format, structured output and timeouts using authorized test data. Validate Gemini separately only if its use is approved.
+4. Exercise the worker's process supervision, interruption recovery, concurrent submissions, idempotency and archive handling on the supported Windows setup.
+5. Add project-level ownership and least-privilege roles beyond the current authenticated/staff checks. Draft creators can currently approve their own reference draft if they have staff access.
+6. Establish controlled drawing approval and independent engineering sign-off. A text drawing reference and staff identity are audit metadata, not a qualified electronic signature.
+7. Build labeled, representative field data and measure false-pass rate, mismatch recall, OCR accuracy and review rate. Do not claim performance without those measurements.
+8. Complete production deployment review for HTTPS, reverse proxy/static/media protection, malware scanning, retention, backups, worker supervision and incident handling.
 
-Implemented: image upload and blind extraction through the shared ROI/crop/Set-of-Mark pipeline; draft observation review; staff-only correction and approval; reference revisions; ABB-first transient failover configuration; DB migration and upload safety checks; existing inspection history and evidence features remain in place.
+## Current functional boundaries
 
-Not verified: Django runtime, migration application, Windows launch, live Abby/Gemini, and production quality KPIs. ROI drawing, image rotation/editing, per-crop mixed-provider provenance, disagreement UI and per-job cancellation remain unimplemented. This is **not a production-accepted release**.
+- A user confirms one image crop per reference draft and one image crop per device inspection. Multi-image disagreement resolution and on-screen image rotation controls are not implemented.
+- Terminal labels remain unverified unless a staff reviewer explicitly confirms the visible connection. The system does not infer a physical wire connection from proximity.
+- Session aggregate PASS means all configured visual checks passed; it is not an electrical safety certification or release authorization.
+- Mock mode is simulated and must not be used for actual inspection decisions.
+- Django checks, migrations and tests have not been executed in this environment because `.venv` points to a Python 3.11 executable that is absent.
+
+This code is not a production-accepted release until site-specific validation and review are complete.

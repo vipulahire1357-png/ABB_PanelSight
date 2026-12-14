@@ -24,11 +24,12 @@ The web application stores projects, references, inspections and job state in SQ
 ## Features
 
 - Authenticated Django portal for project setup, reference management, image inspection, results and history.
-- Golden Reference drafts generated from uploaded images, with staff review, correction, explicit approval and revision history.
+- Golden Reference drafts extracted from a staff-confirmed device crop without using a placeholder or expected reference; staff review, correction, explicit approval and immutable revision history.
 - Persistent reference-generation and inspection jobs. Requests save work and return without waiting for AI inference.
 - One local development startup command. Django supervises the background worker when `runserver` starts in debug mode.
 - A shared image pipeline with ROI preparation, image-quality checks, Set-of-Mark overlays, structured provider output and deterministic reference comparison.
 - Findings with evidence boxes, review history, image annotations, JSON evidence and ZIP exports.
+- Project-first inspection sessions with required device progress, aggregate status, a browser evidence explorer and complete session ZIP/JSON reports.
 - Abby-first provider selection and a separately configured, authorization-gated Gemini fallback.
 - Local demonstration and automated tests that can use the mock provider without making external API calls.
 
@@ -113,13 +114,12 @@ Worker startup is limited to local debug `runserver`. It is not triggered by app
 ## Application workflow
 
 1. **Create a project.** Enter a project code, name and optional panel ID. Project administration requires a staff account.
-2. **Register a reference.** Enter a device type and ID, then upload one or more clear JPEG, PNG or WEBP images. Uploads are checked for type, size, dimensions and decodability.
-3. **Generate a draft.** The job is persisted and processed by the local worker. Draft observations are not treated as approved expectations.
-4. **Review the draft.** A staff reviewer corrects the observed label text and terminal assignment, records which links are verified and adds notes where needed.
-5. **Approve the reference.** Approval requires explicit staff action and at least one unique, confirmed ferrule-to-terminal assignment. New revisions preserve the prior reference record; existing inspections retain their reference snapshot.
-6. **Prepare an inspection.** Select a project and approved Golden Reference, upload an image and optionally specify a region of interest.
-7. **Review the result.** The inspection is queued and processed asynchronously. Review the verdict, findings, annotations and evidence. Unclear, missing or ambiguous evidence should remain under review rather than being assumed correct.
-8. **Use history and export.** Search inspection history and download JSON or ZIP evidence after processing completes.
+2. **Prepare a reference draft.** Select a project and device class, upload one JPEG, PNG or WEBP image, then draw and confirm a crop around the device. The request stores the image and crop; extraction runs only in the worker and does not compare against a Golden Reference.
+3. **Review and approve.** A staff reviewer corrects candidate text, confirms visible terminal assignments, excludes false detections and confirms the device ID. Approval requires unique confirmed ferrule-to-terminal assignments. The app stores original and corrected observations, source/crop/annotation evidence and an immutable reference revision.
+4. **Start an inspection session.** Select a project and all approved device references required for the panel, then enter panel and work-order IDs. The active session keeps these requirements together.
+5. **Inspect required devices.** Upload or capture a device image, draw and confirm its ROI, choose a required reference and submit. The worker applies the same canonical extraction engine used for reference drafts, then performs the deterministic comparison. Use **Inspect next device** to continue the session.
+6. **Review device and session results.** Review annotated evidence, findings and any human disposition. The session summary reports device completion and aggregate PASS/REVIEW status; any incomplete, failed, uncertain or errored required check prevents an aggregate pass.
+7. **Browse and export evidence.** History groups session records and device inspections. Each session offers a browser file explorer, JSON report and ZIP containing the session report and device-level archives.
 
 ### Job and verdict states
 
@@ -162,7 +162,7 @@ The Django portal uses these local paths:
 | --- | --- |
 | `data/panelsight.sqlite3` | Projects, users, references, inspections, findings and persistent job state |
 | `data/media/` | Uploaded reference and inspection images, plus generated annotations |
-| `data/projects/` | Per-inspection evidence snapshots used for history and ZIP export |
+| `data/projects/` | Project-organized Golden Reference revisions, reference drafts and inspection-session/device evidence snapshots |
 | `data/panelsight_worker.lock` | Worker process lock file; the operating-system lock is released when its process exits |
 
 Back up the database, uploaded media and generated evidence before a migration, upgrade or restore. For a filesystem backup, stop `runserver` first so its managed worker also stops and SQLite is quiescent. Keep backups outside the live data directory and follow the site's retention controls for inspection images and evidence. Never reset or delete migration history to bypass a schema error.
@@ -200,7 +200,7 @@ To verify model and migration state during development:
 .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run
 ```
 
-The current migration `0004_standardize_job_choices` aligns Django's display labels for inspection verdicts and reference-generation job statuses. The stored status values are unchanged. Review and apply it with `migrate` when updating an existing database.
+Migration `0005_sessions_and_observation_artifacts` adds inspection sessions, session requirements, idempotency keys, reference review artifacts and crop/annotation fields. Back up `data` and apply migrations with `manage.py migrate` before starting an updated installation.
 
 ## Testing and verification
 

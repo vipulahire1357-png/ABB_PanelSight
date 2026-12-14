@@ -126,6 +126,8 @@ class Command(BaseCommand):
                 observations=result, provider=result.get("provider", ""), provider_model=result.get("model", ""),
                 status=ReferenceGenerationJob.Status.NEEDS_REVIEW, completed_at=timezone.now(), error="",
             )
+            from inspection.archive import write_reference_job_archive
+            write_reference_job_archive(ReferenceGenerationJob.objects.select_related("project").get(uid=job.uid), result)
             self.stdout.write(f"Reference job {job.uid} is ready for review.")
         except Exception as exc:
             ReferenceGenerationJob.objects.filter(uid=job.uid).update(
@@ -135,12 +137,14 @@ class Command(BaseCommand):
             log.exception("Reference generation failed for job %s", job.uid)
 
     def _run_inspection(self, inspection):
-        from inspection.archive import write_archive
+        from inspection.archive import write_archive, write_session_archive
         from inspection.engine import run_inspection
 
         result = run_inspection(inspection)
         try:
             write_archive(result)
+            if result.session_id:
+                write_session_archive(result.session)
         except Exception as exc:
             result.notes = (result.notes + "\n" if result.notes else "") + f"Evidence archive export failed: {type(exc).__name__}"
             result.save(update_fields=["notes"])

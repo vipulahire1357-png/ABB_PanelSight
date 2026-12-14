@@ -16,6 +16,21 @@ def inspect(tmp_path, image, scenario="truth", rois=None, options=None, export=F
     return pl.run(prep, export=export), prep
 
 
+def test_reference_free_extraction_returns_canonical_observation(tmp_path):
+    s = make_settings(tmp_path)
+    pl = InspectionPipeline(s)
+    image = SAMPLES / "panel_pass.png"
+    from PIL import Image
+    with Image.open(image) as source:
+        roi = [0, 0, source.width, source.height]
+    result = pl.extract(image, roi, device_hint="VMR", project_id="PRJ", panel_id="PNL",
+                        extraction_id="reference-draft-test")
+    assert result["observation"].schema_version == "panelsight.observation.v1"
+    assert result["observation"].objects
+    assert result["observation"].coverage == "UNKNOWN"
+    assert result["cropped_image"] and result["annotated_image"]
+
+
 @pytest.mark.parametrize("image,scenario,expected", [
     ("panel_pass.png", "truth", "PASS"),
     ("panel_mismatch.png", "truth", "FAIL"),

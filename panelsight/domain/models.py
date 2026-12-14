@@ -5,6 +5,7 @@ from enum import Enum
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from .observation import ObservationDocument
 
 BBox = list[int]  # [x1, y1, x2, y2] in original-image pixels unless stated otherwise
 
@@ -262,6 +263,7 @@ class InspectionResult(BaseModel):
     candidates: list[Candidate] = Field(default_factory=list)
     crops: list[CropRecord] = Field(default_factory=list)
     observations: list[CandidateObservation] = Field(default_factory=list)
+    observation_document: Optional[ObservationDocument] = None
     checks: list[CheckResult] = Field(default_factory=list)
     issues: list[Issue] = Field(default_factory=list)
     request_metrics: list[RequestMetric] = Field(default_factory=list)

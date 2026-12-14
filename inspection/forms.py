@@ -1,6 +1,6 @@
 from django import forms
 from pathlib import Path
-from .models import Project,GoldenReference,Inspection,ReviewEvent
+from .models import Project,GoldenReference,Inspection,ReviewEvent,InspectionSession
 class ProjectForm(forms.ModelForm):
  class Meta:model=Project;fields=['code','name','panel_id','description'];widgets={'description':forms.Textarea(attrs={'rows':2})}
 class ReferenceForm(forms.Form):
@@ -28,6 +28,8 @@ class InspectionForm(forms.Form):
  reference=forms.ModelChoiceField(queryset=GoldenReference.objects.none())
  image=forms.ImageField(help_text='JPEG, PNG or WEBP; maximum 15 MB and 35 megapixels')
  roi_json=forms.CharField(required=False,widget=forms.HiddenInput())
+ session_id=forms.CharField(required=False,widget=forms.HiddenInput())
+ submission_key=forms.CharField(max_length=64,widget=forms.HiddenInput())
  notes=forms.CharField(required=False,widget=forms.Textarea(attrs={'rows':2}))
  def __init__(self,*args,**kwargs):
   super().__init__(*args,**kwargs);self.fields['project'].queryset=Project.objects.all();self.fields['reference'].queryset=GoldenReference.objects.filter(approved=True)
@@ -45,43 +47,58 @@ class ReviewForm(forms.Form):
  decision=forms.ChoiceField(choices=ReviewEvent._meta.get_field('decision').choices)
  reason=forms.CharField(widget=forms.Textarea(attrs={'rows':3}),min_length=8)
 
-class MultipleFileInput(forms.ClearableFileInput):
- allow_multiple_selected=True
-
-class MultipleFileField(forms.FileField):
- def clean(self,data,initial=None):
-  if not data:return super().clean(data,initial)
-  if not isinstance(data,(list,tuple)):data=[data]
-  return [super(MultipleFileField,self).clean(item,initial) for item in data]
-
 class ReferenceGenerationForm(forms.Form):
  project=forms.ModelChoiceField(queryset=Project.objects.none())
  device_type=forms.CharField(max_length=80)
- device_id=forms.CharField(max_length=100)
- images=MultipleFileField(widget=MultipleFileInput(attrs={'accept':'image/jpeg,image/png,image/webp'}))
+ device_id=forms.CharField(max_length=100,required=False)
+ title=forms.CharField(max_length=160,required=False)
+ image=forms.ImageField(widget=forms.ClearableFileInput(attrs={'accept':'image/jpeg,image/png,image/webp'}))
+ roi_json=forms.CharField(widget=forms.HiddenInput())
+ submission_key=forms.CharField(max_length=64,widget=forms.HiddenInput())
  def __init__(self,*args,**kwargs):
   super().__init__(*args,**kwargs);self.fields['project'].queryset=Project.objects.all()
- def clean_images(self):
-  files=self.files.getlist('images')
-  if not 1<=len(files)<=8:raise forms.ValidationError('Upload between 1 and 8 reference images.')
+ def clean_image(self):
+  f=self.cleaned_data['image']
   from PIL import Image
-  total=0
-  for f in files:
-   total+=f.size
-   if f.size>15*1024*1024:raise forms.ValidationError('Each image must be 15 MB or smaller.')
-   if getattr(f,'content_type','') not in ('image/jpeg','image/png','image/webp'):raise forms.ValidationError('Only JPEG, PNG and WEBP images are supported.')
-   try:
-    f.seek(0)
-    with Image.open(f) as im:
-     fmt=im.format
-     im.verify()
-    f.seek(0)
-    with Image.open(f) as im:
-     if im.width*im.height>35_000_000:raise forms.ValidationError('Maximum image resolution is 35 megapixels.')
-    allowed={'JPEG':('.jpg','.jpeg','image/jpeg'),'PNG':('.png','image/png'),'WEBP':('.webp','image/webp')}
-    if fmt not in allowed or Path(f.name).suffix.lower() not in allowed[fmt][:2] or f.content_type!=allowed[fmt][2]:
-     raise forms.ValidationError('Image extension, MIME type and decoded image format must agree (JPEG, PNG or WEBP).')
-   except forms.ValidationError:raise
-   except Exception:raise forms.ValidationError('One of the uploaded images is not a valid image.') from None
-  if total>40*1024*1024:raise forms.ValidationError('Combined image size must be 40 MB or smaller.')
-  return files
+  if f.size>15*1024*1024:raise forms.ValidationError('Reference image must be 15 MB or smaller.')
+  if getattr(f,'content_type','') not in ('image/jpeg','image/png','image/webp'):
+   raise forms.ValidationError('Only JPEG, PNG and WEBP images are supported.')
+  try:
+   f.seek(0)
+   with Image.open(f) as im:
+    fmt=im.format
+    im.verify()
+   f.seek(0)
+   with Image.open(f) as im:
+    if im.width*im.height>35_000_000:raise forms.ValidationError('Maximum image resolution is 35 megapixels.')
+   allowed={'JPEG':('.jpg','.jpeg','image/jpeg'),'PNG':('.png','image/png'),'WEBP':('.webp','image/webp')}
+   if fmt not in allowed or Path(f.name).suffix.lower() not in allowed[fmt][:2] or f.content_type!=allowed[fmt][2]:
+    raise forms.ValidationError('Image extension, MIME type and decoded image format must agree (JPEG, PNG or WEBP).')
+  except forms.ValidationError:raise
+  except Exception:raise forms.ValidationError('The uploaded image is not a valid image.') from None
+  return f
+ def clean_roi_json(self):
+  import json
+  try:
+   roi=json.loads(self.cleaned_data['roi_json'])
+   if not isinstance(roi,list) or len(roi)!=4:raise ValueError
+   if any(type(value) not in (int,float) for value in roi):raise ValueError
+  except (TypeError,ValueError,json.JSONDecodeError):
+   raise forms.ValidationError('Draw and confirm a crop around the device before generating a Golden Reference.') from None
+  return roi
+
+
+class InspectionSessionForm(forms.Form):
+ submission_key=forms.CharField(max_length=64,widget=forms.HiddenInput())
+ project=forms.ModelChoiceField(queryset=Project.objects.none())
+ panel_id=forms.CharField(max_length=90,required=False)
+ work_order=forms.CharField(max_length=120,required=False)
+ references=forms.ModelMultipleChoiceField(queryset=GoldenReference.objects.none(),required=True,
+   widget=forms.SelectMultiple(attrs={'size':6}))
+ def __init__(self,*args,**kwargs):
+  super().__init__(*args,**kwargs)
+  self.fields['project'].queryset=Project.objects.all()
+  self.fields['references'].queryset=GoldenReference.objects.filter(approved=True).select_related('project')
+  project_id=(self.data.get('project') if self.is_bound else self.initial.get('project'))
+  if str(project_id or '').isdecimal():
+   self.fields['references'].queryset=self.fields['references'].queryset.filter(project_id=project_id)

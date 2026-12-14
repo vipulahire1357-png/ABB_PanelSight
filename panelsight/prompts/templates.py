@@ -86,13 +86,18 @@ class PromptBundle:
 
 
 def build_observe_prompt(reference_context: str, roi_type: str, marks: list[int],
-                         mark_coords: Optional[dict[int, list[int]]] = None, crop_id: str = "") -> PromptBundle:
+                         mark_coords: Optional[dict[int, list[int]]] = None, crop_id: str = "",
+                         mark_kinds: Optional[dict[int, str]] = None) -> PromptBundle:
     task = ROI_TASK.get(roi_type, ROI_TASK["general"])
     mark_list = ", ".join(f"[{m}]" for m in marks)
     lines = [f"Crop {crop_id} ({roi_type}). {task}", f"Marks to report: {mark_list}. Report each exactly once."]
     if mark_coords:
         lines.append("Marks are given as [ymin,xmin,ymax,xmax] in 0-1000 image coordinates (no boxes are drawn):")
         lines.extend(f"[{m}] {mark_coords[m]}" for m in marks)
+    if mark_kinds:
+        lines.append("Candidate classes are visual search hints, not expected labels or facts:")
+        lines.extend(f"[{m}] candidate class={mark_kinds[m]}; transcribe only legible visible text."
+                     for m in marks if m in mark_kinds)
     return PromptBundle(STATIC_RULES, reference_context, "\n".join(lines), PROMPT_VERSION)
 
 

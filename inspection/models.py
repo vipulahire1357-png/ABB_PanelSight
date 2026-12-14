@@ -31,8 +31,11 @@ class ReferenceGenerationJob(models.Model):
  class Status(models.TextChoices):QUEUED='QUEUED';RUNNING='RUNNING';NEEDS_REVIEW='NEEDS_REVIEW';FAILED='FAILED'
  uid=models.CharField(max_length=12,primary_key=True,default=uid,editable=False)
  project=models.ForeignKey(Project,on_delete=models.PROTECT,related_name='reference_jobs')
+ title=models.CharField(max_length=160,blank=True)
  device_type=models.CharField(max_length=80)
- device_id=models.CharField(max_length=100)
+ device_id=models.CharField(max_length=100,blank=True)
+ roi=models.JSONField(default=dict)
+ idempotency_key=models.CharField(max_length=64,null=True,blank=True,unique=True)
  status=models.CharField(max_length=20,choices=Status.choices,default=Status.QUEUED)
  provider=models.CharField(max_length=30,blank=True)
  provider_model=models.CharField(max_length=150,blank=True)
@@ -47,6 +50,9 @@ class ReferenceGenerationJob(models.Model):
 class ReferenceImage(models.Model):
  job=models.ForeignKey(ReferenceGenerationJob,on_delete=models.CASCADE,related_name='images')
  image=models.ImageField(upload_to='reference-input/%Y/%m/%d')
+ cropped_image=models.ImageField(upload_to='reference-crops/%Y/%m/%d',blank=True)
+ annotated_image=models.ImageField(upload_to='reference-annotations/%Y/%m/%d',blank=True)
+ observation=models.JSONField(default=dict)
  original_name=models.CharField(max_length=255)
  width=models.PositiveIntegerField()
  height=models.PositiveIntegerField()
@@ -72,8 +78,11 @@ class GoldenReference(models.Model):
  project=models.ForeignKey(Project,on_delete=models.PROTECT,related_name='references')
  device_type=models.CharField(max_length=80)
  device_id=models.CharField(max_length=100)
+ title=models.CharField(max_length=160,blank=True)
  revision=models.PositiveIntegerField(default=1)
  reference_json=models.JSONField()
+ raw_observation=models.JSONField(default=dict)
+ corrected_observation=models.JSONField(default=dict)
  reference_hash=models.CharField(max_length=64)
  approved=models.BooleanField(default=False)
  approved_by=models.CharField(max_length=100,blank=True)
@@ -83,12 +92,43 @@ class GoldenReference(models.Model):
  created_at=models.DateTimeField(auto_now_add=True)
  class Meta:ordering=['-created_at'];constraints=[models.UniqueConstraint(fields=['project','device_id','revision'],name='unique_ref_revision')]
  def __str__(self):return f'{self.device_type} · {self.device_id} · rev {self.revision}'
+class InspectionSession(models.Model):
+ class Status(models.TextChoices):DRAFT='DRAFT';IN_PROGRESS='IN_PROGRESS';COMPLETED='COMPLETED';COMPLETED_WITH_ATTENTION='COMPLETED_WITH_ATTENTION'
+ uid=models.CharField(max_length=12,primary_key=True,default=uid,editable=False)
+ project=models.ForeignKey(Project,on_delete=models.PROTECT,related_name='inspection_sessions')
+ panel_id=models.CharField(max_length=90,blank=True)
+ work_order=models.CharField(max_length=120,blank=True)
+ status=models.CharField(max_length=32,choices=Status.choices,default=Status.DRAFT)
+ operator=models.ForeignKey('auth.User',null=True,blank=True,on_delete=models.SET_NULL,related_name='inspection_sessions')
+ notes=models.TextField(blank=True)
+ idempotency_key=models.CharField(max_length=64,null=True,blank=True,unique=True)
+ created_at=models.DateTimeField(auto_now_add=True)
+ started_at=models.DateTimeField(null=True,blank=True)
+ completed_at=models.DateTimeField(null=True,blank=True)
+ class Meta:ordering=['-created_at']
+
+ def __str__(self):return f'{self.project.code} · {self.uid}'
+
+
+class InspectionSessionRequirement(models.Model):
+ session=models.ForeignKey(InspectionSession,on_delete=models.CASCADE,related_name='requirements')
+ reference=models.ForeignKey(GoldenReference,on_delete=models.PROTECT,related_name='session_requirements')
+ order=models.PositiveSmallIntegerField(default=1)
+ required=models.BooleanField(default=True)
+ created_at=models.DateTimeField(auto_now_add=True)
+ class Meta:
+  ordering=['order','id']
+  constraints=[models.UniqueConstraint(fields=['session','reference'],name='unique_session_reference_requirement')]
+
+
 class Inspection(models.Model):
  class Verdict(models.TextChoices):PENDING='PENDING';RUNNING='RUNNING';PASS='PASS';FAIL='FAIL';REVIEW='REVIEW';ERROR='ERROR'
  uid=models.CharField(max_length=12,primary_key=True,default=uid,editable=False)
  project=models.ForeignKey(Project,on_delete=models.PROTECT,related_name='inspections')
+ session=models.ForeignKey(InspectionSession,null=True,blank=True,on_delete=models.PROTECT,related_name='inspections')
  reference=models.ForeignKey(GoldenReference,on_delete=models.PROTECT,related_name='inspections')
  source_image=models.ImageField(upload_to='source/%Y/%m/%d')
+ cropped_image=models.ImageField(upload_to='cropped/%Y/%m/%d',blank=True)
  annotated_image=models.ImageField(upload_to='annotated/%Y/%m/%d',blank=True)
  verdict=models.CharField(max_length=8,choices=Verdict.choices,default=Verdict.PENDING)
  provider=models.CharField(max_length=30,default='mock')
@@ -96,6 +136,7 @@ class Inspection(models.Model):
  notes=models.TextField(blank=True)
  raw_result=models.JSONField(default=dict)
  reference_snapshot=models.JSONField(default=dict)
+ idempotency_key=models.CharField(max_length=64,null=True,blank=True,unique=True)
  roi=models.JSONField(default=dict)
  folder=models.CharField(max_length=260,blank=True)
  error=models.TextField(blank=True)

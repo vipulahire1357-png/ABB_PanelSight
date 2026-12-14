@@ -6,6 +6,8 @@ from .models import (
     Finding,
     GoldenReference,
     Inspection,
+    InspectionSession,
+    InspectionSessionRequirement,
     Project,
     ReferenceGenerationJob,
     ReferenceGenerationReview,
@@ -47,4 +49,4 @@ class ReferenceGenerationJobAdmin(admin.ModelAdmin):
 
 
 admin.site.register((Device, DeviceType, Finding, ReferenceGenerationReview, ReferenceImage,
-                     ReferenceReviewEvent, ReviewEvent))
+                     ReferenceReviewEvent, ReviewEvent, InspectionSession, InspectionSessionRequirement))

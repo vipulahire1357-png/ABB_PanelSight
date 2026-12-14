@@ -70,6 +70,7 @@ class VisionRequest:
     response_schema: Optional[dict] = None
     cache_scope: str = ""
     reference_hash: str = ""
+    candidate_kinds: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass

@@ -8,6 +8,7 @@ authorize a production release.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 from typing import Any, Optional
@@ -52,14 +53,26 @@ class MockVisionProvider(VisionProvider):
                 data = json.loads(side.read_text(encoding="utf-8"))
                 if not data.get("simulated_ground_truth"):
                     data = None
+            if data is None and p.is_file():
+                digest = hashlib.sha256(p.read_bytes()).digest()
+                sample_root = Path(__file__).resolve().parents[2] / "sample_images"
+                for sample in sample_root.glob("*.png"):
+                    if hashlib.sha256(sample.read_bytes()).digest() == digest:
+                        sample_sidecar = sample.with_suffix(".truth.json")
+                        if sample_sidecar.is_file():
+                            candidate = json.loads(sample_sidecar.read_text(encoding="utf-8"))
+                            if candidate.get("simulated_ground_truth"):
+                                data = candidate
+                        break
             self._truth[source_path] = data
         return self._truth[source_path]
 
     def _observe(self, req: VisionRequest) -> dict:
         truth = self._load_truth(req.image_source_path)
-        want = None if req.roi_type == "full_image" else KIND_FOR_ROI.get(req.roi_type, "ferrule")
+        default_want = None if req.roi_type == "full_image" else KIND_FOR_ROI.get(req.roi_type, "ferrule")
         obs = []
         for m in req.expected_marks:
+            want = req.candidate_kinds.get(m, default_want)
             box = req.mark_boxes_orig.get(m)
             best, best_iou = None, 0.0
             for item in (truth or {}).get("items", []):

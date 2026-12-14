@@ -20,6 +20,8 @@ from ..detection.candidates import propose_label_boxes, propose_rois
 from ..domain.models import (Candidate, CandidateObservation, CropRecord, ImageRecord, InspectionResult, Mark,
                              RequestMetric, Roi, RoiType, ROW_ROI_TYPES, Verdict)
 from ..domain.reference import GoldenReference, load_reference
+from ..domain.observation import (CoordinateTransform, ObjectAssociation, ObservationDocument,
+                                  ObservationEvidence, ObservationImage, ObservationROI, ObservedObject)
 from ..imaging.coordinates import center_inside, norm1000_to_px, px_to_norm1000
 from ..imaging.preprocessing import LoadedImage, encode_image, load_image
 from ..imaging.quality import assess_quality
@@ -71,7 +73,7 @@ class PreparedInspection:
     operator_id: str
     project_id: str
     panel_id: str
-    reference: GoldenReference
+    reference: Optional[GoldenReference]
     reference_hash: str
     images: list[LoadedImage]
     image_records: list[ImageRecord]
@@ -82,9 +84,23 @@ class PreparedInspection:
     created_at: str = field(default_factory=utc_now)
     timings: dict[str, float] = field(default_factory=dict)
     load_errors: list[str] = field(default_factory=list)
+    device_hint: Optional[str] = None
 
     def image(self, image_id: str) -> LoadedImage:
         return next(i for i in self.images if i.image_id == image_id)
+
+
+@dataclass
+class ExtractionExecution:
+    provider: VisionProvider
+    fingerprint: str
+    cache_handles: dict[str, Any]
+    timings: dict[str, float]
+    observations: list[CandidateObservation]
+    failed: list["FailedCrop"]
+    metrics: list[RequestMetric]
+    prompt_hash: str
+    any_success: bool
 
 
 class InspectionPipeline:
@@ -133,12 +149,14 @@ class InspectionPipeline:
                             source="auto_opencv"))
         return rois
 
-    def prepare(self, image_paths: Sequence[Path], reference: GoldenReference | Path, operator_id: str,
+    def prepare(self, image_paths: Sequence[Path], reference: Optional[GoldenReference | Path], operator_id: str,
                 project_id: str, panel_id: str, inspection_id: Optional[str] = None,
-                rois: Optional[list[dict]] = None, options: Optional[PipelineOptions] = None) -> PreparedInspection:
+                rois: Optional[list[dict]] = None, options: Optional[PipelineOptions] = None,
+                device_hint: Optional[str] = None) -> PreparedInspection:
         t0 = time.perf_counter()
-        ref = reference if isinstance(reference, GoldenReference) else load_reference(Path(reference), self.s.app_mode)
-        if self.s.app_mode == "production" and not ref.is_approved:
+        ref = (reference if isinstance(reference, GoldenReference) else load_reference(Path(reference), self.s.app_mode)) \
+            if reference is not None else None
+        if ref is not None and self.s.app_mode == "production" and not ref.is_approved:
             raise ValueError("Production mode requires an approved Golden Reference.")
         opts = options or PipelineOptions.from_settings(self.s)
         loaded, records, errors = self.load_images(image_paths)
@@ -149,8 +167,8 @@ class InspectionPipeline:
             operator_id=validate_identifier(operator_id, "operator ID"),
             project_id=validate_identifier(project_id, "project ID"),
             panel_id=validate_identifier(panel_id, "panel ID"),
-            reference=ref, reference_hash=ref.content_hash(), images=loaded, image_records=records,
-            options=opts, load_errors=errors)
+            reference=ref, reference_hash=ref.content_hash() if ref else "", images=loaded, image_records=records,
+            options=opts, load_errors=errors, device_hint=device_hint)
         prep.timings["load_quality_s"] = time.perf_counter() - t0
         t1 = time.perf_counter()
         prep.rois = self.make_rois(prep, rois)
@@ -228,7 +246,7 @@ class InspectionPipeline:
         return cands
 
     def _reading_order(self, prep: PreparedInspection, roi_type: str) -> str:
-        row = prep.reference.row_for(roi_type)
+        row = prep.reference.row_for(roi_type) if prep.reference else None
         return row.reading_order if row else "left_to_right"
 
     def build_crops(self, prep: PreparedInspection) -> list[PreparedCrop]:
@@ -295,12 +313,17 @@ class InspectionPipeline:
     # ------------------------------------------------------------------ execution
     def _requests(self, prep: PreparedInspection) -> list[VisionRequest]:
         ref = prep.reference
-        ctx = ref.structural_context() if self.s.reference_context_mode == "structure" else ""
+        ctx = ref.structural_context() if ref and self.s.reference_context_mode == "structure" else ""
+        if not ref and prep.device_hint:
+            ctx = f"Device class hint (not an expected result): {prep.device_hint}."
+        cache_scope = ref.reference_id if ref else f"extraction:{prep.project_id}"
         reqs = []
         for pc in prep.crops:
             rec = pc.record
             marks = [m.mark for m in rec.marks]
-            prompt = build_observe_prompt(ctx, rec.roi_type, marks, pc.mark_coords, rec.crop_id)
+            candidate_by_id = {candidate.candidate_id: candidate for candidate in prep.candidates}
+            mark_kinds = {mark.mark: candidate_by_id[mark.candidate_id].kind for mark in rec.marks}
+            prompt = build_observe_prompt(ctx, rec.roi_type, marks, pc.mark_coords, rec.crop_id, mark_kinds)
             img = prep.image(rec.source_image_id)
             reqs.append(VisionRequest(
                 request_id=f"{prep.inspection_id}:{rec.crop_id}", correlation_id=new_correlation_id(),
@@ -310,13 +333,18 @@ class InspectionPipeline:
                 crop_bbox_orig=rec.bbox_xyxy_px, scale=rec.scale, sent_size=tuple(rec.sent_size_px),
                 structured=prep.options.structured,
                 response_schema=observation_json_schema(marks) if prep.options.structured else None,
-                cache_scope=ref.reference_id, reference_hash=prep.reference_hash))
+                cache_scope=cache_scope, reference_hash=prep.reference_hash,
+                candidate_kinds=mark_kinds))
         return reqs
 
     async def _vision_propose(self, prep: PreparedInspection, runner: VerificationRunner) -> int:
-        """Optional first-pass vision proposal for row ROIs without geometric candidates."""
+        """First-pass proposals; reference-free extraction may add object classes alongside OCR candidates."""
         empty = [r for r in prep.rois if r.roi_type in ROW_ROI_TYPES | {RoiType.SUSPECTED_MISMATCH, RoiType.GENERAL}
-                 and r.status == "ready" and not any(c.roi_id == r.roi_id for c in prep.candidates)]
+                 and r.status == "ready" and (
+                     not any(c.roi_id == r.roi_id for c in prep.candidates)
+                     or (prep.reference is None and not any(
+                         c.roi_id == r.roi_id and c.kind in ("device", "device_id_label")
+                         for c in prep.candidates))))]
         if not empty:
             return 0
         reqs = []
@@ -337,25 +365,30 @@ class InspectionPipeline:
             img = prep.image(r.source_image_id)
             x0, y0, x1, y1 = out.request.crop_bbox_orig
             for d in out.response.detections:
-                if d.k != "ferrule":
+                if d.k not in ("device", "device_id_label", "ferrule"):
                     continue
                 px = norm1000_to_px(d.b, x1 - x0, y1 - y0, "yx")
                 if px is None:
                     continue  # malformed box: recorded nowhere as evidence, never fabricated
-                n = sum(1 for c in prep.candidates if c.kind == "ferrule") + 1
-                prep.candidates.append(Candidate(candidate_id=f"ferrule_{n:03d}", image_id=img.image_id, roi_id=r.roi_id,
-                                                 kind="ferrule", source="vision",
-                                                 bbox_xyxy_px=[px[0] + x0, px[1] + y0, px[2] + x0, px[3] + y0]))
+                absolute_box = [px[0] + x0, px[1] + y0, px[2] + x0, px[3] + y0]
+                if any(c.roi_id == r.roi_id and c.kind == d.k and c.bbox_xyxy_px == absolute_box
+                       for c in prep.candidates):
+                    continue
+                prefix = {"device": "device", "device_id_label": "devid", "ferrule": "ferrule"}[d.k]
+                n = sum(1 for c in prep.candidates if c.kind == d.k) + 1
+                prep.candidates.append(Candidate(candidate_id=f"{prefix}_{n:03d}", image_id=img.image_id, roi_id=r.roi_id,
+                                                 kind=d.k, source="vision",
+                                                 bbox_xyxy_px=absolute_box))
                 added += 1
         if added:
             prep.crops = self.build_crops(prep)
         return added
 
-    async def execute(self, prep: PreparedInspection, cancel_event: Optional[threading.Event] = None,
-                      progress: Optional[ProgressCb] = None) -> InspectionResult:
+    async def _run_extraction(self, prep: PreparedInspection, cancel_event=None, progress=None) -> ExtractionExecution:
+        """Shared provider execution, validation and observation mapping for both workflows."""
+        t_total = time.perf_counter()
         cancel_event = cancel_event or threading.Event()
-        prog = progress or (lambda stage, d, t: None)
-        t_start = time.perf_counter()
+        prog = progress or (lambda stage, done, total: None)
         provider = self.provider
         fingerprint = self.job_fingerprint(prep)
         cache_handles: dict[str, Any] = {}
@@ -366,54 +399,176 @@ class InspectionPipeline:
 
         runner = VerificationRunner(provider, self.s, self.cache, cancel_event, on_progress)
         if prep.options.vision_proposals:
-            prog("First-pass vision candidate proposal", 0, 1)
+            prog("Detecting objects", 0, 1)
             await self._vision_propose(prep, runner)
         requests = self._requests(prep)
+        cache_scope = prep.reference.reference_id if prep.reference else f"extraction:{prep.project_id}"
+        cache_hash = prep.reference_hash or fingerprint
         if prep.options.use_cache and requests:
             prog("Preparing context cache", 0, len(requests))
             t = time.perf_counter()
-            handle = await provider.prepare_cache(requests[0].prompt, prep.reference.reference_id,
-                                                  prep.reference_hash, self.cache)
+            handle = await provider.prepare_cache(requests[0].prompt, cache_scope, cache_hash, self.cache)
             if handle:
-                cache_handles[prep.reference.reference_id] = handle
+                cache_handles[cache_scope] = handle
             timings["cache_prepare_s"] = time.perf_counter() - t
         prog("Verifying crops", 0, len(requests))
         t = time.perf_counter()
         outcomes = await runner.run(requests, cache_handles)
         timings["verification_s"] = time.perf_counter() - t
 
-        prog("Comparing with Golden Reference", len(requests), len(requests))
-        t = time.perf_counter()
         crop_by_id = {pc.record.crop_id: pc.record for pc in prep.crops}
-        observations: list[CandidateObservation] = []
+        candidate_observations: list[CandidateObservation] = []
         failed: list[FailedCrop] = []
         metrics: list[RequestMetric] = []
-        for o in outcomes:
-            rec = crop_by_id[o.request.crop_id]
-            metrics.append(RequestMetric(request_id=o.request.request_id, correlation_id=o.request.correlation_id,
-                                         crop_id=rec.crop_id, status=o.status, attempts=o.attempts,
-                                         latency_s=round(o.latency_s, 4), queue_wait_s=round(o.queue_wait_s, 4),
-                                         retry_delay_s=round(o.retry_delay_s, 4), input_tokens=o.usage.input_tokens,
-                                         output_tokens=o.usage.output_tokens, cached_tokens=o.usage.cached_tokens,
-                                         thinking_tokens=o.usage.thinking_tokens, error=o.error))
-            if not o.ok:
-                failed.append(FailedCrop(rec.crop_id, rec.source_image_id, rec.roi_ids, o.status,
-                                         o.issue_code or "PROVIDER_ERROR", o.error or ""))
+        for outcome in outcomes:
+            rec = crop_by_id[outcome.request.crop_id]
+            metrics.append(RequestMetric(
+                request_id=outcome.request.request_id, correlation_id=outcome.request.correlation_id,
+                crop_id=rec.crop_id, status=outcome.status, attempts=outcome.attempts,
+                latency_s=round(outcome.latency_s, 4), queue_wait_s=round(outcome.queue_wait_s, 4),
+                retry_delay_s=round(outcome.retry_delay_s, 4), input_tokens=outcome.usage.input_tokens,
+                output_tokens=outcome.usage.output_tokens, cached_tokens=outcome.usage.cached_tokens,
+                thinking_tokens=outcome.usage.thinking_tokens, error=outcome.error))
+            if not outcome.ok:
+                failed.append(FailedCrop(rec.crop_id, rec.source_image_id, rec.roi_ids, outcome.status,
+                                         outcome.issue_code or "PROVIDER_ERROR", outcome.error or ""))
                 continue
-            mark_to_cand = {m.mark: m.candidate_id for m in rec.marks}
-            for ob in o.response.observations:
-                observations.append(CandidateObservation(
-                    candidate_id=mark_to_cand[ob.mark], crop_id=rec.crop_id, mark=ob.mark, status=ob.status,
-                    detected_label=ob.detected_label, terminal_label=ob.terminal_label,
-                    orientation=ob.orientation, issue=ob.issue))
-        ev = evaluate(prep.reference, prep.rois, prep.candidates, observations, failed, prep.image_records,
-                      self.s.app_mode, provider.simulated, cancelled=cancel_event.is_set(),
-                      any_success=any(o.ok for o in outcomes))
-        timings["evaluation_s"] = time.perf_counter() - t
-        timings["execute_total_s"] = time.perf_counter() - t_start
+            mark_to_candidate = {mark.mark: mark.candidate_id for mark in rec.marks}
+            for observation in outcome.response.observations:
+                candidate_observations.append(CandidateObservation(
+                    candidate_id=mark_to_candidate[observation.mark], crop_id=rec.crop_id,
+                    mark=observation.mark, status=observation.status,
+                    detected_label=observation.detected_label, terminal_label=observation.terminal_label,
+                    orientation=observation.orientation, issue=observation.issue))
+        timings["extract_total_s"] = time.perf_counter() - t_total
         prompt_hash = requests[0].prompt.prefix_hash if requests else sha256_text("")
+        return ExtractionExecution(
+            provider=provider, fingerprint=fingerprint, cache_handles=cache_handles, timings=timings,
+            observations=candidate_observations, failed=failed, metrics=metrics, prompt_hash=prompt_hash,
+            any_success=any(outcome.ok for outcome in outcomes))
+
+    def observation_document(self, prep: PreparedInspection, execution: ExtractionExecution) -> ObservationDocument:
+        observations_by_candidate = {item.candidate_id: item for item in execution.observations}
+        candidate_evidence: dict[str, list[ObservationEvidence]] = {}
+        transforms = []
+        for crop in prep.crops:
+            transforms.append(CoordinateTransform(
+                crop_id=crop.record.crop_id, image_id=crop.record.source_image_id,
+                source_bbox_xyxy_px=crop.record.bbox_xyxy_px, scale=crop.record.scale,
+                sent_size_px=crop.record.sent_size_px))
+            for mark in crop.record.marks:
+                candidate_evidence.setdefault(mark.candidate_id, []).append(ObservationEvidence(
+                    image_id=crop.record.source_image_id, crop_id=crop.record.crop_id,
+                    candidate_id=mark.candidate_id, bbox_xyxy_px=mark.bbox_xyxy_px, mark=mark.mark))
+
+        objects = []
+        associations = []
+        for candidate in prep.candidates:
+            observed = observations_by_candidate.get(candidate.candidate_id)
+            status = observed.status if observed else ("UNREADABLE" if execution.failed else "NOT_VISIBLE")
+            label = observed.detected_label if observed and observed.status == "READABLE" else None
+            stable_seed = f"{prep.image(candidate.image_id).sha256}:{candidate.kind}:{candidate.bbox_xyxy_px}"
+            object_id = "obj_" + sha256_text(stable_seed)[:16]
+            evidence = candidate_evidence.get(candidate.candidate_id, [])
+            obj = ObservedObject(
+                object_id=object_id, candidate_id=candidate.candidate_id, image_id=candidate.image_id,
+                object_class=candidate.kind, ocr_text=label, status=status,
+                orientation=observed.orientation if observed else "UNKNOWN",
+                terminal_label=observed.terminal_label if observed else None,
+                bbox_xyxy_px=candidate.bbox_xyxy_px, evidence=evidence,
+                uncertainty=observed.issue if observed else ("NO_OBSERVATION" if not execution.failed else "PROVIDER_ERROR"))
+            objects.append(obj)
+            if observed and observed.terminal_label:
+                associations.append(ObjectAssociation(
+                    association_id=f"assoc_{object_id}_terminal", relation="ferrule_to_terminal",
+                    source_object_id=object_id, target_label=observed.terminal_label, state="UNVERIFIED",
+                    basis="Terminal marking read in the same crop; physical connectivity is not established.",
+                    evidence=evidence))
+
+        images = [ObservationImage(
+            image_id=image.image_id, file_name=image.file_name, sha256=image.sha256,
+            width_px=image.width_px, height_px=image.height_px,
+            quality=image.quality.model_dump(mode="json") if image.quality else None)
+            for image in prep.image_records]
+        rois = [ObservationROI(
+            roi_id=roi.roi_id, image_id=roi.source_image_id, roi_type=roi.roi_type.value,
+            bbox_xyxy_px=roi.bbox_xyxy_px, source=roi.source) for roi in prep.rois]
+        issue_text = list(prep.load_errors)
+        issue_text.extend(f"{failed.crop_id}: {failed.error}" for failed in execution.failed)
+        for image in prep.image_records:
+            if image.quality:
+                issue_text.extend(image.quality.warnings)
+        device_identity = next((obj.ocr_text for obj in objects
+                                if obj.object_class == "device_id_label" and obj.ocr_text), None)
+        return ObservationDocument(
+            engine_version=__version__, extraction_id=prep.inspection_id,
+            created_at=prep.created_at, completed_at=utc_now(), images=images, rois=rois,
+            coordinate_transforms=transforms, device_hint=prep.device_hint, device_identity=device_identity,
+            objects=objects, associations=associations,
+            coverage="PARTIAL" if execution.failed or prep.load_errors else "UNKNOWN",
+            issues=issue_text,
+            provider=getattr(execution.provider, "active_provider", execution.provider.name),
+            model=execution.provider.model, simulated=execution.provider.simulated,
+            timings={key: round(value, 4) for key, value in execution.timings.items()},
+            request_metrics=[metric.model_dump(mode="json") for metric in execution.metrics])
+
+    async def extract_async(self, prep: PreparedInspection, cancel_event=None, progress=None) -> ObservationDocument:
+        execution = await self._run_extraction(prep, cancel_event, progress)
+        return self.observation_document(prep, execution)
+
+    def extract(self, image_path: Path, roi: list[int], device_hint: Optional[str] = None,
+                operator_id: str = "local", project_id: str = "unassigned", panel_id: str = "unassigned",
+                extraction_id: Optional[str] = None, progress=None):
+        """Run reference-free extraction and return its schema and image artifacts."""
+        options = PipelineOptions.from_settings(self.s)
+        options.vision_proposals = True
+        prep = self.prepare([Path(image_path)], None, operator_id=operator_id, project_id=project_id,
+                            panel_id=panel_id, inspection_id=extraction_id,
+                            rois=[{"image_index": 0, "roi_type": "general", "bbox": roi}],
+                            options=options, device_hint=device_hint)
+
+        async def _go():
+            try:
+                execution = await self._run_extraction(prep, progress=progress)
+                document = self.observation_document(prep, execution)
+                from PIL import Image, ImageDraw
+                import io
+                source = prep.images[0].rgb
+                canvas = Image.fromarray(source).convert("RGB")
+                draw = ImageDraw.Draw(canvas)
+                for item in document.objects:
+                    x1, y1, x2, y2 = item.bbox_xyxy_px
+                    draw.rectangle((x1, y1, x2, y2), outline="#D18A00", width=max(2, canvas.width // 900))
+                buf = io.BytesIO()
+                canvas.save(buf, format="PNG")
+                crop_buf = io.BytesIO()
+                Image.fromarray(source).crop(tuple(roi)).save(crop_buf, format="PNG")
+                return {"observation": document, "annotated_image": buf.getvalue(),
+                        "cropped_image": crop_buf.getvalue(), "prepared": prep}
+            finally:
+                await self.aclose()
+        return asyncio.run(_go())
+
+    async def execute(self, prep: PreparedInspection, cancel_event: Optional[threading.Event] = None,
+                      progress: Optional[ProgressCb] = None) -> InspectionResult:
+        t_start = time.perf_counter()
+        if prep.reference is None:
+            raise ValueError("Comparison requires a Golden Reference; call extract() for reference-free extraction.")
+        execution = await self._run_extraction(prep, cancel_event, progress)
+        provider = execution.provider
+        observations = execution.observations
+        timings = execution.timings
+        if progress:
+            progress("Comparing with Golden Reference", len(execution.metrics), len(execution.metrics))
+        t_eval = time.perf_counter()
+        ev = evaluate(prep.reference, prep.rois, prep.candidates, observations, execution.failed,
+                      prep.image_records, self.s.app_mode, provider.simulated,
+                      cancelled=bool(cancel_event and cancel_event.is_set()), any_success=execution.any_success)
+        timings["evaluation_s"] = time.perf_counter() - t_eval
+        timings["execute_total_s"] = time.perf_counter() - t_start
+        prompt_hash = execution.prompt_hash
         return InspectionResult(
-            app_version=__version__, inspection_id=prep.inspection_id, job_fingerprint=fingerprint,
+            app_version=__version__, inspection_id=prep.inspection_id, job_fingerprint=execution.fingerprint,
             operator_id=prep.operator_id, project_id=prep.project_id, panel_id=prep.panel_id,
             created_at=prep.created_at, completed_at=utc_now(), app_mode=self.s.app_mode,
             simulated=provider.simulated, provider=getattr(provider, "active_provider", provider.name), model=provider.model,
@@ -422,9 +577,10 @@ class InspectionPipeline:
             reference_approved=prep.reference.is_approved, execution_state=ev.execution_state, verdict=ev.verdict,
             release_authorized=ev.release_authorized, verdict_reasons=ev.reasons, images=prep.image_records,
             rois=prep.rois, candidates=prep.candidates, crops=[pc.record for pc in prep.crops],
-            observations=observations, checks=ev.checks, issues=ev.issues, request_metrics=metrics,
+            observations=observations, observation_document=self.observation_document(prep, execution),
+            checks=ev.checks, issues=ev.issues, request_metrics=execution.metrics,
             timings={k: round(v, 4) for k, v in timings.items()},
-            cache={"enabled": prep.options.use_cache, "explicit_handle_used": bool(cache_handles),
+            cache={"enabled": prep.options.use_cache, "explicit_handle_used": bool(execution.cache_handles),
                    "rules_hash": RULES_HASH, **self.cache.stats.as_dict(),
                    "provider_capabilities": provider.capabilities.as_dict(),
                    "failover_events": getattr(provider, "failover_events", [])},
