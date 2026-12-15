@@ -39,7 +39,7 @@ def setup(request):
         selected = str(projects[0].id) if projects else ""
     draft = GenerationDraft.objects.filter(session_key=request.session.session_key).exclude(state="submitted").first()
     refs = GoldenReference.objects.filter(project_id=selected).select_related("project")[:30] if selected else []
-    context = {"projects": projects, "selected_project": selected, "draft": draft,
+    context = {"active_page": "setup", "projects": projects, "selected_project": selected, "draft": draft,
                "references": refs, "generation_key": uuid.uuid4()}
     return render(request, "webapp/inspection_setup.html", context)
 

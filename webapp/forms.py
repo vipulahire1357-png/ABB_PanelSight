@@ -31,3 +31,26 @@ class GoldenReferenceForm(forms.Form):
         if not value:
             raise forms.ValidationError("Admin Name is required.")
         return value
+
+class InspectionForm(forms.Form):
+    project_id = forms.UUIDField()
+    panel_id = forms.CharField(max_length=120, strip=True)
+    golden_reference_id = forms.UUIDField()
+    associate_name = forms.CharField(max_length=120, strip=True)
+    image = forms.FileField(required=False)
+    crop = forms.CharField(max_length=128)
+    generation_key = forms.UUIDField()
+
+    def clean_panel_id(self):
+        value = self.cleaned_data["panel_id"].strip()
+        if not value:
+            raise forms.ValidationError("Panel ID is required.")
+        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise forms.ValidationError("Panel ID cannot contain control characters.")
+        return value
+
+    def clean_associate_name(self):
+        value = self.cleaned_data["associate_name"].strip()
+        if not value:
+            raise forms.ValidationError("Associate Name is required.")
+        return value

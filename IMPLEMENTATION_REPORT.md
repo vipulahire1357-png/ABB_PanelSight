@@ -484,3 +484,40 @@ Ready to integrate, pending live validation:
 
 Before production use: run `check-api`, then build a representative ground-truth set, run
 `evaluate`, calibrate thresholds, and decide whether to enable verification by default.
+
+## 14. Phase 3: Image Preparation and Inspect
+
+The Django application now provides `/inspect/` for the independent associate inspection step.
+Active projects and integrity-checked Golden References are loaded from the existing registry;
+reference choices expose only the reference ID and Device Class. The associate supplies a Panel
+ID and Associate Name, uploads or captures an image, confirms the manual crop, and explicitly
+starts perception. The same Phase 2 image decoding, crop creation, camera/crop controls, and
+`InspectionEngine` service are reused.
+
+Inspection drafts are session-bound and revisioned. The UI presents device and four-column upper
+and lower ferrule observations, unassigned observations, coordinates, warnings, and processing
+status. Only device name, device ID, and assigned upper/lower ferrule text may be edited. Original
+AI metadata remains intact; manual corrections record the AI value, prior and new reviewed value,
+associate, time, revision, and source. OpenCV annotations are regenerated locally from the
+canonical crop. Reanalysis is explicit and retains a processing-history snapshot.
+
+Submission preserves an exact Golden Reference foreign key, version, metadata digest and image
+digest. It writes the original source, canonical PNG crop, annotation, and
+`panelsight.inspection.v1` metadata into the Phase 2 class folder using unique attempt and
+inspection IDs. A database-backed sequence allocates attempts by exact reference and Panel ID;
+the Inspection row and submitted-draft transition commit together after atomic file writes. Failed
+publishes clean up newly written files. Submitted records are marked `PENDING_COMPARISON`; there is
+no comparison, pass/fail evaluation, or Phase 4 implementation in this release.
+
+### Phase 3 verification
+
+The new offline tests cover minimal reference listing and archive rejection, cropped upload and
+session isolation, OCR-only correction audit, total-error submission blocking, and a successful
+`NEEDS_REVIEW` submission with reference digest and attempt binding. Targeted web tests pass
+(12 passed). The full offline suite reports 129 passed, 2 skipped, and 1 failed. The failure is the
+pre-existing `test_checked_in_fixture_matches_generator` mismatch between the checked-in synthetic
+image and its test generator; the same failure was present before Phase 3.
+
+Live ABBY calls and physical camera capture were not exercised by automated tests. ABBY is invoked
+only on the associate's explicit Inspect or Reanalyse action; browser refresh restores a draft
+without triggering another call.

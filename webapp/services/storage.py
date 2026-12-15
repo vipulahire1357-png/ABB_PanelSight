@@ -52,3 +52,7 @@ def reference_path(project_name: str, project_folder_id: str, device_class: str,
     project_component = f"{safe_folder_name(project_name)}__{project_id}"
     class_component = f"{safe_folder_name(device_class)}__{reference_id}"
     return _inside(root, root / project_component / class_component)
+
+def reference_file(relative: str) -> Path:
+    root = Path(settings.REFERENCE_ROOT).resolve()
+    return _inside(root, root / relative)

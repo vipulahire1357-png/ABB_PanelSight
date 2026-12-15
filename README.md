@@ -402,3 +402,24 @@ required before access from other users or networks.
 
 Offline tests run with `python -m pytest -q`; they do not call ABBY. Live ABBY checks remain opt-in.
 Physical camera behavior should be verified manually on the target browser and device.
+
+## Phase 3: Image Preparation and Inspect
+
+The `/inspect/` workflow lists active projects and only integrity-checked submitted Golden
+References. It stores a session-owned inspection draft, calls the common perception service only
+after the associate selects **Inspect**, and permits text edits to device and ferrule labels. A
+submitted inspection preserves both original AI output and reviewed output, the exact reference
+version and digests, source and canonical crop hashes, correction audit, associate, and attempt
+number. `NEEDS_REVIEW` results can be submitted; a total processing `ERROR` must be reanalysed.
+Submission sets `PENDING_COMPARISON`. This phase does not compare the result with the reference or
+produce a manufacturing PASS/FAIL result.
+
+Permanent inspection evidence is placed under the same project and Golden Reference class folder
+used by Inspection Setup: `Images/` contains the original source, canonical cropped PNG, and
+annotation; `Metadata/` contains `panelsight.inspection.v1` JSON. Attempts are allocated in SQLite
+per exact Golden Reference and Panel ID. Unsubmitted inspection drafts are included in
+`manage.py cleanup_drafts --days 30`; submitted inspection evidence is retained.
+
+After updating, apply the additive database migrations with `python manage.py migrate`. Continue
+to use the Windows startup instructions above. Validate live ABBY and physical camera behavior on
+the target browser and authorized images before operational use.

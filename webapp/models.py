@@ -64,3 +64,100 @@ class GoldenReference(models.Model):
 
     def __str__(self):
         return f"{self.project.name} / {self.device_class} / {self.device_name}"
+
+class InspectionDraft(models.Model):
+    """Session-owned source evidence and reviewed perception before submission."""
+    class State(models.TextChoices):
+        UPLOADED = "uploaded", "Uploaded"
+        PROCESSING = "processing", "Processing"
+        READY = "ready", "Ready"
+        ERROR = "error", "Error"
+        SUBMITTING = "submitting", "Submitting"
+        SUBMITTED = "submitted", "Submitted"
+        DISCARDED = "discarded", "Discarded"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    generation_key = models.UUIDField(unique=True, default=uuid.uuid4, editable=False)
+    session_key = models.CharField(max_length=64, db_index=True)
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="inspection_drafts")
+    golden_reference = models.ForeignKey(GoldenReference, on_delete=models.PROTECT, related_name="inspection_drafts")
+    panel_id = models.CharField(max_length=120)
+    associate_name = models.CharField(max_length=120)
+    source_image_path = models.CharField(max_length=500, blank=True)
+    crop_image_path = models.CharField(max_length=500, blank=True)
+    crop_box = models.JSONField(default=dict, blank=True)
+    original_perception = models.JSONField(null=True, blank=True)
+    perception = models.JSONField(null=True, blank=True)
+    processing_history = models.JSONField(default=list, blank=True)
+    corrections = models.JSONField(default=list, blank=True)
+    reference_metadata_sha256 = models.CharField(max_length=64)
+    reference_image_sha256 = models.CharField(max_length=64)
+    reference_version = models.PositiveIntegerField(default=1)
+    state = models.CharField(max_length=20, choices=State.choices, default=State.UPLOADED, db_index=True)
+    last_error = models.CharField(max_length=500, blank=True)
+    revision = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["session_key", "state"])]
+        constraints = [models.UniqueConstraint(
+            fields=["session_key"],
+            condition=models.Q(state__in=["uploaded", "processing", "ready", "error", "submitting"]),
+            name="one_active_inspection_draft_per_session",
+        )]
+
+    @property
+    def device_class(self):
+        return self.golden_reference.device_class
+
+class InspectionSequence(models.Model):
+    """Database-backed attempt allocation per exact reference and panel identifier."""
+    golden_reference = models.ForeignKey(GoldenReference, on_delete=models.PROTECT, related_name="inspection_sequences")
+    panel_id = models.CharField(max_length=120)
+    next_attempt = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["golden_reference", "panel_id"], name="inspection_sequence_reference_panel_unique")]
+
+class Inspection(models.Model):
+    """Immutable evidence record consumed later by the Phase 4 comparison service."""
+    class ComparisonStatus(models.TextChoices):
+        PENDING = "PENDING_COMPARISON", "Pending comparison"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source_draft = models.OneToOneField(InspectionDraft, on_delete=models.PROTECT, related_name="inspection")
+    golden_reference = models.ForeignKey(GoldenReference, on_delete=models.PROTECT, related_name="inspections")
+    panel_id = models.CharField(max_length=120)
+    associate_name = models.CharField(max_length=120)
+    attempt_number = models.PositiveIntegerField()
+    device_name = models.CharField(max_length=200, blank=True)
+    device_id = models.CharField(max_length=200, blank=True)
+    source_image_path = models.CharField(max_length=500)
+    image_path = models.CharField(max_length=500)
+    annotated_image_path = models.CharField(max_length=500)
+    metadata_path = models.CharField(max_length=500)
+    original_perception = models.JSONField()
+    perception = models.JSONField()
+    metadata = models.JSONField()
+    corrections = models.JSONField(default=list, blank=True)
+    crop_box = models.JSONField(default=dict, blank=True)
+    processing_status = models.CharField(max_length=20)
+    comparison_status = models.CharField(max_length=32, choices=ComparisonStatus.choices, default=ComparisonStatus.PENDING, db_index=True)
+    reference_metadata_sha256 = models.CharField(max_length=64)
+    reference_image_sha256 = models.CharField(max_length=64)
+    submitted_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-submitted_at"]
+        constraints = [models.UniqueConstraint(fields=["golden_reference", "panel_id", "attempt_number"], name="inspection_reference_panel_attempt_unique")]
+        indexes = [models.Index(fields=["golden_reference", "panel_id", "attempt_number"])]
+
+    @property
+    def project(self):
+        return self.golden_reference.project
+
+    @property
+    def device_class(self):
+        return self.golden_reference.device_class

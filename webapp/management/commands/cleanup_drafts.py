@@ -5,7 +5,7 @@ from pathlib import Path
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.utils import timezone
-from webapp.models import GenerationDraft
+from webapp.models import GenerationDraft, InspectionDraft
 from webapp.services.storage import draft_path
 
 class Command(BaseCommand):
@@ -33,4 +33,18 @@ class Command(BaseCommand):
                     shutil.rmtree(folder)
             draft.delete()
             removed += 1
-        self.stdout.write(f"Removed {removed} abandoned draft(s).")
+        inspections_removed = 0
+        inspection_drafts = InspectionDraft.objects.filter(updated_at__lt=cutoff).exclude(
+            state__in=[InspectionDraft.State.SUBMITTED, InspectionDraft.State.SUBMITTING]
+        ).exclude(inspection__isnull=False)
+        for draft in inspection_drafts.iterator():
+            candidates = [draft_path(path) for path in (draft.source_image_path, draft.crop_image_path) if path]
+            directories = {path.parent for path in candidates}
+            for folder in directories:
+                if folder.name != str(draft.id) or root not in folder.parents:
+                    raise ValueError("Refusing to clean an inspection draft outside its UUID storage folder.")
+                if folder.exists():
+                    shutil.rmtree(folder)
+            draft.delete()
+            inspections_removed += 1
+        self.stdout.write(f"Removed {removed} generation draft(s) and {inspections_removed} inspection draft(s).")

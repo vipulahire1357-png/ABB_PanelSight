@@ -1,5 +1,6 @@
 from django.urls import path
 from . import views
+from . import inspection_views
 
 app_name = "webapp"
 urlpatterns = [
@@ -12,4 +13,12 @@ urlpatterns = [
     path("drafts/<uuid:draft_id>/image/<str:kind>/", views.draft_image, name="draft_image"),
     path("references/<uuid:reference_id>/", views.reference_detail, name="reference_detail"),
     path("references/<uuid:reference_id>/image/<str:kind>/", views.reference_image, name="reference_image"),
+    path("inspect/", inspection_views.inspect_page, name="inspect"),
+    path("projects/<uuid:project_id>/references/", inspection_views.project_references, name="project_references"),
+    path("inspections/generate/", inspection_views.generate_inspection, name="inspection_generate"),
+    path("inspection-drafts/<uuid:draft_id>/correct/", inspection_views.correct_inspection, name="inspection_correct"),
+    path("inspection-drafts/<uuid:draft_id>/reanalyse/", inspection_views.reanalyse_inspection, name="inspection_reanalyse"),
+    path("inspection-drafts/<uuid:draft_id>/discard/", inspection_views.discard_inspection, name="inspection_discard"),
+    path("inspection-drafts/<uuid:draft_id>/submit/", inspection_views.submit_inspection, name="inspection_submit"),
+    path("inspection-drafts/<uuid:draft_id>/image/<str:kind>/", inspection_views.inspection_draft_image, name="inspection_draft_image"),
 ]

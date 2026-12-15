@@ -1,0 +1,301 @@
+"""Phase 3 associate workflow views; extraction and persistence remain in services."""
+from __future__ import annotations
+import json
+import shutil
+import uuid
+from pathlib import Path
+from django.conf import settings
+from django.db import IntegrityError, transaction
+from django.db.models import F
+from django.http import FileResponse, Http404, JsonResponse
+from django.shortcuts import get_object_or_404, render
+from django.utils import timezone
+from django.views.decorators.http import require_GET, require_POST
+from inspection_engine import load_settings
+from inspection_engine.redaction import redact
+from inspection_engine.schemas import PerceptionResult, ProcessingStatus
+from .forms import InspectionForm
+from .models import InspectionDraft, Project
+from .services.corrections import apply_inspection_label_edits, persist_inspection_corrections
+from .services.inspections import (ReferenceUnavailable, eligible_references, get_reference_binding,
+                                   publish_inspection, run_inspection)
+from .services.perception import crop_png, decode_upload
+from .services.projects import active_projects
+from .services.storage import draft_dir, draft_path, write_bytes
+
+def _error(message, status=400):
+    return JsonResponse({"ok": False, "error": str(message)}, status=status)
+
+def _draft(request, draft_id):
+    if not request.session.session_key:
+        raise Http404
+    return get_object_or_404(InspectionDraft, id=draft_id, session_key=request.session.session_key)
+
+def _set_common_session(request, project_id, panel_id, associate_name):
+    request.session["panelsight_inspection_project"] = str(project_id)
+    request.session["panelsight_inspection_panel"] = panel_id
+    request.session["panelsight_associate"] = associate_name
+
+@require_GET
+def inspect_page(request):
+    if not request.session.session_key:
+        request.session.create()
+    projects = list(active_projects())
+    draft = InspectionDraft.objects.filter(session_key=request.session.session_key,
+        state__in=[InspectionDraft.State.UPLOADED, InspectionDraft.State.PROCESSING,
+                   InspectionDraft.State.READY, InspectionDraft.State.ERROR,
+                   InspectionDraft.State.SUBMITTING]).select_related("project", "golden_reference").first()
+    selected = (str(draft.project_id) if draft else
+                request.GET.get("project") or request.session.get("panelsight_inspection_project", ""))
+    if selected and not any(str(project.id) == selected for project in projects):
+        selected = str(projects[0].id) if projects else ""
+    project = next((project for project in projects if str(project.id) == selected), None)
+    references = eligible_references(project) if project else []
+    context = {
+        "active_page": "inspect", "projects": projects, "selected_project": selected,
+        "panel_id": draft.panel_id if draft else request.session.get("panelsight_inspection_panel", ""),
+        "associate_name": draft.associate_name if draft else request.session.get("panelsight_associate", ""),
+        "selected_reference": str(draft.golden_reference_id) if draft else "",
+        "references": [{"reference_id": item["reference_id"], "device_class": item["device_class"]} for item in references],
+        "has_references": bool(references), "draft": draft, "generation_key": uuid.uuid4(),
+        "success_message": request.session.pop("panelsight_inspection_success", ""),
+    }
+    if draft and draft.perception:
+        upper = draft.perception.get("upper", [])
+        lower = draft.perception.get("lower", [])
+        context["ferrule_rows"] = [
+            {"upper": upper[index] if index < len(upper) else None,
+             "lower": lower[index] if index < len(lower) else None}
+            for index in range(max(len(upper), len(lower)))
+        ]
+    return render(request, "webapp/image_preparation_inspect.html", context)
+
+@require_GET
+def project_references(request, project_id):
+    project = active_projects().filter(id=project_id).first()
+    if project is None:
+        return _error("Select an active project.", 404)
+    references = eligible_references(project)
+    return JsonResponse({"ok": True, "references": [
+        {"reference_id": item["reference_id"], "device_class": item["device_class"]} for item in references
+    ], "message": "" if references else "No Golden References have been submitted for this project. Create a Golden Reference in Inspection Setup before inspecting devices."})
+
+@require_POST
+def generate_inspection(request):
+    form = InspectionForm(request.POST, request.FILES)
+    if not form.is_valid():
+        return _error(" ".join(str(error) for errors in form.errors.values() for error in errors))
+    if not request.session.session_key:
+        request.session.create()
+    project = active_projects().filter(id=form.cleaned_data["project_id"]).first()
+    if project is None:
+        return _error("Select an active project.")
+    try:
+        binding = get_reference_binding(project.id, form.cleaned_data["golden_reference_id"])
+    except ReferenceUnavailable as exc:
+        return _error(exc)
+    generation_key = form.cleaned_data["generation_key"]
+    existing = InspectionDraft.objects.filter(generation_key=generation_key,
+        session_key=request.session.session_key).first()
+    if existing:
+        if (existing.project_id != project.id or existing.panel_id != form.cleaned_data["panel_id"] or
+                existing.golden_reference_id != binding.reference.id or existing.associate_name != form.cleaned_data["associate_name"]):
+            return _error("This request key is already bound to different inspection details.", 409)
+        return JsonResponse({"ok": True, "draft_id": str(existing.id), "state": existing.state, "reused": True})
+    active = InspectionDraft.objects.filter(session_key=request.session.session_key,
+        state__in=[InspectionDraft.State.UPLOADED, InspectionDraft.State.PROCESSING,
+                   InspectionDraft.State.READY, InspectionDraft.State.ERROR,
+                   InspectionDraft.State.SUBMITTING]).first()
+    if active:
+        return _error("Finish, reanalyse, or discard the current inspection before starting another.", 409)
+    upload = form.cleaned_data.get("image")
+    if upload is None:
+        return _error("Upload or capture an image before inspecting.")
+    try:
+        source_bytes = upload.read()
+        loaded = decode_upload(source_bytes, Path(upload.name).name)
+        if loaded.source_format not in {"JPEG", "PNG", "WEBP"}:
+            return _error("Only JPG, JPEG, PNG and WEBP images are supported.")
+        crop_box = json.loads(form.cleaned_data["crop"])
+        crop_bytes = crop_png(loaded, crop_box)
+    except Exception as exc:
+        return _error(exc)
+    draft_id = uuid.uuid4()
+    try:
+        draft = InspectionDraft.objects.create(
+            id=draft_id, generation_key=generation_key, session_key=request.session.session_key,
+            project=project, golden_reference=binding.reference,
+            panel_id=form.cleaned_data["panel_id"], associate_name=form.cleaned_data["associate_name"],
+            crop_box=crop_box, reference_metadata_sha256=binding.metadata_sha256,
+            reference_image_sha256=binding.image_sha256, reference_version=binding.version,
+            state=InspectionDraft.State.PROCESSING)
+    except IntegrityError:
+        existing = InspectionDraft.objects.filter(generation_key=generation_key,
+            session_key=request.session.session_key).first()
+        if existing:
+            return JsonResponse({"ok": True, "draft_id": str(existing.id), "state": existing.state, "reused": True})
+        return _error("Another inspection request is already processing.", 409)
+    _set_common_session(request, project.id, draft.panel_id, draft.associate_name)
+    folder = None
+    try:
+        folder = draft_dir(request.session.session_key, str(draft.id))
+        extension = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}[loaded.source_format]
+        source_path, crop_path = folder / f"source{extension}", folder / "crop.png"
+        write_bytes(source_path, source_bytes)
+        write_bytes(crop_path, crop_bytes)
+        draft.source_image_path = source_path.relative_to(settings.MEDIA_ROOT).as_posix()
+        draft.crop_image_path = crop_path.relative_to(settings.MEDIA_ROOT).as_posix()
+        draft.save(update_fields=["source_image_path", "crop_image_path", "updated_at"])
+        metadata, annotated = run_inspection(crop_bytes, f"inspection{extension}")
+        metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
+        draft.original_perception = metadata
+        draft.perception = json.loads(json.dumps(metadata))
+        draft.state = (InspectionDraft.State.ERROR if metadata.get("status") == ProcessingStatus.ERROR.value
+                       else InspectionDraft.State.READY)
+        draft.last_error = metadata.get("error", {}).get("message", "") if draft.state == InspectionDraft.State.ERROR else ""
+        if annotated:
+            write_bytes(folder / "annotated.jpg", annotated)
+        draft.save(update_fields=["original_perception", "perception", "state", "last_error", "updated_at"])
+        return JsonResponse({"ok": True, "draft_id": str(draft.id), "state": draft.state})
+    except Exception:
+        if folder and folder.exists():
+            shutil.rmtree(folder)
+        draft.source_image_path = ""
+        draft.crop_image_path = ""
+        draft.state = InspectionDraft.State.ERROR
+        draft.last_error = "Inspection generation failed while processing or storing the canonical crop."
+        draft.save(update_fields=["source_image_path", "crop_image_path", "state", "last_error", "updated_at"])
+        return JsonResponse({"ok": True, "draft_id": str(draft.id), "state": draft.state,
+                             "warning": draft.last_error})
+
+@require_POST
+def correct_inspection(request, draft_id):
+    draft = _draft(request, draft_id)
+    if draft.state != InspectionDraft.State.READY:
+        return _error("Only a ready inspection can be edited.", 409)
+    try:
+        payload = json.loads(request.body or b"{}")
+        if not isinstance(payload, dict) or set(payload) != {"revision", "edits"}:
+            return _error("Correction request must contain only revision and label edits.")
+        revision = int(payload["revision"])
+        edits = payload["edits"]
+        if revision != draft.revision:
+            return _error("This inspection changed. Reload it before editing.", 409)
+        metadata, corrections, overlay = apply_inspection_label_edits(draft, edits, revision, draft.associate_name)
+        annotation_path = draft_path(draft.crop_image_path).parent / f"annotated-r{revision + 1}.jpg"
+        try:
+            with transaction.atomic():
+                claimed = InspectionDraft.objects.filter(id=draft.id, session_key=request.session.session_key,
+                    state=InspectionDraft.State.READY, revision=revision).update(revision=revision + 1)
+                if not claimed:
+                    return _error("This inspection changed. Reload it before editing.", 409)
+                persist_inspection_corrections(draft, revision, metadata, corrections, overlay)
+        except Exception:
+            annotation_path.unlink(missing_ok=True)
+            raise
+        return JsonResponse({"ok": True, "revision": draft.revision, "perception": draft.perception})
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+        return _error(exc)
+    except OSError:
+        return _error("Could not save the updated annotation. The inspection draft is unchanged.", 500)
+
+@require_POST
+def reanalyse_inspection(request, draft_id):
+    draft = _draft(request, draft_id)
+    if draft.state not in {InspectionDraft.State.READY, InspectionDraft.State.ERROR}:
+        return _error("This inspection cannot be reanalysed in its current state.", 409)
+    try:
+        payload = json.loads(request.body or b"{}")
+        if not isinstance(payload, dict) or set(payload) != {"revision"}:
+            return _error("Reanalysis request must contain the current revision.")
+        revision = int(payload["revision"])
+        if revision != draft.revision:
+            return _error("This inspection changed. Reload it before reanalysis.", 409)
+        with transaction.atomic():
+            claimed = InspectionDraft.objects.filter(id=draft.id, session_key=request.session.session_key,
+                state__in=[InspectionDraft.State.READY, InspectionDraft.State.ERROR], revision=revision).update(
+                    state=InspectionDraft.State.PROCESSING, revision=F("revision") + 1)
+            if not claimed:
+                return _error("This inspection is already being processed.", 409)
+            old_run = {"revision": revision, "original_perception": draft.original_perception,
+                       "perception": draft.perception, "corrections": draft.corrections,
+                       "recorded_at": timezone.now().isoformat()}
+            draft.processing_history = [*draft.processing_history, old_run]
+            draft.state = InspectionDraft.State.PROCESSING
+            draft.revision = revision + 1
+            draft.save(update_fields=["state", "revision", "processing_history", "updated_at"])
+        crop_bytes = draft_path(draft.crop_image_path).read_bytes()
+        metadata, annotated = run_inspection(crop_bytes, "inspection.png")
+        metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
+        folder = draft_path(draft.crop_image_path).parent
+        if annotated:
+            write_bytes(folder / f"annotated-r{draft.revision}.jpg", annotated)
+        draft.original_perception = metadata
+        draft.perception = json.loads(json.dumps(metadata))
+        draft.corrections = []
+        draft.last_error = metadata.get("error", {}).get("message", "") if metadata.get("status") == ProcessingStatus.ERROR.value else ""
+        draft.state = InspectionDraft.State.ERROR if metadata.get("status") == ProcessingStatus.ERROR.value else InspectionDraft.State.READY
+        draft.save(update_fields=["original_perception", "perception", "corrections", "last_error", "state", "updated_at"])
+        return JsonResponse({"ok": True, "draft_id": str(draft.id), "state": draft.state, "revision": draft.revision})
+    except Exception:
+        draft.refresh_from_db()
+        draft.state = InspectionDraft.State.ERROR
+        draft.last_error = "Reanalysis failed. Retry explicitly or discard this draft."
+        draft.save(update_fields=["state", "last_error", "updated_at"])
+        return _error(draft.last_error, 502)
+
+@require_POST
+def discard_inspection(request, draft_id):
+    draft = _draft(request, draft_id)
+    if draft.state in {InspectionDraft.State.PROCESSING, InspectionDraft.State.SUBMITTING, InspectionDraft.State.SUBMITTED}:
+        return _error("A submitted or submitting inspection cannot be discarded.", 409)
+    _set_common_session(request, draft.project_id, draft.panel_id, draft.associate_name)
+    changed = InspectionDraft.objects.filter(id=draft.id, session_key=request.session.session_key,
+        state=draft.state, revision=draft.revision).update(state=InspectionDraft.State.DISCARDED, revision=F("revision") + 1)
+    if not changed:
+        return _error("This inspection changed. Reload the page.", 409)
+    if draft.crop_image_path:
+        folder = draft_path(draft.crop_image_path).parent.resolve()
+        media_root = Path(settings.MEDIA_ROOT).resolve()
+        if folder.name == str(draft.id) and media_root in folder.parents:
+            try:
+                shutil.rmtree(folder)
+            except OSError:
+                pass  # The retention cleanup command can remove a locked discarded folder later.
+    return JsonResponse({"ok": True})
+
+@require_POST
+def submit_inspection(request, draft_id):
+    draft = _draft(request, draft_id)
+    try:
+        payload = json.loads(request.body or b"{}")
+        if not isinstance(payload, dict) or set(payload) != {"revision", "confirmed"}:
+            return _error("Submission request must contain only revision and confirmation.")
+        record = publish_inspection(draft, confirmed=payload["confirmed"], expected_revision=int(payload["revision"]))
+    except ValueError as exc:
+        return _error(exc, 422 if "Confirm" in str(exc) or "failed" in str(exc) else 409)
+    except (TypeError, KeyError, json.JSONDecodeError):
+        return _error("Invalid inspection submission request.")
+    _set_common_session(request, draft.project_id, draft.panel_id, draft.associate_name)
+    request.session["panelsight_inspection_success"] = (
+        f"Inspection saved for Panel {record.panel_id}, {record.device_class}. Inspection ID: {record.id}. "
+        "Comparison is pending.")
+    return JsonResponse({"ok": True, "inspection_id": str(record.id), "panel_id": record.panel_id,
+                         "device_class": record.device_class, "comparison_status": record.comparison_status})
+
+@require_GET
+def inspection_draft_image(request, draft_id, kind):
+    draft = _draft(request, draft_id)
+    paths = {"source": draft.source_image_path, "crop": draft.crop_image_path}
+    if kind == "annotated":
+        parent = Path(draft.crop_image_path).parent.as_posix()
+        revision_path = f"{parent}/annotated-r{draft.revision}.jpg" if draft.revision > 1 else f"{parent}/annotated.jpg"
+        paths[kind] = revision_path
+    if kind not in paths or not paths[kind]:
+        raise Http404
+    path = draft_path(paths[kind])
+    if not path.is_file():
+        raise Http404
+    response = FileResponse(path.open("rb"), content_type="image/jpeg" if path.suffix.lower() in {".jpg", ".jpeg"} else "image/png")
+    response["Cache-Control"] = "private, no-store"
+    return response

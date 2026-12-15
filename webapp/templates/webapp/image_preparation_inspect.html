@@ -1,0 +1,89 @@
+{% extends 'webapp/base.html' %}
+{% load static %}
+{% block title %}Image Preparation and Inspect | ABB PanelSight{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow red">ASSOCIATE WORKFLOW</div><h1>Image Preparation and Inspect</h1><p>Capture what is present in the image. Reference comparison will be performed in a later phase.</p></div><div class="step-chip"><b>PHASE 3</b><span>Independent observation</span></div></section>
+<div id="notice" class="notice" role="status" {% if not success_message %}hidden{% endif %}>{{ success_message }}</div>
+
+<section class="panel inspect-details-panel">
+  <div class="section-heading"><div class="section-index">01</div><div><h2>Inspection Details</h2><p>Select the project and Golden Reference, then identify the panel and associate.</p></div></div>
+  <fieldset class="inspection-detail-grid" {% if draft %}disabled{% endif %}>
+    <label>Select Project <span class="required">*</span><select id="inspection-project" required {% if not projects %}disabled{% endif %}>
+      <option value="">Select an active project</option>{% for project in projects %}<option value="{{ project.id }}" {% if selected_project == project.id|stringformat:'s' %}selected{% endif %}>{{ project.name }}</option>{% endfor %}
+    </select></label>
+    <label>Panel ID <span class="required">*</span><input id="panel-id" maxlength="120" required value="{{ panel_id }}" placeholder="e.g. PNL-001" autocomplete="off"></label>
+    <label>Device Class <span class="required">*</span><select id="reference-id" required {% if not has_references %}disabled{% endif %}>
+      <option value="">Select a registered device class</option>{% for item in references %}<option value="{{ item.reference_id }}" {% if selected_reference == item.reference_id %}selected{% endif %}>{{ item.device_class }}</option>{% endfor %}
+    </select></label>
+    <label>Associate Name <span class="required">*</span><input id="associate-name" maxlength="120" required value="{{ associate_name }}" placeholder="Associate name" autocomplete="name"></label>
+  </fieldset>
+  <div id="reference-message" class="reference-empty" {% if has_references %}hidden{% endif %}>No Golden References have been submitted for this project. Create a Golden Reference in Inspection Setup before inspecting devices.</div>
+  {% if draft %}<div class="locked-context"><span class="lock-icon">●</span> Inspection details are bound to this draft. Discard it before changing the project, panel, Device Class or associate.</div>{% endif %}
+</section>
+
+<section class="panel image-preparation-panel">
+  <div class="section-heading"><div class="section-index">02</div><div><h2>Image Preparation</h2><p>Upload or capture one device, select its crop, and start independent perception.</p></div></div>
+  {% if not draft %}
+  <form id="inspect-form" action="{% url 'webapp:inspection_generate' %}" method="post" enctype="multipart/form-data">{% csrf_token %}
+    <input type="hidden" name="generation_key" value="{{ generation_key }}"><input type="hidden" name="crop" id="crop-value" value="">
+    <input type="hidden" name="project_id" id="submit-project"><input type="hidden" name="panel_id" id="submit-panel"><input type="hidden" name="golden_reference_id" id="submit-reference"><input type="hidden" name="associate_name" id="submit-associate">
+    <div class="upload-row"><label class="button secondary upload-button">Upload Image<input id="image-input" name="image" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden></label><button id="open-camera" class="button secondary" type="button">Take Photo</button><span id="file-name" class="file-hint">JPG, PNG or WEBP · validated against engine limits</span></div>
+    <div id="crop-area" class="crop-area" hidden>
+      <div class="crop-toolbar"><div><b>Manual Crop</b><span>Drag across the target device. The server crops from the orientation-corrected original.</span></div><div class="crop-tools"><button id="reset-crop" type="button" class="text-button">Reset Crop</button><button id="replace-image" type="button" class="text-button">Replace Image</button><button id="clear-image" type="button" class="text-button muted">Clear Image</button></div></div>
+      <div class="canvas-wrap"><canvas id="crop-canvas" aria-label="Image crop selection canvas"></canvas></div>
+      <div class="crop-footer"><span id="crop-size">Full image selected</span><button id="confirm-crop" class="button small secondary" type="button">Confirm Crop</button><span id="crop-confirmed" class="confirmed" hidden>✓ Crop confirmed</span></div>
+      <div id="crop-preview-wrap" class="crop-preview" hidden><span>Confirmed crop preview</span><img id="crop-preview" alt="Preview of confirmed device crop"></div>
+    </div>
+    <div class="form-actions"><button id="inspect-button" class="button primary" type="submit" {% if not has_references %}disabled{% endif %}>Inspect <span>→</span></button><span class="action-note">ABBY is called only after Inspect.</span></div>
+  </form>
+  {% else %}
+    <div class="inspection-bound-image"><figure><a href="{% url 'webapp:inspection_draft_image' draft.id 'crop' %}" target="_blank" rel="noopener"><img src="{% url 'webapp:inspection_draft_image' draft.id 'crop' %}" alt="Canonical cropped inspection image"></a><figcaption>Canonical crop · {{ draft.crop_box.width }} × {{ draft.crop_box.height }} source pixels</figcaption></figure><span class="bound-image-note">The original image and crop are fixed for this draft. Reanalyse uses this exact crop.</span></div>
+    {% if draft.state == 'processing' or draft.state == 'submitting' %}<div class="processing-banner"><span class="spinner" aria-hidden="true"></span><span>{% if draft.state == 'processing' %}Inspecting image with ABBY…{% else %}Saving inspection evidence…{% endif %}</span></div>{% endif %}
+    <div class="bound-actions">
+      {% if draft.state == 'ready' or draft.state == 'error' %}<button id="reanalyse-inspection" class="button secondary" type="button" data-url="{% url 'webapp:inspection_reanalyse' draft.id %}" data-revision="{{ draft.revision }}">Reanalyse this crop</button>{% endif %}
+      {% if draft.state != 'processing' and draft.state != 'submitting' and draft.state != 'submitted' %}<button id="discard-inspection" class="button danger-outline" type="button" data-url="{% url 'webapp:inspection_discard' draft.id %}">Discard draft and change details</button>{% endif %}
+    </div>
+  {% endif %}
+</section>
+
+{% if draft and draft.perception %}
+<section class="panel inspection-output-panel" id="inspection-output">
+  <div class="section-heading"><div class="section-index">03</div><div><h2>Inspection Output</h2><p>Review the visible observations. The selected Golden Reference is retained for the later comparison phase.</p></div><span class="result-badge {% if draft.perception.status == 'COMPLETE' %}complete{% elif draft.perception.status == 'ERROR' %}error{% else %}review{% endif %}">{{ draft.perception.status }}</span></div>
+  {% if draft.last_error %}<div class="error-banner">{{ draft.last_error }}</div>{% endif %}
+  {% if draft.perception.schema_version %}
+  <div class="inspect-result-layout">
+    <div class="inspect-result-images">
+      <figure><a href="{% url 'webapp:inspection_draft_image' draft.id 'crop' %}" target="_blank" rel="noopener"><img src="{% url 'webapp:inspection_draft_image' draft.id 'crop' %}" alt="Original cropped inspection image"></a><figcaption>Original cropped image · open image to enlarge</figcaption></figure>
+      {% if draft.perception.status != 'ERROR' %}<figure><a href="{% url 'webapp:inspection_draft_image' draft.id 'annotated' %}?r={{ draft.revision }}" target="_blank" rel="noopener"><img src="{% url 'webapp:inspection_draft_image' draft.id 'annotated' %}?r={{ draft.revision }}" alt="OpenCV annotated inspection image"></a><figcaption>OpenCV annotation · revision {{ draft.revision }}</figcaption></figure>{% endif %}
+    </div>
+    <div class="inspect-observations">
+      <div class="metadata-strip"><span><small>PROJECT</small>{{ draft.project.name }}</span><span><small>PANEL ID</small>{{ draft.panel_id }}</span><span><small>DEVICE CLASS</small>{{ draft.golden_reference.device_class }}</span><span><small>ASSOCIATE</small>{{ draft.associate_name }}</span></div>
+      <div class="inspection-device-info">
+        <h3>Device Information</h3><table class="observation-table"><thead><tr><th>Device Name</th><th>Device ID</th><th>Device ID Coordinates (px)</th><th>Device Coordinates (px)</th></tr></thead><tbody><tr>
+          <td>{% if draft.perception.device %}<span class="read-label">{{ draft.perception.device.name|default:'Unresolved' }}</span><input class="inspect-edit-label" data-obs="DEVICE" value="{{ draft.perception.device.name|default:'' }}" maxlength="200" hidden>{% else %}<span class="unresolved">Device observation unavailable</span>{% endif %}</td>
+          <td>{% if draft.perception.device_id %}<span class="read-label">{{ draft.perception.device_id.text|default:'Unresolved' }}</span><input class="inspect-edit-label" data-obs="DEVICE_ID" value="{{ draft.perception.device_id.text|default:'' }}" maxlength="200" hidden>{% else %}<span class="unresolved">Unresolved</span>{% endif %}</td>
+          <td>{{ draft.perception.device_id.box_px|default:'Unavailable' }}</td><td>{{ draft.perception.device.box_px|default:'Unavailable' }}</td>
+        </tr></tbody></table>
+      </div>
+      <div class="ferrule-table-wrap"><h3>Ferrule Observations</h3><table class="observation-table ferrule-observation-table"><thead><tr><th>Upper Ferrules ID</th><th>Upper Ferrules Coordinates</th><th>Lower Ferrules ID</th><th>Lower Ferrules Coordinates</th></tr></thead><tbody>
+        {% for row in ferrule_rows %}<tr>
+          <td>{% if row.upper %}<span class="read-label">{{ row.upper.text|default:'Unreadable' }}</span><input class="inspect-edit-label" data-obs="{{ row.upper.obs_id }}" value="{{ row.upper.text|default:'' }}" maxlength="200" hidden><code>{{ row.upper.obs_id }} · {{ row.upper.status }}</code>{% endif %}</td>
+          <td>{% if row.upper %}{{ row.upper.box_px|default:'Unavailable' }}{% endif %}</td>
+          <td>{% if row.lower %}<span class="read-label">{{ row.lower.text|default:'Unreadable' }}</span><input class="inspect-edit-label" data-obs="{{ row.lower.obs_id }}" value="{{ row.lower.text|default:'' }}" maxlength="200" hidden><code>{{ row.lower.obs_id }} · {{ row.lower.status }}</code>{% endif %}</td>
+          <td>{% if row.lower %}{{ row.lower.box_px|default:'Unavailable' }}{% endif %}</td>
+        </tr>{% empty %}<tr><td colspan="4" class="empty-cell">No assigned upper or lower ferrules were detected.</td></tr>{% endfor %}
+      </tbody></table><p class="table-note">Upper and lower rows are sorted independently. Entries in the same table row are not electrically paired.</p></div>
+      {% if draft.perception.unassigned %}<div class="unassigned-list"><b>Unassigned observations · read-only</b>{% for obs in draft.perception.unassigned %}<div><code>{{ obs.obs_id }}</code><span>{{ obs.text|default:'Unreadable label' }}</span><small>{{ obs.status }} · {{ obs.box_px|default:'No valid coordinates' }}</small></div>{% endfor %}</div>{% endif %}
+      <div class="inspection-status-notes"><b>Processing status: {{ draft.perception.status }}</b><span>Processing uncertainty is not a manufacturing result. No PASS or FAIL comparison has been performed.</span></div>
+      {% if draft.perception.issues or draft.perception.model_issues or draft.perception.image_quality.warnings %}<div class="issue-list"><b>Warnings and structural notes</b>{% for issue in draft.perception.issues %}<div class="issue-item {{ issue.severity }}"><code>{{ issue.code }}</code> {{ issue.message }}</div>{% endfor %}{% for issue in draft.perception.model_issues %}<div class="issue-item review">{{ issue }}</div>{% endfor %}{% for issue in draft.perception.image_quality.warnings %}<div class="issue-item info">Image: {{ issue }}</div>{% endfor %}</div>{% endif %}
+      <div class="edit-actions"><button id="edit-inspection" class="button secondary" type="button" {% if draft.state != 'ready' %}disabled{% endif %}>Edit</button><button id="save-inspection-edits" class="button primary" type="button" data-url="{% url 'webapp:inspection_correct' draft.id %}" data-revision="{{ draft.revision }}" hidden>Save Changes</button><button id="cancel-inspection-edits" class="button secondary" type="button" hidden>Cancel</button></div>
+      {% if draft.state == 'ready' %}<div class="inspection-submit-row"><label class="check-label"><input id="confirm-inspection" type="checkbox"> I confirm these observations represent what is visible in the inspected image.</label><button id="submit-inspection" class="button primary" type="button" data-url="{% url 'webapp:inspection_submit' draft.id %}" data-revision="{{ draft.revision }}">Submit Inspection</button></div>{% endif %}
+    </div>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
+<dialog id="camera-dialog" class="camera-dialog"><div class="dialog-head"><div><h2>Take Photo</h2><p>Frame the device and capture a clear image.</p></div><button id="close-camera" class="close-button" type="button" aria-label="Close camera">×</button></div><label class="camera-select-label">Camera<select id="camera-select"></select></label><video id="camera-video" autoplay playsinline></video><canvas id="capture-canvas" hidden></canvas><div class="dialog-actions"><button id="retake-photo" class="button secondary" type="button" hidden>Retake</button><button id="capture-photo" class="button primary" type="button">Capture Photo</button><button id="use-photo" class="button primary" type="button" hidden>Use Photo</button></div><div id="camera-error" class="inline-error" role="alert"></div></dialog>
+{% endblock %}
+{% block scripts %}<script src="{% static 'webapp/js/inspection_workflow.js' %}" defer></script>{% endblock %}
