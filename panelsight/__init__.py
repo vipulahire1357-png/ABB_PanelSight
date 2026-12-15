@@ -1,5 +1,0 @@
-"""ABB PanelSight - AI-assisted visual inspection of electrical panels."""
-__version__ = "1.0.0"
-INSPECTION_SCHEMA = "panelsight.inspection.v1"
-IMAGE_SCHEMA = "panelsight.image.v1"
-REFERENCE_SCHEMA = "panelsight.reference.v1"
