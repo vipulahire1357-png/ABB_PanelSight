@@ -3,6 +3,63 @@
 Generated: 2026-12-15. Scope: Common Inspection Engine only (no Django, no GUI, no Golden
 Reference database, no comparison engine, no PASS/FAIL).
 
+## Phase 2 implementation update (2026-12-15)
+
+The Django Inspection Setup foundation is implemented in `panelsight/` and `webapp/` while
+preserving the Phase 1 engine. This update supersedes the Phase 1-only scope statement above.
+
+### Implemented
+
+- Django project and default Inspection Setup page, responsive ABB-inspired layout, shared sidebar,
+  and disabled upcoming modules.
+- SQLite projects with UUID identifiers, case-insensitive uniqueness, archive-only removal, and
+  preserved references for archived projects.
+- Session-bound, idempotency-keyed generation drafts; Phase 1 image validation and orientation
+  correction; server-side manual crop; and a single `InspectionEngine.inspect_sync()` request on
+  explicit Generate.
+- Browser camera selection and capture with stream teardown; canvas crop selection, reset,
+  confirmation, and preview; upload, replace, and clear.
+- Structured observation review, label/status correction with revision checks and an audit trail,
+  read-only coordinates, and local OpenCV overlay regeneration without ABBY calls.
+- Submission checks for unresolved OCR, boxes, row visibility, unassigned ferrules, duplicate
+  Device Class, and archived projects.
+- Atomic reference storage under `Inspection History/<Project>/<Device Class>/{Images,Metadata}`;
+  preserves full source, canonical lossless crop, annotation, and app-level JSON metadata.
+- CSRF-protected endpoints, session ownership checks, path containment, migrations, and a
+  `cleanup_drafts` command.
+
+### Models and storage
+
+`Project`, `GenerationDraft`, and `GoldenReference` are defined in
+[`webapp/models.py`](webapp/models.py), with migration `webapp/migrations/0001_initial.py`.
+SQLite lives at `data/panelsight.sqlite3`; temporary images are below `data/drafts/`; submitted
+references live below `Inspection History/`. `panelsight.golden_reference.v1` wraps the original
+`panelsight.perception.v1` engine result without changing the Phase 1 contract.
+
+### Installation and startup
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe manage.py migrate
+.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+Do not overwrite `.env`. Camera access uses a secure browser context such as localhost or HTTPS.
+Authentication and network deployment hardening remain out of scope.
+
+### Verification and limitations
+
+- Fresh Phase 1 baseline: **blocked before collection**. `.venv` points to the missing
+  `C:\Users\Admin\AppData\Local\Programs\Python\Python311\python.exe`; `py -0p` reports no
+  installed Python interpreters. The 118 passed / 2 skipped result later in this report is a
+  historical Phase 1 run, not a fresh baseline for this update.
+- Phase 2 pytest coverage has been added in `tests/test_webapp.py` but **was not executed** because
+  this workspace has no Python interpreter. No test-pass claim is made.
+- Live ABBY extraction and physical camera capture were not exercised. Mocked tests do not prove AI
+  accuracy; camera permissions, device switching, and EXIF-oriented crops need manual verification.
+- This is a local, unauthenticated MVP and is not ready for multi-user or network deployment.
+
 ## 1. Summary of implemented functionality
 
 - One reusable perception service: `InspectionEngine` with an async `inspect()`, a sync

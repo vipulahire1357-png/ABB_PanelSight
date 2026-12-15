@@ -1,0 +1,33 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{% block title %}ABB PanelSight{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'webapp/css/app.css' %}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Main navigation">
+      <a class="brand" href="{% url 'webapp:setup' %}"><span class="brand-mark">ABB</span><span>PanelSight</span></a>
+      <div class="nav-caption">WORKSPACE</div>
+      <nav>
+        <a class="nav-item active" href="{% url 'webapp:setup' %}"><span class="nav-icon">01</span>Inspection Setup</a>
+        <span class="nav-item disabled" aria-disabled="true"><span class="nav-icon">02</span>Image Preparation and Inspect <small>UPCOMING</small></span>
+        <span class="nav-item disabled" aria-disabled="true"><span class="nav-icon">03</span>Inspection Result and Review <small>UPCOMING</small></span>
+        <span class="nav-item disabled" aria-disabled="true"><span class="nav-icon">04</span>Inspection History <small>UPCOMING</small></span>
+      </nav>
+      <div class="sidebar-bottom"><span class="status-dot"></span> Local workspace</div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><div><div class="eyebrow">INDUSTRIAL INSPECTION</div><div class="top-title">ABB PanelSight</div></div><div class="top-right"><span class="status-pill"><i></i> Inspection Setup</span></div></header>
+      <div class="content">{% block content %}{% endblock %}</div>
+      <footer>ABB PanelSight <span>•</span> Common Inspection Engine</footer>
+    </main>
+  </div>
+  <script src="{% static 'webapp/js/workflow.js' %}" defer></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

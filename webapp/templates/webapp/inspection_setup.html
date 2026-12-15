@@ -1,0 +1,69 @@
+{% extends 'webapp/base.html' %}
+{% block title %}Inspection Setup | ABB PanelSight{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow red">CONFIGURATION</div><h1>Inspection Setup</h1><p>Create a project and register reviewed Golden References for each device configuration.</p></div><div class="step-chip"><b>PHASE 2</b><span>Setup workspace</span></div></section>
+<div id="notice" class="notice" role="status" hidden></div>
+<div class="workflow-grid">
+  <section class="panel project-panel">
+    <div class="section-heading"><div class="section-index">01</div><div><h2>Create Project</h2><p>Organize reference devices by project.</p></div></div>
+    <form id="project-form" action="{% url 'webapp:project_create' %}" method="post" class="stack-form">{% csrf_token %}
+      <label>Project Name <span class="required">*</span><input name="name" maxlength="120" required placeholder="e.g. MCC Line 4" autocomplete="off"></label>
+      <label>Description <span class="optional">OPTIONAL</span><textarea name="description" rows="2" placeholder="Project notes"></textarea></label>
+      <button class="button primary" type="submit">Create Project</button>
+    </form>
+    <div class="divider"></div>
+    <label class="field-label" for="project-select">Active projects</label>
+    <div class="inline-controls"><select id="project-select" {% if not projects %}disabled{% endif %}>{% for project in projects %}<option value="{{ project.id }}" {% if selected_project == project.id|stringformat:'s' %}selected{% endif %}>{{ project.name }}</option>{% empty %}<option value="">No active projects</option>{% endfor %}</select><button id="archive-project" class="button danger-outline" type="button" {% if not projects %}disabled{% endif %}>Archive</button></div>
+  </section>
+
+  <section class="panel create-panel">
+    <div class="section-heading"><div class="section-index">02</div><div><h2>Create Golden Reference</h2><p>Capture one device and confirm its crop before perception.</p></div></div>
+    <form id="generate-form" action="{% url 'webapp:generate' %}" method="post" enctype="multipart/form-data">{% csrf_token %}
+      <input type="hidden" name="generation_key" value="{{ generation_key }}"><input type="hidden" name="crop" id="crop-value" value="">
+      <div class="form-grid">
+        <label>Select Project <span class="required">*</span><select name="project_id" required {% if not projects %}disabled{% endif %}>{% for project in projects %}<option value="{{ project.id }}" {% if selected_project == project.id|stringformat:'s' %}selected{% endif %}>{{ project.name }}</option>{% endfor %}</select></label>
+        <label>Device Class <span class="required">*</span><input name="device_class" maxlength="120" required placeholder="e.g. MCB-6P"></label>
+        <label>Admin Name <span class="required">*</span><input name="admin_name" maxlength="120" required value="{{ request.session.panelsight_admin|default:'' }}" placeholder="Administrator name"></label>
+        <label>Description <span class="optional">OPTIONAL</span><input name="description" placeholder="Reference notes"></label>
+      </div>
+      <div class="upload-row"><label class="button secondary upload-button">Upload Image<input id="image-input" name="image" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden></label><button id="open-camera" class="button secondary" type="button">Take Photo</button><span id="file-name" class="file-hint">JPG, PNG or WEBP · validated against engine limits</span></div>
+      <div id="crop-area" class="crop-area" hidden>
+        <div class="crop-toolbar"><div><b>Manual Crop</b><span>Drag crosshair across the device area. Confirm the crop to continue.</span></div><div class="crop-tools"><button id="reset-crop" type="button" class="text-button">Reset Crop</button><button id="replace-image" type="button" class="text-button">Replace Image</button><button id="clear-image" type="button" class="text-button muted">Clear Image</button></div></div>
+        <div class="canvas-wrap"><canvas id="crop-canvas" aria-label="Image crop selection canvas"></canvas></div>
+        <div class="crop-footer"><span id="crop-size">Full image selected</span><button id="confirm-crop" class="button small secondary" type="button">Confirm Crop</button><span id="crop-confirmed" class="confirmed" hidden>✓ Crop confirmed</span></div><div id="crop-preview-wrap" class="crop-preview" hidden><span>Confirmed crop preview</span><img id="crop-preview" alt="Preview of confirmed device crop"></div>
+      </div>
+      <div class="form-actions"><button class="button primary generate-button" type="submit" {% if not projects %}disabled{% endif %}>Generate Golden Reference <span>→</span></button><span class="action-note">ABBY is called only after this action.</span></div>
+    </form>
+  </section>
+</div>
+
+{% if draft and draft.perception %}
+<section class="panel generated-panel" id="generated-output">
+  <div class="section-heading"><div class="section-index">03</div><div><h2>Generated Golden Reference</h2><p>AI observations are shown with bounding boxes. Correct OCR labels and review row dispositions before submission.</p></div><span class="result-badge {% if draft.perception.status == 'ERROR' %}error{% elif draft.perception.status == 'COMPLETE' %}complete{% else %}review{% endif %}">{{ draft.perception.status|default:'ERROR' }}</span></div>
+  {% if draft.perception.error %}<div class="error-banner">{{ draft.perception.error.code }}: {{ draft.perception.error.message }}</div>{% endif %}
+  {% if draft.perception.schema_version %}
+  <div class="result-layout">
+    <div class="result-images"><figure><img src="{% url 'webapp:draft_image' draft.id 'annotated' %}" alt="OpenCV annotated Golden Reference"><figcaption>OpenCV annotation · crop coordinates remain read-only</figcaption></figure><details><summary>View cropped source</summary><img src="{% url 'webapp:draft_image' draft.id 'crop' %}" alt="Cropped source image"></details></div>
+    <div class="result-data"><div class="metadata-strip"><span><small>PROJECT</small>{{ draft.project.name }}</span><span><small>DEVICE CLASS</small>{{ draft.device_class }}</span><span><small>DEVICE NAME (AI)</small>{{ draft.perception.device.name|default:'Unresolved' }}</span><span><small>ADMIN</small>{{ draft.admin_name }}</span></div>
+      <div class="observation-table-wrap"><table class="observation-table"><thead><tr><th>Observation</th><th>Extracted label <span class="edit-tag">EDITABLE</span></th><th>Status</th><th>Box (px)</th></tr></thead><tbody>
+      {% if draft.perception.device %}<tr><td>Device Name <code>DEVICE</code></td><td><input class="edit-label" data-obs="DEVICE" data-field="name" value="{{ draft.perception.device.name|default:'' }}" maxlength="200"></td><td>—</td><td>{{ draft.perception.device.box_px|default:'Unavailable' }}</td></tr>{% endif %}
+      {% if draft.perception.device_id %}<tr><td>Device ID <code>DEVICE_ID</code></td><td><input class="edit-label" data-obs="DEVICE_ID" data-field="text" value="{{ draft.perception.device_id.text|default:'' }}" maxlength="200"></td><td><select class="edit-status" data-obs="DEVICE_ID"><option value="{{ draft.perception.device_id.status }}">{{ draft.perception.device_id.status }}</option><option value="ok">ok</option><option value="unreadable">unreadable</option><option value="ambiguous">ambiguous</option><option value="occluded">occluded</option></select></td><td>{{ draft.perception.device_id.box_px|default:'Unavailable' }}</td></tr>{% endif %}
+      {% for obs in draft.perception.upper %}<tr><td>Upper Ferrule <code>{{ obs.obs_id }}</code></td><td><input class="edit-label" data-obs="{{ obs.obs_id }}" data-field="text" value="{{ obs.text|default:'' }}" maxlength="200"></td><td><select class="edit-status" data-obs="{{ obs.obs_id }}"><option value="{{ obs.status }}">{{ obs.status }}</option><option value="ok">ok</option><option value="unreadable">unreadable</option><option value="ambiguous">ambiguous</option><option value="occluded">occluded</option></select></td><td>{{ obs.box_px|default:'Unavailable' }}</td></tr>{% endfor %}
+      {% for obs in draft.perception.lower %}<tr><td>Lower Ferrule <code>{{ obs.obs_id }}</code></td><td><input class="edit-label" data-obs="{{ obs.obs_id }}" data-field="text" value="{{ obs.text|default:'' }}" maxlength="200"></td><td><select class="edit-status" data-obs="{{ obs.obs_id }}"><option value="{{ obs.status }}">{{ obs.status }}</option><option value="ok">ok</option><option value="unreadable">unreadable</option><option value="ambiguous">ambiguous</option><option value="occluded">occluded</option></select></td><td>{{ obs.box_px|default:'Unavailable' }}</td></tr>{% endfor %}
+      {% for obs in draft.perception.unassigned %}<tr class="attention-row"><td>Unassigned <code>{{ obs.obs_id }}</code></td><td><input class="edit-label" data-obs="{{ obs.obs_id }}" data-field="text" value="{{ obs.text|default:'' }}" maxlength="200"></td><td><select class="edit-status" data-obs="{{ obs.obs_id }}"><option value="{{ obs.status }}">{{ obs.status }}</option><option value="ok">ok</option><option value="unreadable">unreadable</option><option value="ambiguous">ambiguous</option><option value="occluded">occluded</option></select></td><td>{{ obs.box_px|default:'Unavailable' }}</td></tr>{% endfor %}
+      </tbody></table></div>
+      {% if draft.perception.issues or draft.perception.model_issues or draft.perception.image_quality.warnings %}<div class="issue-list"><b>Engine review notes</b>{% for issue in draft.perception.issues %}<div class="issue-item {{ issue.severity }}"><code>{{ issue.code }}</code> {{ issue.message }}</div>{% endfor %}{% for issue in draft.perception.model_issues %}<div class="issue-item review">{{ issue }}</div>{% endfor %}{% for issue in draft.perception.image_quality.warnings %}<div class="issue-item info">Image: {{ issue }}</div>{% endfor %}</div>{% endif %}
+      <div class="row-review" id="row-review" data-upper="{{ draft.perception.rows.upper|default:'' }}" data-lower="{{ draft.perception.rows.lower|default:'' }}" data-saved="{{ draft.row_dispositions|yesno:'yes,no' }}" data-unassigned="{{ draft.row_dispositions.unassigned_confirmed|default_if_none:'' }}"><h3>Row review</h3><p>Confirm rows with no detections or partial visibility. An unassigned item needs explicit review.</p><div class="row-review-controls"><label>Upper row<select class="row-disposition" data-row="upper"><option value="">Choose row state</option><option value="present">Present</option><option value="empty">Intentionally empty</option><option value="not_visible">Not visible</option><option value="partial">Partial</option></select></label><label>Lower row<select class="row-disposition" data-row="lower"><option value="">Choose row state</option><option value="present">Present</option><option value="empty">Intentionally empty</option><option value="not_visible">Not visible</option><option value="partial">Partial</option></select></label>{% if draft.perception.unassigned %}<label class="check-label"><input id="unassigned-confirm" type="checkbox"> I reviewed unassigned ferrules</label>{% endif %}</div></div>
+      <div class="result-actions"><button id="save-corrections" class="button secondary" type="button" data-url="{% url 'webapp:correct' draft.id %}" data-revision="{{ draft.revision }}">Save corrections and refresh overlay</button><button id="cancel-edits" class="button secondary" type="button">Cancel unsaved edits</button><label class="check-label review-check"><input id="review-confirm" type="checkbox"> I reviewed the observations, annotations and row visibility</label><button id="submit-reference" class="button primary" type="button" data-url="{% url 'webapp:submit' draft.id %}">Submit Golden Reference</button></div>
+    </div>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="panel submitted-panel"><div class="section-heading"><div class="section-index">04</div><div><h2>Submitted Golden References</h2><p>Saved references for the selected active project.</p></div><span class="count-pill">{{ references|length }} RECORD{{ references|length|pluralize|upper }}</span></div>
+  {% if references %}<div class="reference-list">{% for ref in references %}<article class="reference-row"><img src="{% url 'webapp:reference_image' ref.id 'annotated' %}" alt=""><div class="reference-main"><b>{{ ref.device_class }} <span>·</span> {{ ref.device_name|default:'Device name unavailable' }}</b><small>{{ ref.project.name }} · submitted by {{ ref.admin_name }} · {{ ref.submitted_at|date:'Y-m-d H:i' }} UTC</small></div><a class="button small secondary" href="{% url 'webapp:reference_detail' ref.id %}" target="_blank" rel="noopener">View metadata</a></article>{% endfor %}</div>{% else %}<div class="empty-state"><span class="empty-icon">◇</span><b>No Golden References yet</b><span>Generate and submit a reviewed reference to see it here.</span></div>{% endif %}
+</section>
+
+<dialog id="camera-dialog" class="camera-dialog"><div class="dialog-head"><div><h2>Take Photo</h2><p>Frame the device and capture a clear image.</p></div><button id="close-camera" class="close-button" type="button" aria-label="Close camera">×</button></div><label class="camera-select-label">Camera<select id="camera-select"></select></label><video id="camera-video" autoplay playsinline></video><canvas id="capture-canvas" hidden></canvas><div class="dialog-actions"><button id="retake-photo" class="button secondary" type="button" hidden>Retake</button><button id="capture-photo" class="button primary" type="button">Capture Photo</button><button id="use-photo" class="button primary" type="button" hidden>Use Photo</button></div><div id="camera-error" class="inline-error" role="alert"></div></dialog>
+{% endblock %}

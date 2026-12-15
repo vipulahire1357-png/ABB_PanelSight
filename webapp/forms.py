@@ -1,0 +1,33 @@
+from django import forms
+from .services.projects import active_projects
+
+class ProjectForm(forms.Form):
+    name = forms.CharField(max_length=120, strip=True)
+    description = forms.CharField(required=False, widget=forms.Textarea)
+
+    def clean_name(self):
+        name = self.cleaned_data["name"].strip()
+        if not name:
+            raise forms.ValidationError("Project name is required.")
+        return name
+
+class GoldenReferenceForm(forms.Form):
+    project_id = forms.UUIDField()
+    device_class = forms.CharField(max_length=120, strip=True)
+    admin_name = forms.CharField(max_length=120, strip=True)
+    description = forms.CharField(required=False, widget=forms.Textarea)
+    image = forms.FileField(required=False)
+    crop = forms.CharField(max_length=128)
+    generation_key = forms.UUIDField()
+
+    def clean_device_class(self):
+        value = self.cleaned_data["device_class"].strip()
+        if not value:
+            raise forms.ValidationError("Device Class is required.")
+        return value
+
+    def clean_admin_name(self):
+        value = self.cleaned_data["admin_name"].strip()
+        if not value:
+            raise forms.ValidationError("Admin Name is required.")
+        return value

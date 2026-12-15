@@ -360,3 +360,45 @@ ABB_PanelSight/
 ├── requirements-dev.txt
 └── requirements.txt
 ```
+
+## Phase 2: Inspection Setup
+
+Phase 2 adds a Django Inspection Setup interface and SQLite registry on top of this engine. The
+web layer calls the existing `InspectionEngine`; it does not construct ABBY requests.
+
+### Start on Windows PowerShell
+
+The current `.env` is read as-is. Do not copy `.env.example` over it. Install runtime and developer
+dependencies, apply migrations, then start the local server:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe manage.py migrate
+.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
+```
+
+Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/). If the existing virtual environment is
+missing or points to an uninstalled Python, install Python 3.11 or 3.12 and recreate it with
+`py -3.11 -m venv .venv` before running the commands above. Do not remove an existing environment
+until its contents are no longer needed.
+
+Camera access requires a supported browser and normally a secure context such as localhost or
+HTTPS. Image upload remains available when camera permission or hardware is unavailable.
+
+### Data and maintenance
+
+- SQLite: `data/panelsight.sqlite3`.
+- Session-scoped temporary drafts: `data/drafts/`.
+- Submitted references: `Inspection History/<safe project name>/<safe device class>/Images/` and
+  `Metadata/`. The canonical crop is lossless PNG; the full source and annotated image are retained.
+- Remove unsubmitted drafts older than the retention period with
+  `manage.py cleanup_drafts --days 30`. Submitted reference files are not affected.
+
+The application defaults to localhost and does not implement a fake authentication system.
+Authentication, authorization, TLS, secret management, backups, and deployment hardening are
+required before access from other users or networks.
+
+### Phase 2 verification
+
+Offline tests run with `python -m pytest -q`; they do not call ABBY. Live ABBY checks remain opt-in.
+Physical camera behavior should be verified manually on the target browser and device.

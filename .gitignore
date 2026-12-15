@@ -11,6 +11,13 @@ build/
 dist/
 output/*
 !output/.gitkeep
+db.sqlite3
+*.sqlite3
+media/
+Inspection History/
+data/drafts/
+data/*
+!data/.gitkeep
 test_images/*
 !test_images/README.md
 *.log
