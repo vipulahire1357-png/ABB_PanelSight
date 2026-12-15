@@ -1,0 +1,80 @@
+{
+  "device": {
+    "name": "VMR",
+    "id": "BAR1",
+    "box": [
+      250,
+      280,
+      750,
+      720
+    ],
+    "id_box": [
+      450,
+      420,
+      535,
+      580
+    ],
+    "status": "ok"
+  },
+  "upper": [
+    {
+      "id": "-BAR1-L3",
+      "box": [
+        50,
+        600,
+        200,
+        670
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "-BAR1-L2",
+      "box": [
+        50,
+        460,
+        200,
+        530
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "-BAR1-L1",
+      "box": [
+        50,
+        330,
+        200,
+        400
+      ],
+      "status": "ok"
+    }
+  ],
+  "lower": [
+    {
+      "id": "-BAR1-11",
+      "box": [
+        800,
+        330,
+        950,
+        400
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "-BAR1-12",
+      "box": [
+        800,
+        460,
+        950,
+        530
+      ],
+      "status": "ok"
+    }
+  ],
+  "unassigned": [],
+  "rows": {
+    "upper": "present",
+    "lower": "present"
+  },
+  "devices": 1,
+  "issues": []
+}

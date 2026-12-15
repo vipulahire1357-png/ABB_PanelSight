@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "abb-panelsight"
+version = "1.0.0"
+description = "ABB PanelSight Phase 1 - Common Inspection Engine (ABBY gateway, gemini-3.8-flash)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.27,<1.0",
+    "pydantic>=2.6,<3.0",
+    "opencv-python-headless>=4.8",
+    "numpy>=1.26",
+    "Pillow>=10.3",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+panelsight = "inspection_engine.cli:main"
+
+[tool.setuptools]
+packages = ["inspection_engine"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"

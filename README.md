@@ -1,0 +1,362 @@
+# ABB PanelSight - Phase 1: Common Inspection Engine
+
+A standalone, reusable visual perception engine for cropped images of industrial electrical
+devices. It extracts the device name/type, the device ID (OCR), all upper and lower connected
+ferrules with their IDs, and bounding boxes for every observation. It returns validated
+structured metadata (`panelsight.perception.v1`) and an OpenCV-annotated image.
+
+Principle: **AI for perception. Programming for deterministic processing. Humans for ambiguity resolution.**
+
+The same engine will be imported by Phase 2 (Inspection Setup, Golden Reference generation)
+and Phase 3 (Image Preparation and Inspect). There is exactly one perception pipeline.
+
+- AI provider: **ABBY** (ABB internal gateway) only. Default model: `gemini-3.8-flash`.
+- No GPU, no local models, no direct Gemini/OpenAI SDKs, no agent frameworks.
+- No PASS/FAIL classification in Phase 1.
+
+---
+
+## 1. Requirements
+
+- Windows 10/11 laptop (Linux/macOS also work), Python 3.11 (3.12 also tested)
+- ABB network or VPN access to `https://api.abby.abb.com`
+- An ABBY API key
+
+## 2. Installation (Windows PowerShell)
+
+```powershell
+cd ABB_PanelSight
+py -3.11 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements-dev.txt
+```
+
+If PowerShell blocks script activation, either run
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, or call the venv Python directly:
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+```
+
+`requirements.txt` holds the runtime dependencies only (httpx, pydantic, opencv-python-headless,
+numpy, Pillow, python-dotenv). `requirements-dev.txt` also installs pytest.
+
+## 3. Configuration
+
+```powershell
+Copy-Item .env.example .env
+notepad .env      # set ABBY_API_KEY=...
+```
+
+Only `ABBY_API_KEY` is mandatory. The engine reads `.env` from the current directory and never
+modifies it. Process environment variables override `.env`. Importing the package and running
+the offline tests does **not** require a key; the key is validated only when the live ABBY
+client is created.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| ABBY_API_KEY | (none) | ABBY credential (never logged or exported) |
+| ABBY_BASE_URL | https://api.abby.abb.com | Gateway base URL (https only) |
+| ABBY_CHAT_PATH | /api/v1/chat/completions | Chat completion path |
+| ABBY_AUTH_HEADER / ABBY_AUTH_SCHEME | Authorization / Bearer | Use `x-api-key` and an empty scheme if required |
+| ABBY_MODEL | gemini-3.8-flash | Model ID; never switched automatically |
+| ABBY_JSON_MODE | true | Sends `response_format: {"type": "json_object"}` |
+| ABBY_JSON_MODE_FALLBACK | true | If ABBY explicitly rejects JSON mode, retry once with prompt-only JSON |
+| ABBY_STRICT_SCHEMA | false | Unverified: sends `json_schema` response format |
+| ABBY_REASONING_EFFORT | (empty) | Unverified: sends `reasoning_effort` only if set |
+| ABBY_TEMPERATURE | 0 | Sampling temperature |
+| ABBY_MAX_OUTPUT_TOKENS | 4096 | Primary extraction output limit |
+| ABBY_VERIFY_MAX_OUTPUT_TOKENS | 512 | Verification / API-check output limit |
+| ABBY_MAX_CONCURRENCY | 3 | Max in-flight ABBY requests (shared limiter) and images in a batch |
+| ABBY_MAX_RETRIES | 3 | Retries for transient failures (timeouts, 408/409/425/429/5xx, network) |
+| ABBY_TIMEOUT_S | 120 | Per-request timeout |
+| ABBY_TOTAL_DEADLINE_S | 300 | Total deadline per inspection (includes retries and verification) |
+| ABBY_VERIFY_SSL | true | TLS verification (keep enabled) |
+| ABBY_CA_BUNDLE | (empty) | Approved corporate CA bundle (PEM) |
+| MAX_LONG_SIDE | 2048 | Downscale only if the long side is larger (never upscales) |
+| JPEG_QUALITY | 88 | JPEG quality of the image sent to ABBY (4:4:4 chroma) |
+| MAX_FILE_MB / MAX_PIXELS / MIN_SIDE_PX | 50 / 80,000,000 / 32 | Input safety limits |
+| QUALITY_* | see .env.example | Provisional blur/exposure thresholds |
+| COORD_TOLERANCE | 10 | Normalized units outside 0-1000 that are clamped (flagged) instead of rejected |
+| DUPLICATE_IOU | 0.6 | IoU above which two detections are flagged as possible duplicates |
+| VERIFY_MAX_CALLS / VERIFY_PADDING / VERIFY_UPSCALE_TO | 6 / 0.6 / 512 | Targeted verification limits |
+| OUTPUT_DIR | output | Output root |
+| EXPORT_SOURCE_BYTES | true | Also save the exact input file bytes |
+
+Validate the configuration (no network):
+
+```powershell
+python -m inspection_engine check-config
+```
+
+## 4. Usage
+
+```powershell
+# Explicit live smoke test (synthetic, non-confidential image)
+python -m inspection_engine check-api
+
+# Inspect one cropped device image
+python -m inspection_engine inspect --image "test_images\device.jpg"
+
+# With optional adaptive targeted verification
+python -m inspection_engine inspect --image "test_images\device.jpg" --verify
+
+# Inspect all supported images in a folder (add --recursive for sub-folders)
+python -m inspection_engine batch --input "test_images"
+
+# Regenerate the annotation from metadata without calling ABBY
+python -m inspection_engine annotate --image "output\run_...\device\original.jpg" --metadata "output\run_...\device\metadata.json"
+
+# Benchmark against manually verified ground truth
+python -m inspection_engine evaluate --ground-truth "ground_truth" --predictions "output\run_..."
+
+# Offline tests (no key, no network)
+python -m pytest -q
+```
+
+Global options: `--env-file PATH`, `-v/--verbose`. `inspect` also has `--json` (print full metadata)
+and `--output DIR`.
+
+Exit codes: `0` COMPLETE/success, `3` NEEDS_REVIEW, `4` ERROR result, `2` usage or configuration
+error, `5` API check failed, `1` unexpected failure. No GUI windows or file pickers are opened.
+
+## 5. Library usage (for Phase 2+)
+
+```python
+from inspection_engine import InspectionEngine, InspectionOptions, load_settings
+
+settings = load_settings()
+
+# Async, shared connection pool
+async with InspectionEngine(settings) as engine:
+    result = await engine.inspect("device.jpg", InspectionOptions(verify=True))
+
+# Sync (CLI / synchronous Django view). Never call from inside a running event loop.
+result = InspectionEngine(settings).inspect_sync("device.jpg")
+
+result.perception        # PerceptionResult (pydantic) - result.to_dict() for JSON
+result.annotated_bgr     # numpy BGR annotated image (or None on ERROR)
+result.original_rgb      # orientation-corrected original (unmodified)
+```
+
+Accepted inputs: file path, image bytes, Pillow image, or a NumPy `uint8` array with an explicit
+`InspectionOptions(color_space="RGB" | "BGR" | "RGBA" | "BGRA" | "GRAY")`.
+`inspect()` never raises for per-image failures; it returns a result with `status=ERROR` and
+`error.code`. Export is separate: `inspection_engine.exporter.export_inspection(result, run_dir, settings)`.
+A custom client (anything with an async `complete(...)`) can be injected for testing.
+
+## 6. Pipeline
+
+```text
+Cropped image -> validation -> preprocessing -> ABBY extraction (1 request) -> JSON parsing
+-> schema + semantic validation -> coordinate conversion -> spatial sorting -> quality assessment
+-> optional targeted verification -> OpenCV annotation -> structured result (+ export)
+```
+
+1. **Validation**: format (JPEG/PNG/BMP/TIFF/WEBP), size, pixel count (decompression-bomb safe),
+   corruption, minimum side.
+2. **Preprocessing**: EXIF orientation correction, RGB conversion (grayscale, 16-bit, alpha
+   composited on white), aspect-preserving LANCZOS downscale only above `MAX_LONG_SIDE`, JPEG
+   quality 88 with 4:4:4 chroma. No sharpening or thresholding. SHA-256 of the input bytes.
+   Provisional blur, darkness and overexposure warnings.
+3. **Extraction**: one request with a compact, versioned prompt (`extract.v1`) and the unannotated image.
+4. **Validation**: every record is kept. Malformed boxes are never repaired by guessing (inverted
+   boxes are rejected, not swapped). Statuses `ok | unreadable | ambiguous | occluded`; row states
+   `present | empty | not_visible | partial`.
+5. **Coordinates**: see section 7.
+6. **Sorting**: upper and lower rows independently, left to right by box center x. OCR text is
+   never used. Observation IDs: `DEVICE`, `DEVICE_ID`, `U01..`, `L01..`, `X01..` (unassigned).
+   These identify observations only, not verified terminal positions.
+7. **Assessment**: duplicates (IoU), device-ID overlap, spatial upper/lower consistency, missing
+   device, multiple devices, empty/hidden/partial rows, model-reported issues, truncation.
+8. **Targeted verification** (`--verify`, optional): see section 9.
+9. **Annotation**: blue = device, cyan = device ID label, green = readable ferrule, yellow
+   dashed with `!` = unreadable, occluded, ambiguous or needs review. Green means successful
+   extraction only, never electrical correctness.
+
+## 7. Coordinate contract
+
+- **AI coordinates** (model output): `[y_min, x_min, y_max, x_max]`, normalized 0-1000,
+  relative to the image sent to ABBY.
+- **Canonical coordinates** (`box_px`): `[x_min, y_min, x_max, y_max]` integer pixels of the
+  orientation-corrected original cropped image, half-open (`x_min <= x < x_max`).
+- The sent image is a uniformly scaled copy, so normalized values map directly to the original:
+  `x_min = floor(xmin/1000*W)`, `x_max = ceil(xmax/1000*W)` (same for y with H). Boxes never shrink.
+- OpenCV draws from `(x_min, y_min)` to `(x_max-1, y_max-1)`.
+- Both `box_ai` (validated model values) and `raw_box` (as returned) are stored for traceability.
+- `image.scale_x/scale_y` (sent/original) are recorded for mapping to the sent image if needed.
+
+## 8. Processing statuses
+
+- `COMPLETE`: the pipeline finished with no unresolved known issues. This does **not** mean the
+  device is correctly assembled or that every object was detected.
+- `NEEDS_REVIEW`: valid partial results with at least one issue of severity `review`.
+- `ERROR`: the pipeline could not produce observations (invalid image, gateway failure,
+  unparseable response). Details in `error.code` / `error.message`.
+
+Issue severities: `info` (does not affect status), `review`, `error`.
+
+## 9. Adaptive targeted verification
+
+Normal clear images need one ABBY request. With `--verify`, only observations that have a valid
+box and unreadable or ambiguous text are verified:
+
+- A padded crop of the original image, with a thin red marker drawn outside the box so the text
+  stays visible; small crops are upscaled (bicubic) to about 512 px.
+- A short OCR prompt (`verify.v1`) through the same client and concurrency limiter.
+- Bounded by `VERIFY_MAX_CALLS`, the per-request timeout and the total inspection deadline.
+- Deterministic merge: null primary + clear reading = `resolved`; same reading = `confirmed`;
+  different reading = `conflict` (status `ambiguous`, both candidates kept); otherwise
+  `unresolved` or `failed`. The primary reading is always preserved in `provenance`.
+- Observations without a usable box are not cropped (`skipped: no_valid_box`); they stay for
+  human review. Occluded observations are not verified.
+
+## 10. Output files
+
+```text
+output/run_<UTC timestamp>_<id>/<image_name>/
+    original.jpg     orientation-corrected original, no annotations
+    source.<ext>     exact input bytes (EXPORT_SOURCE_BYTES=true)
+    annotated.jpg    OpenCV overlay
+    metadata.json    panelsight.perception.v1
+    metrics.json     metrics including export time
+    error.json       only for ERROR results
+output/run_.../batch_summary.json   (batch only)
+```
+
+Writes are atomic (temp file + rename). Run folders are unique and existing files are never
+overwritten; name collisions get `_2`, `_3`, and so on. Secrets are never written.
+
+## 11. Metrics
+
+Per inspection: image load, preprocessing, primary API, JSON parsing, coordinate conversion,
+verification, annotation, export and total time; API requests (including retries), retries,
+verification calls; input, output, cached, reasoning and total tokens only as reported by ABBY
+(`null` otherwise, `token_usage_source` = `provider_reported | partially_reported | unavailable`).
+Batch summary: totals by status, average and median latency, P95 (20+ images), first-image
+(cold) vs warm average latency, total reported tokens, average API requests per image.
+
+## 12. Gateway capabilities
+
+| Capability | Status | Engine behaviour |
+| --- | --- | --- |
+| Chat completions at /api/v1/chat/completions | Verified (reference repo) | Used |
+| `file` image part with raw base64 in `url` | Verified (reference repo, 2026-11-06) | Used |
+| `response_format: json_object` | Verified (reference repo) | Used; one fallback if explicitly rejected |
+| Strict `json_schema` response format | Unverified | Off (`ABBY_STRICT_SCHEMA=false`) |
+| Native Gemini `response_schema` | Not assumed | Never sent |
+| Thinking level (`reasoning_effort`) | Unverified | Sent only if `ABBY_REASONING_EFFORT` is set |
+| Thinking budget | Unverified | Not implemented |
+| Implicit context caching | Unverified | Static prompt prefix; cached tokens recorded only if reported |
+| Explicit context caching | Unsupported (no documented endpoint) | Not implemented; Google endpoints never called |
+| Token usage | Reported in reference repo | Recorded as reported |
+
+Note: temperature 0 does not disable model reasoning. The prompt is short (well below typical
+caching thresholds) and was not inflated to qualify for caching.
+
+## 13. Accuracy benchmarking
+
+Create one ground-truth JSON per image (pixel boxes in the orientation-corrected image):
+
+```json
+{"image": "device01.jpg",
+ "device": {"name": "VMR", "id": "BAR1", "box": [252,150,648,450], "id_box": [378,270,522,321]},
+ "upper": [{"id": "-BAR1-L1", "box": [297,30,360,120]}],
+ "lower": [{"id": null, "box": [414,480,477,570]}]}
+```
+
+Then run `evaluate`. Reported: device detection accuracy, device-ID exact match, ferrule precision
+and recall (greedy one-to-one IoU matching, default threshold 0.5), ferrule OCR exact match, mean
+IoU, upper/lower assignment accuracy, unresolved-observation rate, average latency and API calls.
+No scores are produced without real ground truth. Mocked tests do not measure AI accuracy.
+
+## 14. Testing
+
+```powershell
+python -m pytest -q                       # offline: no key, no network
+$env:PANELSIGHT_LIVE_TESTS="1"; python -m pytest tests/integration -q   # opt-in live tests
+$env:PANELSIGHT_LIVE_IMAGE="test_images\device.jpg"                      # optional authorised image
+```
+
+## 15. Troubleshooting
+
+| Symptom | Action |
+| --- | --- |
+| `abby_auth_error` (401/403) | Check ABBY_API_KEY, ABBY_AUTH_HEADER, ABBY_AUTH_SCHEME |
+| HTTP 404 endpoint | Check ABBY_CHAT_PATH |
+| `abby_model_error` | Use the exact model ID enabled for your key |
+| `abby_json_mode_unsupported` | Keep ABBY_JSON_MODE_FALLBACK=true or set ABBY_JSON_MODE=false |
+| 429 rate limit | Lower ABBY_MAX_CONCURRENCY |
+| TLS/certificate error | Connect to VPN; set ABBY_CA_BUNDLE to the approved corporate CA bundle |
+| Truncated responses | Raise ABBY_MAX_OUTPUT_TOKENS |
+| `abby_network_error` | Check VPN/proxy access to api.abby.abb.com |
+
+## 16. Security
+
+No hardcoded secrets; the key is masked in logs, exceptions and exports; TLS verification is on;
+input size and pixel limits; safe output names (path traversal and Windows reserved names);
+model output is treated as untrusted data and never executed; image text is declared as data in
+the system prompt; no fallback to other providers; nothing is uploaded except the image being
+inspected and, with `--verify`, crops of that image.
+
+## 17. Project structure
+
+```text
+ABB_PanelSight/
+├── inspection_engine/
+│   ├── __init__.py
+│   ├── __main__.py
+│   ├── abby_client.py
+│   ├── annotation.py
+│   ├── cli.py
+│   ├── config.py
+│   ├── coordinates.py
+│   ├── engine.py
+│   ├── evaluation.py
+│   ├── exceptions.py
+│   ├── exporter.py
+│   ├── image_processing.py
+│   ├── metrics.py
+│   ├── prompts.py
+│   ├── redaction.py
+│   ├── schemas.py
+│   ├── sorting.py
+│   ├── validation.py
+│   └── verification.py
+├── output/
+│   └── .gitkeep
+├── test_images/
+│   └── README.md
+├── tests/
+│   ├── fixtures/
+│   │   ├── synthetic_device.png
+│   │   ├── synthetic_ground_truth.json
+│   │   └── synthetic_response.json
+│   ├── integration/
+│   │   ├── __init__.py
+│   │   └── test_live_abby.py
+│   ├── __init__.py
+│   ├── conftest.py
+│   ├── test_abby_client.py
+│   ├── test_annotation.py
+│   ├── test_cli.py
+│   ├── test_config.py
+│   ├── test_coordinates.py
+│   ├── test_engine.py
+│   ├── test_evaluation.py
+│   ├── test_exporter.py
+│   ├── test_fixtures.py
+│   ├── test_image_processing.py
+│   ├── test_schemas.py
+│   ├── test_sorting.py
+│   ├── test_validation.py
+│   └── test_verification.py
+├── .env.example
+├── .gitignore
+├── IMPLEMENTATION_REPORT.md
+├── README.md
+├── pyproject.toml
+├── requirements-dev.txt
+└── requirements.txt
+```
