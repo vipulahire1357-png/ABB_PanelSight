@@ -1,0 +1,59 @@
+{% extends "webapp/base.html" %}
+{% load static %}
+{% block title %}{{ folder_title }} history | ABB PanelSight{% endblock %}
+{% block body_class %}phase6-history{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow red">EVIDENCE LIBRARY</div><h1>Inspection History</h1>
+  <p>Browse submitted evidence for active and archived projects.</p></div></section>
+{% include "webapp/_history_controls.html" %}
+<div data-history-content>
+  {% include "webapp/_history_breadcrumb.html" %}
+  <section class="panel">
+    <div class="history-section-title"><div><h2>{{ folder_title }}</h2><p>{% if folder == 'comparisons' %}All physical attempts and comparison revisions.{% else %}Registered evidence in submission order.{% endif %}</p></div>
+      <a class="button secondary small" href="{{ directory_url }}">↑ Parent folder</a></div>
+    <form method="get" class="history-search"><label for="history-query">Search this folder</label>
+      <input id="history-query" name="q" value="{{ search }}" maxlength="120" placeholder="Filename or panel ID">
+      <button class="button secondary" type="submit">Search</button>{% if search %}<a class="button secondary" href="{% url 'webapp:history_folder' project.id reference.id folder %}">Clear</a>{% endif %}
+    </form>
+    {% if entries %}
+      {% if folder == 'comparisons' %}
+        <div class="history-comparisons">
+        {% for entry in entries %}
+          {% ifchanged entry.panel %}<h3 class="subheading">Panel {{ entry.panel }}</h3>{% endifchanged %}
+          {% ifchanged entry.inspection_id %}<p class="history-attempt">Attempt {{ entry.attempt }} · {{ entry.associate }} · {{ entry.submitted|date:'Y-m-d H:i T' }}</p>{% endifchanged %}
+          <article class="history-revision"><div><strong>Revision {{ entry.revision }}</strong> <span class="review-badge {% if entry.status == 'FAIL' %}tone-defect{% elif entry.status == 'PASS' %}tone-pass{% else %}tone-operational{% endif %}">{{ entry.status }}</span>
+            <small>{{ entry.date|date:'Y-m-d H:i T' }} · Algorithm {{ entry.algorithm }} · Configuration {{ entry.config }}</small>
+            <small>Export · {{ entry.state }}</small><details><summary>Record identifiers</summary><small>Fingerprint {{ entry.fingerprint }}</small><small>SHA-256 {{ entry.sha256 }}</small></details></div>
+            <div class="history-actions"><a href="{{ entry.report }}">View report</a><a href="{{ entry.json }}">View {% if entry.state != 'Present · unchecked' %}database {% endif %}JSON</a>
+            {% if entry.state == 'Present · unchecked' %}<a href="{{ entry.database_json }}">Database JSON</a>{% endif %}
+            {% if entry.download %}<a href="{{ entry.download }}">Download JSON</a>{% endif %}</div>
+          </article>
+        {% endfor %}</div>
+      {% else %}
+        <div class="review-table-scroll"><table class="review-table history-file-table">
+          <thead><tr><th>Filename</th><th>Role</th><th>Record</th><th>Submitted</th><th>Availability</th><th>Actions</th></tr></thead>
+          <tbody>{% for entry in entries %}<tr>
+            <td><strong>{{ entry.name }}</strong></td><td>{{ entry.role }}</td>
+            <td>{% if entry.kind == 'reference' %}Golden Reference{% else %}{{ entry.panel }} · Attempt {{ entry.attempt }}<small class="observation-id">{{ entry.associate }}</small>{% endif %}</td>
+            <td>{{ entry.date|date:'Y-m-d H:i T' }}</td><td>{{ entry.state }}</td>
+            <td><div class="history-actions">{% if entry.view %}<a href="{{ entry.view }}">View</a><a href="{{ entry.download }}">Download</a>{% endif %}
+              <a href="{{ entry.related }}">{% if folder == 'images' %}View metadata{% else %}View image{% endif %}</a></div></td>
+          </tr>{% endfor %}</tbody></table></div>
+      {% endif %}
+    {% else %}<div class="empty-state history-empty"><b>{% if empty_search %}No matching evidence{% elif folder == 'comparisons' %}No comparison reports{% else %}No registered evidence{% endif %}</b>
+      <span>{% if empty_search %}Try another filename or panel ID.{% else %}There are no entries in this folder.{% endif %}</span></div>{% endif %}
+    {% if pending_page and pending_page.object_list %}
+      <h3 class="subheading">Attempts without comparison reports</h3>
+      {% for attempt in pending_page %}<div class="history-revision"><div><strong>Panel {{ attempt.panel_id }} · Attempt {{ attempt.attempt_number }}</strong>
+        <small>{{ attempt.comparison_status }} · {{ attempt.associate_name }} · {{ attempt.submitted_at|date:'Y-m-d H:i T' }}</small></div>
+        <a href="{% url 'webapp:inspection_review' attempt.id %}?{{ history_query }}">View inspection</a></div>{% endfor %}
+      {% if pending_page.paginator.num_pages > 1 %}<div class="review-pagination"><span>Uncompared attempts · Page {{ pending_page.number }} of {{ pending_page.paginator.num_pages }}</span>
+        <div>{% if pending_previous %}<a class="button secondary small" href="{{ pending_previous }}">Previous</a>{% endif %}{% if pending_next %}<a class="button secondary small" href="{{ pending_next }}">Next</a>{% endif %}</div></div>{% endif %}
+    {% endif %}
+    {% if page.paginator.num_pages > 1 %}<div class="review-pagination"><span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+      <div>{% if previous %}<a class="button secondary small" href="{{ previous }}">Previous</a>{% endif %}{% if next %}<a class="button secondary small" href="{{ next }}">Next</a>{% endif %}</div></div>{% endif %}
+    <p class="review-caption">Availability is checked when listing. File integrity is verified when opening or downloading.</p>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'webapp/js/history_workflow.js' %}" defer></script>{% endblock %}

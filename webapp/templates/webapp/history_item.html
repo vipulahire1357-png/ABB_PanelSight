@@ -1,0 +1,30 @@
+{% extends "webapp/base.html" %}
+{% load static %}
+{% block title %}{{ title }} | Inspection History{% endblock %}
+{% block body_class %}phase6-history{% endblock %}
+{% block content %}
+<div class="review-back"><a class="button secondary small" href="{{ back_url }}">← Back to folder</a></div>
+<section class="page-heading"><div><div class="eyebrow red">{% if database_snapshot %}DATABASE SNAPSHOT{% else %}REGISTERED EVIDENCE{% endif %}</div>
+  <h1 class="history-filename">{{ title }}</h1><p>{{ project.name }} · {{ reference.device_class }}{% if panel %} · {{ panel }} · Attempt {{ attempt }}{% endif %}</p></div></section>
+<section class="panel">
+  <div class="history-section-title"><div><h2>{{ role_label|default:'Comparison JSON' }}</h2>
+    {% if database_snapshot %}<p>Validated database record. This is a formatted snapshot, not the original export file.</p>{% endif %}</div>
+    <div class="history-actions">{% if download_url %}<a class="button secondary" href="{{ download_url }}">Download original</a>{% endif %}
+      {% if related_url %}<a class="button secondary" href="{{ related_url }}">{% if image %}View metadata{% else %}View image{% endif %}</a>{% endif %}</div></div>
+  {% if image %}
+    <div class="history-image-viewer" data-history-viewer>
+      <div class="history-image-scroll"><img src="{{ raw_url }}" alt="{{ role_label }} for {{ title }}" data-history-image></div>
+      <div class="viewer-controls"><button type="button" class="button secondary small" data-history-zoom="out" aria-label="Zoom out">−</button>
+        <span data-history-scale>100%</span><button type="button" class="button secondary small" data-history-zoom="in" aria-label="Zoom in">+</button>
+        <button type="button" class="button secondary small" data-history-reset>Reset</button>
+        <button type="button" class="button secondary small" data-history-enlarge>Enlarge</button></div>
+    </div>
+    <dialog class="viewer-dialog" data-history-dialog><div class="dialog-head"><h2>{{ title }}</h2><button class="button secondary" type="button" data-history-close>Close</button></div><div data-history-dialog-content></div></dialog>
+  {% elif json_text %}
+    <button class="button secondary small" type="button" data-copy-json>Copy JSON</button><span class="review-caption" data-copy-status role="status"></span>
+    <details class="history-json-section" open><summary>Formatted JSON</summary><pre id="history-json">{{ json_text }}</pre></details>
+    {% for section in json_sections %}<details class="history-json-section"><summary>{{ section.name }}</summary><pre>{{ section.text }}</pre></details>{% endfor %}
+  {% else %}<p class="notice">This JSON exceeds the preview limit. Use the original download when available.</p>{% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{% static 'webapp/js/history_workflow.js' %}" defer></script>{% endblock %}

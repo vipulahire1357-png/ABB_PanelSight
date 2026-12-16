@@ -325,7 +325,7 @@ class InspectionReviewTests(TestCase):
         response = self.client.get(self.detail_url, {"revision": first.comparison_id})
         self.assertContains(response, 'aria-current="page"><span class="nav-icon">03</span>')
         self.assertContains(response, "Historical comparison revision 1")
-        self.assertContains(response, "Inspection History, upcoming")
+        self.assertContains(response, 'aria-label="Inspection History"')
         self.inspection.refresh_from_db()
         self.assertEqual(self.inspection.current_comparison_id, current)
         self.assertEqual(ComparisonResult.objects.filter(inspection=self.inspection).count(), 2)

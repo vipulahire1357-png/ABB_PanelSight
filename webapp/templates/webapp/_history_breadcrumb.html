@@ -1,0 +1,6 @@
+<nav class="history-breadcrumb" aria-label="History breadcrumb">
+  <a href="{% url 'webapp:history' %}">Inspection History</a>
+  {% if project %}<span aria-hidden="true">/</span><a href="{% url 'webapp:history' %}?project={{ project.id }}">{{ project.name }}{% if project.is_archived %} · Archived{% endif %}</a>{% endif %}
+  {% if reference %}<span aria-hidden="true">/</span>{% if folder %}<a href="{{ directory_url }}">{{ reference.device_class }}</a>{% else %}<strong>{{ reference.device_class }}</strong>{% endif %}{% endif %}
+  {% if folder %}<span aria-hidden="true">/</span><strong>{{ folder|title }}</strong>{% endif %}
+</nav>

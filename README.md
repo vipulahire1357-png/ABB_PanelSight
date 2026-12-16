@@ -462,3 +462,13 @@ Start locally with PowerShell.
 ```
 
 Phase 5 requires no new migration or dependency. The review workspace has no user authentication or role authorization. Keep it on localhost until deployment controls are in place. See [Docs/Docs5.md](Docs/Docs5.md) for integrity checks, routes, testing, and limitations.
+
+## Phase 6 — Inspection History
+
+Open [Inspection History](http://127.0.0.1:8000/history/) to browse registered evidence for active and archived projects. Select a project and device class, then open Images, Metadata, or Comparisons. Each file can be viewed or downloaded individually after integrity validation. All physical attempts and comparison revisions remain accessible.
+
+```powershell
+.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
+```
+
+Phase 6 requires no migration or additional dependency. History is read-only and makes no AI requests. See [Docs/Docs6.md](Docs/Docs6.md) for routes, security, verification, and limitations. The local application has no authenticated role authorization.

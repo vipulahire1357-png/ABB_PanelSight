@@ -222,7 +222,7 @@ def result_listing(project, reference=None, panel="", status="", attempts="lates
     return query, summary, headers
 
 
-def load_report(inspection, record, *, current=False):
+def load_report(inspection, record, *, current=False, verify_file=True):
     """Validate a selected revision without changing the current pointer or files."""
     if record is None:
         return None, "No comparison result is available."
@@ -240,7 +240,7 @@ def load_report(inspection, record, *, current=False):
                      reference_evidence=record.reference_evidence_sha256, inspection_evidence=record.inspection_evidence_sha256)
     if current and inspection.comparison_status != record.status:
         valid = False
-    if valid:
+    if valid and verify_file:
         valid = _report_file_valid(inspection.project.name, inspection.project.folder_id, inspection.device_class,
                                    inspection.golden_reference_id, inspection.id, record.result_path, record.result_sha256)
     return (report, None) if valid else (None, "The stored comparison report is unavailable or inconsistent.")

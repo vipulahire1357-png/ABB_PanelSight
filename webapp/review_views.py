@@ -15,6 +15,7 @@ from .services.comparison import ComparisonPersistenceError, compare_inspection
 from .services.projects import active_projects
 from .services.review import PENDING, ReviewFilters, load_report, result_listing, review_images, _current_headers
 from .services.review_presentation import readable, report_presentation, tone
+from .history_views import comparison_export_state, folder_url, navigation_params
 
 PAGE_SIZE = 25
 
@@ -89,7 +90,7 @@ def _inspection(inspection_id):
     return get_object_or_404(Inspection.objects.select_related("golden_reference__project", "current_comparison", "source_draft"), pk=inspection_id)
 
 
-def _selected_report(inspection, revision):
+def _selected_report(inspection, revision, *, verify_file=True):
     if revision:
         try:
             revision = UUID(revision)
@@ -100,13 +101,15 @@ def _selected_report(inspection, revision):
     else:
         record = inspection.current_comparison
     current = bool(record and record.id == inspection.current_comparison_id)
-    report, problem = load_report(inspection, record, current=current)
+    report, problem = load_report(inspection, record, current=current, verify_file=verify_file)
     if not record and inspection.comparison_status == PENDING:
         problem = None
     return record, report, problem, current
 
 
 def _back_query(request, inspection):
+    if request.GET.get("history") == "1":
+        return urlencode({"history": "1", **navigation_params(request.GET)})
     form = _filters(request.GET, default_project=inspection.project)
     if not form.is_valid() or (form.cleaned_data["project"] and form.cleaned_data["project"].id != inspection.project.id):
         form = _filters({}, default_project=inspection.project)
@@ -117,7 +120,8 @@ def _back_query(request, inspection):
 @require_GET
 def inspection_review(request, inspection_id):
     inspection = _inspection(inspection_id)
-    record, report, problem, current = _selected_report(inspection, request.GET.get("revision"))
+    history = request.GET.get("history") == "1"
+    record, report, problem, current = _selected_report(inspection, request.GET.get("revision"), verify_file=not history)
     images, image_problems = review_images(inspection, report)
     query = _back_query(request, inspection)
     presentation = report_presentation(report)
@@ -127,6 +131,8 @@ def inspection_review(request, inspection_id):
         url = reverse("webapp:inspection_review_image", args=[inspection.id, role])
         if role in images:
             image_urls[role] = url + (f"?revision={record.id}" if report and record else "")
+            if history:
+                image_urls[role] += ("&" if "?" in image_urls[role] else "?") + "history=1"
         viewers.append({"role": role, "label": "Golden Reference" if role == "reference" else "Inspected device",
                         "image": images.get(role), "url": image_urls.get(role), "boxes": presentation["boxes"][role],
                         "problem": image_problems.get(role)})
@@ -151,13 +157,15 @@ def inspection_review(request, inspection_id):
         not inspection.current_comparison_id and inspection.comparison_status in (PENDING, "ERROR")) or (
         bool(problem) and not current and not inspection.current_comparison_id)
     return render(request, "webapp/inspection_review.html", {
-        "active_page": "results", "inspection": inspection, "record": record, "report": report,
+        "active_page": "history" if history else "results", "inspection": inspection, "record": record, "report": report,
         "report_problem": problem, "current": current, "images": images, "image_problems": image_problems,
         "image_urls": image_urls, "viewers": viewers, "presentation": presentation, "status": display_status,
         "status_label": readable(display_status), "status_tone": tone(display_status),
         "back_query": query, "attempt_links": attempt_links, "more_attempts": more_attempts, "revisions": revisions,
-        "retry_allowed": retry and not _active_claim(inspection), "claim_active": _active_claim(inspection),
+        "retry_allowed": not history and retry and not _active_claim(inspection), "claim_active": _active_claim(inspection),
         "archived": inspection.project.is_archived,
+        "history_back": folder_url(inspection.project.id, inspection.golden_reference_id, "comparisons", request.GET) if history else "",
+        "export_state": comparison_export_state(inspection.golden_reference, record) if history and report and record else "",
     })
 
 
@@ -167,7 +175,7 @@ def inspection_review_image(request, inspection_id, role):
         raise Http404
     inspection = _inspection(inspection_id)
     revision = request.GET.get("revision")
-    _, report, problem, _ = _selected_report(inspection, revision)
+    _, report, problem, _ = _selected_report(inspection, revision, verify_file=request.GET.get("history") != "1")
     if revision and problem:
         return HttpResponseBadRequest("Comparison evidence is unavailable.")
     images, _ = review_images(inspection, report, roles=(role,))
@@ -182,6 +190,8 @@ def inspection_review_image(request, inspection_id, role):
 
 @require_POST
 def retry_comparison(request, inspection_id):
+    if request.GET.get("history") == "1":
+        return HttpResponse("Historical review is read-only.", status=403)
     inspection = _inspection(inspection_id)
     _, report, problem, _ = _selected_report(inspection, None)
     if _active_claim(inspection):

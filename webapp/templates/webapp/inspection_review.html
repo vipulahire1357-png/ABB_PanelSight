@@ -3,7 +3,8 @@
 {% block title %}Inspection {{ inspection.panel_id }} | ABB PanelSight{% endblock %}
 {% block body_class %}phase5-review{% endblock %}
 {% block content %}
-<div class="review-back"><a class="button secondary small" href="{% url 'webapp:inspection_results' %}{% if back_query %}?{{ back_query }}{% endif %}">← Back to Results</a></div>
+<div class="review-back">{% if history_back %}<a class="button secondary small" href="{{ history_back }}">← Back to History</a>
+{% else %}<a class="button secondary small" href="{% url 'webapp:inspection_results' %}{% if back_query %}?{{ back_query }}{% endif %}">← Back to Results</a>{% endif %}</div>
 {% for message in messages %}<div class="notice" role="status">{{ message }}</div>{% endfor %}
 <section class="page-heading">
   <div><div class="eyebrow red">INSPECTION REPORT</div><h1>{{ inspection.panel_id }} · {{ inspection.device_class }}</h1>
@@ -21,6 +22,8 @@
     <div><small>Reference version</small><strong>{{ inspection.source_draft.reference_version }}</strong></div>
   </div>
   <div class="report-reason">
+    {% if export_state == 'missing' %}<p class="notice">The original comparison export is missing. This report uses the verified database snapshot.</p>
+    {% elif export_state == 'invalid' %}<p class="error-banner">The original comparison export failed integrity checks. This report uses the verified database snapshot.</p>{% endif %}
     {% if record and not current %}<strong>Historical comparison revision {{ record.revision }}.</strong> {% endif %}
     {% if report %}{{ report.status_reason }}
     {% elif report_problem %}{{ report_problem }}

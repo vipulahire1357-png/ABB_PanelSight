@@ -1,0 +1,11 @@
+{% extends "webapp/base.html" %}
+{% load static %}
+{% block title %}Inspection History | ABB PanelSight{% endblock %}
+{% block body_class %}phase6-history{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow red">EVIDENCE LIBRARY</div><h1>Inspection History</h1>
+  <p>Browse submitted evidence for active and archived projects.</p></div></section>
+{% include "webapp/_history_controls.html" %}
+<div class="empty-state history-empty" data-history-content><b>Select a project and device class</b><span>Open a class to browse its registered evidence.</span></div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'webapp/js/history_workflow.js' %}" defer></script>{% endblock %}

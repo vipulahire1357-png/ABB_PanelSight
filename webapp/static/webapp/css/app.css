@@ -125,3 +125,26 @@ button:focus-visible,a:focus-visible,svg:focus-visible,input:focus-visible,selec
   .phase5-review .nav-item small{display:none}
   .phase5-review .sidebar-bottom{font-size:10px;justify-content:flex-start;padding:12px 4px}
 }
+
+/* Phase 6 evidence browser */
+.history-controls form{display:grid;grid-template-columns:minmax(160px,1fr) minmax(160px,1fr) auto;gap:12px;align-items:end}
+.history-controls label{display:grid;gap:6px;font-size:12px;font-weight:650;color:#46515a}
+.history-controls select{width:100%;min-height:38px}.history-select-note{grid-column:1/-1;margin:0;font-size:12px;color:#626d76}
+.history-select-note:empty{display:none}.history-breadcrumb{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:18px 0;color:#68737d;font-size:13px}
+.history-breadcrumb a,.history-actions a{color:#a3262b;text-decoration:none}.history-breadcrumb a:hover,.history-actions a:hover{text-decoration:underline}
+.history-folders{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.history-folder-card{display:flex;align-items:center;gap:12px;padding:17px 14px;border:1px solid var(--line);border-radius:5px;color:var(--ink);text-decoration:none;background:#fafbfc}
+.history-folder-card:hover{border-color:#b6bfc8;background:#f5f6f7}.history-folder-card strong,.history-folder-card small{display:block}
+.history-folder-card small,.history-revision small{color:#66717a;font-size:11px;margin-top:4px}.folder-symbol{color:#b57b22;font-size:23px}.folder-arrow{margin-left:auto;color:#707b85}
+.history-section-title{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:15px}
+.history-section-title h2{font-size:16px;margin:0 0 4px}.history-section-title p{font-size:12px;color:#68737d;margin:0}
+.history-search{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:16px}.history-search label{font-size:12px;font-weight:650}.history-search input{flex:1;min-width:140px;max-width:350px}
+.history-file-table{min-width:760px}.history-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;font-weight:650}
+.history-attempt{font-size:12px;font-weight:700;color:#58636d;margin:10px 0 4px}.history-revision{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:4px;margin-bottom:6px;flex-wrap:wrap}
+.history-revision small{display:block}.history-filename{overflow-wrap:anywhere}.history-image-scroll{overflow:auto;background:#e9ecee;max-height:65vh;text-align:center}
+.history-image-scroll img{display:block;width:100%;height:auto;max-width:none;margin:auto}.history-image-viewer .viewer-controls{border:1px solid var(--line)}
+.history-json-section{border:1px solid var(--line);border-radius:4px;margin-top:10px;padding:10px 12px}.history-json-section summary{font-size:12px;font-weight:700;cursor:pointer}
+.history-json-section pre{overflow:auto;max-height:55vh;white-space:pre;font:12px/1.5 Consolas,monospace;background:#f5f6f7;padding:12px;color:#303b44}
+.phase6-history .viewer-dialog .history-image-scroll{max-height:70vh}.phase6-history .viewer-dialog{width:min(1200px,95vw)}
+@media(max-width:850px){.history-folders{grid-template-columns:1fr}.history-controls form{grid-template-columns:1fr 1fr auto}}
+@media(max-width:620px){.history-controls form{grid-template-columns:1fr}.history-controls .button{justify-self:start}.history-search{align-items:flex-start;flex-direction:column}}

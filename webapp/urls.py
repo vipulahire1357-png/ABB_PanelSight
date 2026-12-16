@@ -2,6 +2,7 @@ from django.urls import path
 from . import views
 from . import inspection_views
 from . import review_views
+from . import history_views
 
 app_name = "webapp"
 urlpatterns = [
@@ -26,4 +27,10 @@ urlpatterns = [
     path("results/<uuid:inspection_id>/", review_views.inspection_review, name="inspection_review"),
     path("results/<uuid:inspection_id>/image/<str:role>/", review_views.inspection_review_image, name="inspection_review_image"),
     path("results/<uuid:inspection_id>/retry-comparison/", review_views.retry_comparison, name="inspection_retry"),
+    path("history/", history_views.history_home, name="history"),
+    path("history/projects/<uuid:project_id>/references/", history_views.history_references, name="history_references"),
+    path("history/<uuid:project_id>/<uuid:reference_id>/", history_views.history_directory, name="history_directory"),
+    path("history/<uuid:project_id>/<uuid:reference_id>/<str:folder>/", history_views.history_folder, name="history_folder"),
+    path("history/<uuid:project_id>/<uuid:reference_id>/evidence/<str:kind>/<uuid:record_id>/<str:role>/<str:action>/",
+         history_views.history_file, name="history_file"),
 ]

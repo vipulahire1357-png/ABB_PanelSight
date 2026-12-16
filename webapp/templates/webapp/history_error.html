@@ -1,0 +1,8 @@
+{% extends "webapp/base.html" %}
+{% block title %}Evidence unavailable | ABB PanelSight{% endblock %}
+{% block body_class %}phase6-history{% endblock %}
+{% block content %}
+<div class="review-back"><a class="button secondary small" href="{{ back_url }}">← Back to folder</a></div>
+<section class="panel"><div class="eyebrow red">EVIDENCE LIBRARY</div><h1>{{ state }}</h1>
+  <p role="alert">{{ message }}</p><p class="review-caption">Other registered evidence remains available in the folder.</p></section>
+{% endblock %}

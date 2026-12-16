@@ -684,3 +684,73 @@ Open `http://127.0.0.1:8000/results/`. On authorized representative images, veri
 ### Phase 6 readiness
 
 The review page and immutable attempt and revision links provide a foundation for the future Inspection History page. Phase 6 and Phase 7 remain outside this implementation. Existing evidence and database records were preserved. No branch, push, pull request, or archive was created.
+
+## Phase 6 — Inspection History
+
+### Delivery and architecture
+
+The fourth sidebar page opens a read-only evidence browser. It includes active and archived projects, exact Golden Reference selection, and Images, Metadata, and Comparisons folders. All physical attempts and comparison revisions remain accessible. Folder search and pagination use database queries. Uncompared attempts have a separate paginated section.
+
+The browser reuses the existing project, reference, inspection, and comparison models, storage resolution, Phase 4 evidence hashes, and Phase 5 report validation and presentation. History links open the exact revision in a read-only review context with a safe return to the selected folder. Missing or corrupt exports remain distinct from validated database snapshots.
+
+Images preserve their source, canonical, or annotation role and link to the metadata of the same record. Metadata offers formatted, expandable JSON, copy, and original-byte downloads. Image previews support zoom and enlargement. Downloads stream verified original bytes.
+
+### Files
+
+New files
+
+- `webapp/history_views.py`
+- `webapp/services/history.py`
+- `webapp/static/webapp/js/history_workflow.js`
+- `webapp/templates/webapp/_history_controls.html`
+- `webapp/templates/webapp/_history_breadcrumb.html`
+- `webapp/templates/webapp/inspection_history.html`
+- `webapp/templates/webapp/history_directory.html`
+- `webapp/templates/webapp/history_folder.html`
+- `webapp/templates/webapp/history_item.html`
+- `webapp/templates/webapp/history_error.html`
+- `tests/test_inspection_history.py`
+- `Docs/Docs6.md`
+
+Modified files
+
+- `.gitignore`
+- `webapp/urls.py`
+- `webapp/review_views.py`
+- `webapp/services/review.py`
+- `webapp/templates/webapp/base.html`
+- `webapp/templates/webapp/inspection_review.html`
+- `webapp/static/webapp/css/app.css`
+- `tests/test_inspection_review.py`
+- `README.md`
+- `IMPLEMENTATION_REPORT.md`
+
+### Integrity and preservation
+
+Only registered records are browsed. UUID relationships, role allowlists, path containment, image formats and limits, metadata identity, and available hashes are checked. Listings use existence checks and label files unchecked until opened. Downloads use safe filenames, private no-store caching, and nosniff headers. History never creates, repairs, deletes, or recomputes evidence. The existing draft cleanup command was tested against archived submitted evidence.
+
+No database changes, migrations, new dependencies, or additional AI requests were required. The local database inspection found no projects, references, inspections, or comparisons, and the configured history root did not yet exist. Verification used isolated synthetic evidence.
+
+### Verification
+
+- Baseline Phase 1–5 offline suite — 309 passed, 2 skipped.
+- Phase 6 suite — 18 passed, 1 skipped, 8 subtests passed.
+- Full Phase 1–6 offline suite — 327 passed, 3 skipped, 8 subtests passed.
+- Two live ABBY tests are opt-in. The physical symlink test skipped because local privileges were unavailable. A simulated junction escape test passed.
+- Django system and migration checks and JavaScript syntax checks passed.
+- A synthetic browser session verified archived project selection, image and metadata previews, folder navigation, and read-only comparison review.
+
+### Startup and limitations
+
+```powershell
+.\.venv\Scripts\python.exe manage.py check
+.\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run
+.\.venv\Scripts\python.exe -m pytest -q -rs --basetemp .pytest-tmp-phase6-verified
+.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
+```
+
+Open `http://127.0.0.1:8000/history/`. Verify representative authorized evidence, clipboard access, zoom, and the actual workstation's filesystem permissions. The application has no authenticated role authorization. Keep it on localhost until deployment controls are in place. Live ABBY and industrial acceptance were not tested.
+
+### Phase 7 readiness
+
+The indexed evidence browser and exact revision links provide a foundation for future validation work. Phase 7 remains outside scope. Existing project records and evidence were preserved.

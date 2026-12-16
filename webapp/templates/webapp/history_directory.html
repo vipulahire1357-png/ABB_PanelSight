@@ -1,0 +1,21 @@
+{% extends "webapp/base.html" %}
+{% load static %}
+{% block title %}{{ reference.device_class }} history | ABB PanelSight{% endblock %}
+{% block body_class %}phase6-history{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow red">EVIDENCE LIBRARY</div><h1>Inspection History</h1>
+  <p>Browse submitted evidence for active and archived projects.</p></div></section>
+{% include "webapp/_history_controls.html" %}
+<div data-history-content>
+  {% include "webapp/_history_breadcrumb.html" %}
+  <section class="panel"><div class="section-heading"><div class="section-index">01</div><div><h2>Evidence folders</h2>
+    <p>Registered files for this exact Golden Reference.</p></div></div>
+    <div class="history-folders">
+      {% for item in folders %}<a class="history-folder-card" href="{{ item.url }}"><span class="folder-symbol" aria-hidden="true">▰</span>
+        <span><strong>{{ item.name }}</strong><small>{{ item.count }} registered {% if item.count == 1 %}entry{% else %}entries{% endif %}</small></span><span class="folder-arrow" aria-hidden="true">→</span></a>{% endfor %}
+    </div>
+    {% if not inspection_count %}<p class="review-caption">No inspections have been submitted for this reference. Golden Reference evidence is available above.</p>{% endif %}
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'webapp/js/history_workflow.js' %}" defer></script>{% endblock %}
