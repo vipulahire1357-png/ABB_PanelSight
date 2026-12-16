@@ -110,6 +110,29 @@ def _prf(tp: int, fp: int, fn: int) -> dict[str, Any]:
             "precision": None if tp + fp == 0 else round(tp / (tp + fp), 4),
             "recall": None if tp + fn == 0 else round(tp / (tp + fn), 4)}
 
+def outcome_metrics(confusion):
+    n = sum(confusion.values())
+    truth_fail = sum(v for (t, p), v in confusion.items() if t == "FAIL")
+    truth_pass = sum(v for (t, p), v in confusion.items() if t == "PASS")
+    false_pass, false_fail = confusion[("FAIL", "PASS")], confusion[("PASS", "FAIL")]
+    predicted_fail = sum(v for (t, p), v in confusion.items() if p == "FAIL")
+    automatic = sum(v for (t, p), v in confusion.items() if p in ("PASS", "FAIL"))
+    correct_automatic = confusion[("PASS", "PASS")] + confusion[("FAIL", "FAIL")]
+    return {
+        "overall_status_accuracy": round(sum(v for (t, p), v in confusion.items() if t == p) / n, 4) if n else None,
+        "false_pass_rate": round(false_pass / truth_fail, 4) if truth_fail else None,
+        "false_fail_rate": round(false_fail / truth_pass, 4) if truth_pass else None,
+        "defect_precision": round(confusion[("FAIL", "FAIL")] / predicted_fail, 4) if predicted_fail else None,
+        "defect_recall": round(confusion[("FAIL", "FAIL")] / truth_fail, 4) if truth_fail else None,
+        "automatic_coverage": round(automatic / n, 4) if n else None,
+        "automatic_accuracy": round(correct_automatic / automatic, 4) if automatic else None,
+        "review_rate": round(sum(v for (t, p), v in confusion.items() if p == "REVIEW") / n, 4) if n else None,
+        "error_rate": round(sum(v for (t, p), v in confusion.items() if p == "ERROR") / n, 4) if n else None,
+        "counts": {"genuinely_defective": truth_fail, "genuinely_correct": truth_pass,
+                   "false_pass": false_pass, "false_fail": false_fail, "automatic": automatic},
+        "zero_false_pass_upper_95": round(1 - 0.05 ** (1 / truth_fail), 4) if truth_fail and not false_pass else None,
+    }
+
 
 def evaluate(scenarios: list[Scenario], engine: ComparisonEngine | None = None,
              options: ComparisonOptions | None = None) -> dict[str, Any]:
@@ -138,18 +161,11 @@ def evaluate(scenarios: list[Scenario], engine: ComparisonEngine | None = None,
         rows.append({"scenario": sc.name, "expected": sc.expected_status, "predicted": predicted,
                      "defects": sorted(got.elements()), "alignment": result.alignment.method if result.alignment else None})
     n = len(scenarios)
-    truth_not_pass = sum(v for (t, p), v in status_confusion.items() if t != "PASS")
-    false_pass = sum(v for (t, p), v in status_confusion.items() if t != "PASS" and p == "PASS")
-    truth_not_fail = sum(v for (t, p), v in status_confusion.items() if t != "FAIL")
-    false_fail = sum(v for (t, p), v in status_confusion.items() if t != "FAIL" and p == "FAIL")
     lat = sorted(latencies)
     return {
         "data": "synthetic (not representative of real-world industrial performance)",
         "scenarios": n,
-        "overall_status_accuracy": round(sum(v for (t, p), v in status_confusion.items() if t == p) / n, 4) if n else None,
-        "false_pass_rate": round(false_pass / truth_not_pass, 4) if truth_not_pass else None,
-        "false_fail_rate": round(false_fail / truth_not_fail, 4) if truth_not_fail else None,
-        "review_rate": round(sum(v for (t, p), v in status_confusion.items() if p == "REVIEW") / n, 4) if n else None,
+        **outcome_metrics(status_confusion),
         "status_confusion": {f"{t}->{p}": v for (t, p), v in sorted(status_confusion.items())},
         "defect_detection": {code: _prf(c["tp"], c["fp"], c["fn"]) for code, c in defect_counts.items()},
         "correspondence_accuracy": round(corr_ok / corr_total, 4) if corr_total else None,

@@ -5,7 +5,6 @@ import hashlib
 import json
 from collections import OrderedDict
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 
@@ -21,6 +20,7 @@ from .comparison import MAX_METADATA_BYTES, load_inspection_evidence, validate_r
 from .projects import active_projects
 from .storage import reference_path
 from ..models import GoldenReference, Inspection
+from ..observability import measured
 
 PENDING = Inspection.ComparisonStatus.PENDING
 STATUSES = ("FAIL", "REVIEW", "ERROR", PENDING, "PASS")
@@ -36,10 +36,10 @@ class ReviewFilters(forms.Form):
     status = forms.ChoiceField(required=False, choices=[("", "All statuses"), *((s, s.replace("_", " ").title()) for s in STATUSES)])
     attempts = forms.ChoiceField(required=False, choices=[("latest", "Latest attempts"), ("all", "All attempts")])
 
-    def __init__(self, data=None, *, project=None):
+    def __init__(self, data=None, *, project=None, projects=None):
         super().__init__(data)
         self.fields["reference"].label_from_instance = lambda reference: reference.device_class
-        self.fields["project"].queryset = active_projects().order_by("name", "id")
+        self.fields["project"].queryset = (projects if projects is not None else active_projects()).order_by("name", "id")
         if project:
             self.fields["reference"].queryset = GoldenReference.objects.filter(project=project).order_by("device_class", "id")
 
@@ -96,9 +96,9 @@ def _header(report):
     }
 
 
-@lru_cache(maxsize=4096)
-def _file_digest(path: str, size: int, mtime_ns: int, ctime_ns: int, inode: int):
-    if size > MAX_METADATA_BYTES:
+def _file_digest(path: Path):
+    # File timestamps can be restored after modification, including on Windows.
+    if path.stat().st_size > MAX_METADATA_BYTES:
         return None
     try:
         with open(path, "rb") as stream:
@@ -108,9 +108,9 @@ def _file_digest(path: str, size: int, mtime_ns: int, ctime_ns: int, inode: int)
         return None
 
 
-def _report_file_valid(project_name, folder_id, device_class, reference_id, inspection_id, relative, expected_hash):
+def _report_file_valid(project_name, folder_id, device_class, reference_id, inspection_id, relative, expected_hash, status):
     if not relative:
-        return True  # An ERROR can be published in the database without a file.
+        return status == "ERROR"  # An ERROR can be published in the database without a file.
     try:
         root = reference_path(project_name, str(folder_id), device_class, str(reference_id)).resolve()
         rel = Path(relative)
@@ -118,8 +118,7 @@ def _report_file_valid(project_name, folder_id, device_class, reference_id, insp
         expected_dir = (root / "Comparisons" / str(inspection_id)).resolve()
         if rel.is_absolute() or expected_dir not in path.parents or root not in path.parents or not path.is_file():
             return False
-        stat = path.stat()
-        return _file_digest(str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino) == expected_hash
+        return _file_digest(path) == expected_hash
     except (OSError, ValueError, TypeError, RuntimeError):
         return False
 
@@ -182,7 +181,7 @@ def _current_headers(query):
         if valid:
             valid = _report_file_valid(row["golden_reference__project__name"], row["golden_reference__project__folder_id"],
                                        row["golden_reference__device_class"], row["golden_reference_id"], key,
-                                       row["current_comparison__result_path"], checksum)
+                                       row["current_comparison__result_path"], checksum, status)
         if valid:
             headers[key] = header
         else:
@@ -190,6 +189,7 @@ def _current_headers(query):
     return headers, invalid
 
 
+@measured("results_listing")
 def result_listing(project, reference=None, panel="", status="", attempts="latest"):
     if not project:
         return Inspection.objects.none(), {"total": 0, "failed": 0, "attention": 0, "passed": 0}, {}
@@ -202,7 +202,8 @@ def result_listing(project, reference=None, panel="", status="", attempts="lates
         newer = Inspection.objects.filter(golden_reference_id=OuterRef("golden_reference_id"),
                                           panel_id=OuterRef("panel_id"), attempt_number__gt=OuterRef("attempt_number"))
         query = query.annotate(has_newer=Exists(newer)).filter(has_newer=False)
-    headers, invalid = _current_headers(query)
+    # Pending rows have no report to verify. Preserve checks for inconsistent pointers.
+    headers, invalid = _current_headers(query.exclude(current_comparison_id__isnull=True, comparison_status=PENDING))
     query = query.annotate(effective_status=Case(When(pk__in=invalid, then=Value("ERROR")),
                                                 default=F("comparison_status")))
     if status:
@@ -240,9 +241,11 @@ def load_report(inspection, record, *, current=False, verify_file=True):
                      reference_evidence=record.reference_evidence_sha256, inspection_evidence=record.inspection_evidence_sha256)
     if current and inspection.comparison_status != record.status:
         valid = False
+    if not record.result_path and record.status != "ERROR":
+        valid = False
     if valid and verify_file:
         valid = _report_file_valid(inspection.project.name, inspection.project.folder_id, inspection.device_class,
-                                   inspection.golden_reference_id, inspection.id, record.result_path, record.result_sha256)
+                                   inspection.golden_reference_id, inspection.id, record.result_path, record.result_sha256, record.status)
     return (report, None) if valid else (None, "The stored comparison report is unavailable or inconsistent.")
 
 

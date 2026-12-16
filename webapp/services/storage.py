@@ -32,12 +32,28 @@ def write_bytes(path: Path, content: bytes) -> None:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temp, path)
+        # Windows rename refuses an existing destination. POSIX rename replaces it.
+        if os.name == "nt":
+            os.rename(temp, path)
+        else:
+            os.link(temp, path)
     finally:
         temp.unlink(missing_ok=True)
 
 def draft_path(relative: str) -> Path:
     return _inside(Path(settings.MEDIA_ROOT), Path(settings.MEDIA_ROOT) / relative)
+
+def draft_file(draft, relative: str) -> Path:
+    """Resolve a draft file only inside its session-owned directory."""
+    import hashlib
+    root = Path(settings.MEDIA_ROOT).resolve()
+    sid = hashlib.sha256(draft.session_key.encode("utf-8")).hexdigest()
+    folder = root / sid / str(draft.id)
+    rel = Path(relative)
+    candidate = root / rel
+    if rel.is_absolute() or ".." in rel.parts or candidate.parent != folder or candidate.resolve() != candidate:
+        raise ValueError("Invalid draft evidence location.")
+    return candidate
 
 def safe_folder_name(value: str, fallback: str = "item") -> str:
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip()).strip("._") or fallback

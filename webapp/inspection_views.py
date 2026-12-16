@@ -15,6 +15,7 @@ from inspection_engine import load_settings
 from inspection_engine.redaction import redact
 from inspection_engine.schemas import PerceptionResult, ProcessingStatus
 from .forms import InspectionForm
+from .access import actor, projects_for
 from .models import InspectionDraft, Project
 from .services.corrections import apply_inspection_label_edits, persist_inspection_corrections
 from .services.comparison import compare_inspection_safely
@@ -22,7 +23,7 @@ from .services.inspections import (ReferenceUnavailable, eligible_references, ge
                                    publish_inspection, run_inspection)
 from .services.perception import crop_png, decode_upload
 from .services.projects import active_projects
-from .services.storage import draft_dir, draft_path, write_bytes
+from .services.storage import draft_dir, draft_file, draft_path, write_bytes
 
 def _error(message, status=400):
     return JsonResponse({"ok": False, "error": str(message)}, status=status)
@@ -41,9 +42,9 @@ def _set_common_session(request, project_id, panel_id, associate_name):
 def inspect_page(request):
     if not request.session.session_key:
         request.session.create()
-    projects = list(active_projects())
+    projects = list(projects_for(request, "inspect", active=True))
     draft = InspectionDraft.objects.filter(session_key=request.session.session_key,
-        state__in=[InspectionDraft.State.UPLOADED, InspectionDraft.State.PROCESSING,
+        project__in=projects, state__in=[InspectionDraft.State.UPLOADED, InspectionDraft.State.PROCESSING,
                    InspectionDraft.State.READY, InspectionDraft.State.ERROR,
                    InspectionDraft.State.SUBMITTING]).select_related("project", "golden_reference").first()
     selected = (str(draft.project_id) if draft else
@@ -73,7 +74,7 @@ def inspect_page(request):
 
 @require_GET
 def project_references(request, project_id):
-    project = active_projects().filter(id=project_id).first()
+    project = projects_for(request, "inspect", active=True).filter(id=project_id).first()
     if project is None:
         return _error("Select an active project.", 404)
     references = eligible_references(project)
@@ -88,7 +89,7 @@ def generate_inspection(request):
         return _error(" ".join(str(error) for errors in form.errors.values() for error in errors))
     if not request.session.session_key:
         request.session.create()
-    project = active_projects().filter(id=form.cleaned_data["project_id"]).first()
+    project = projects_for(request, "inspect", active=True).filter(id=form.cleaned_data["project_id"]).first()
     if project is None:
         return _error("Select an active project.")
     try:
@@ -124,7 +125,7 @@ def generate_inspection(request):
     draft_id = uuid.uuid4()
     try:
         draft = InspectionDraft.objects.create(
-            id=draft_id, generation_key=generation_key, session_key=request.session.session_key,
+            id=draft_id, generation_key=generation_key, session_key=request.session.session_key, created_by=actor(request),
             project=project, golden_reference=binding.reference,
             panel_id=form.cleaned_data["panel_id"], associate_name=form.cleaned_data["associate_name"],
             crop_box=crop_box, reference_metadata_sha256=binding.metadata_sha256,
@@ -184,6 +185,7 @@ def correct_inspection(request, draft_id):
             return _error("This inspection changed. Reload it before editing.", 409)
         metadata, corrections, overlay = apply_inspection_label_edits(draft, edits, revision, draft.associate_name)
         annotation_path = draft_path(draft.crop_image_path).parent / f"annotated-r{revision + 1}.jpg"
+        written = False
         try:
             with transaction.atomic():
                 claimed = InspectionDraft.objects.filter(id=draft.id, session_key=request.session.session_key,
@@ -191,8 +193,10 @@ def correct_inspection(request, draft_id):
                 if not claimed:
                     return _error("This inspection changed. Reload it before editing.", 409)
                 persist_inspection_corrections(draft, revision, metadata, corrections, overlay)
+                written = True
         except Exception:
-            annotation_path.unlink(missing_ok=True)
+            if written:
+                annotation_path.unlink(missing_ok=True)
             raise
         return JsonResponse({"ok": True, "revision": draft.revision, "perception": draft.perception})
     except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
@@ -301,7 +305,10 @@ def inspection_draft_image(request, draft_id, kind):
         paths[kind] = revision_path
     if kind not in paths or not paths[kind]:
         raise Http404
-    path = draft_path(paths[kind])
+    try:
+        path = draft_file(draft, paths[kind])
+    except (ValueError, OSError, RuntimeError):
+        raise Http404 from None
     if not path.is_file():
         raise Http404
     response = FileResponse(path.open("rb"), content_type="image/jpeg" if path.suffix.lower() in {".jpg", ".jpeg"} else "image/png")

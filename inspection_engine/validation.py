@@ -38,14 +38,10 @@ _PLACEHOLDERS = {"null", "none", "n/a", "na", "unknown", "unreadable", "?", "-"}
 
 INFO_FLAGS = {
     "box_clamped",
-    "status_missing",
     "status_corrected_null_id",
     "status_text_conflict",
     "id_placeholder",
     "json_extracted_from_text",
-    "row_state_invalid",
-    "devices_invalid",
-    "unassigned_missing",
     "verification_resolved",
     "verification_confirmed",
 }
@@ -107,17 +103,33 @@ def parse_model_json(text: str) -> tuple[dict[str, Any], list[str]]:
     if text is None or not str(text).strip():
         raise ResponseParseError("Empty model response")
     cleaned = _FENCE.sub("", str(text).strip()).strip()
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON key")
+            result[key] = value
+        return result
+
+    def reject_constant(value):
+        raise ValueError("Non-finite JSON value")
+
+    def parse(value):
+        return json.loads(value, object_pairs_hook=unique, parse_constant=reject_constant)
+
     try:
-        data = json.loads(cleaned)
+        data = parse(cleaned)
     except json.JSONDecodeError:
         start, end = cleaned.find("{"), cleaned.rfind("}")
         if start < 0 or end <= start:
             raise ResponseParseError("Model response is not valid JSON") from None
         try:
-            data = json.loads(cleaned[start : end + 1])
-        except json.JSONDecodeError:
+            data = parse(cleaned[start : end + 1])
+        except (ValueError, RecursionError):
             raise ResponseParseError("Model response is not valid JSON") from None
         flags.append("json_extracted_from_text")
+    except (ValueError, RecursionError):
+        raise ResponseParseError("Model response contains invalid JSON values") from None
     if not isinstance(data, dict):
         raise ResponseParseError("Model response JSON is not an object")
     return data, flags
@@ -152,7 +164,7 @@ def clean_text(value: Any) -> tuple[str | None, list[str]]:
 
 def clean_status(value: Any) -> tuple[str, list[str]]:
     if value is None:
-        return "ok", ["status_missing"]
+        return "ambiguous", ["status_missing"]
     if isinstance(value, str) and value.strip().lower() in OBSERVATION_STATUSES:
         return value.strip().lower(), []
     return "ambiguous", ["status_invalid"]
@@ -264,6 +276,8 @@ def build_extraction(data: dict[str, Any], width: int, height: int, settings: Se
         if not isinstance(value, list):
             ex.flags.append(f"{key}_malformed")
             continue
+        if len(value) > 128:
+            raise ResponseParseError("The response exceeds the supported observation limit.")
         observations = [
             build_observation(item, kind="ferrule", row=key, width=width, height=height, tolerance=tol)
             for item in value

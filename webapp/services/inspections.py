@@ -16,6 +16,7 @@ from ..models import GoldenReference, Inspection, InspectionDraft, InspectionSeq
 from inspection_engine.redaction import redact
 from .perception import inspect_bytes
 from .storage import draft_path, reference_file, reference_path, safe_folder_name, write_bytes
+from ..observability import measured
 
 class ReferenceUnavailable(ValueError):
     pass
@@ -72,7 +73,13 @@ def validate_reference(reference: GoldenReference, project: Project | None = Non
             raise ReferenceUnavailable("Golden Reference source or annotation integrity check failed.")
         if metadata.get("original_perception") != reference.original_metadata:
             raise ReferenceUnavailable("Golden Reference original perception is inconsistent.")
-        PerceptionResult.model_validate(metadata["perception"])
+        perception = PerceptionResult.model_validate(metadata["perception"])
+        original = PerceptionResult.model_validate(metadata["original_perception"])
+        if (not perception.image or not original.image or perception.image.sha256 != image_sha256 or
+                original.image.sha256 != image_sha256 or perception.inspection_id != original.inspection_id or
+                (perception.image.original_width, perception.image.original_height) !=
+                (original.image.original_width, original.image.original_height)):
+            raise ReferenceUnavailable("Golden Reference perception is not bound to its canonical image.")
         version = int(metadata.get("version", 1))
         if version < 1:
             raise ReferenceUnavailable("Golden Reference version is invalid.")
@@ -110,13 +117,14 @@ def run_inspection(crop_bytes: bytes, filename: str):
 def allocate_attempt(reference: GoldenReference, panel_id: str) -> int:
     """Reserve a monotonically increasing attempt number in a short SQLite transaction."""
     with transaction.atomic():
-        counter, _ = InspectionSequence.objects.get_or_create(
-            golden_reference=reference, panel_id=panel_id, defaults={"next_attempt": 1})
-        counter = InspectionSequence.objects.select_for_update().get(pk=counter.pk)
-        number = counter.next_attempt
-        InspectionSequence.objects.filter(pk=counter.pk, next_attempt=number).update(next_attempt=F("next_attempt") + 1)
-        return number
+        # Begin with a write so SQLite acquires its writer lock before reading.
+        InspectionSequence.objects.bulk_create(
+            [InspectionSequence(golden_reference=reference, panel_id=panel_id, next_attempt=1)], ignore_conflicts=True)
+        counter = InspectionSequence.objects.filter(golden_reference=reference, panel_id=panel_id)
+        counter.update(next_attempt=F("next_attempt") + 1)
+        return counter.values_list("next_attempt", flat=True).get() - 1
 
+@measured("inspection_publish")
 def publish_inspection(draft: InspectionDraft, *, confirmed: bool, expected_revision: int) -> Inspection:
     """Write immutable files into the reference's class folder and publish one database record."""
     if confirmed is not True:
@@ -209,7 +217,7 @@ def publish_inspection(draft: InspectionDraft, *, confirmed: bool, expected_revi
             if not Project.objects.filter(id=project.id, is_archived=False).exists():
                 raise ValueError("The project was archived before submission.")
             record = Inspection.objects.create(
-                id=inspection_id, source_draft=current, golden_reference=draft.golden_reference,
+                id=inspection_id, source_draft=current, golden_reference=draft.golden_reference, submitted_by=current.created_by,
                 panel_id=draft.panel_id, associate_name=draft.associate_name, attempt_number=attempt,
                 device_name=reviewed.device.name if reviewed.device else "",
                 device_id=reviewed.device_id.text if reviewed.device_id and reviewed.device_id.text else "",

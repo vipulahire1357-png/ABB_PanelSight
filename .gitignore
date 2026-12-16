@@ -29,3 +29,13 @@ Thumbs.db
 # Local integration workspaces and test temporary directories
 /.phase*-integration/
 .pytest-tmp-*/
+# Local validation data, backups, and generated reports
+/validation/datasets/images/
+/validation/datasets/annotations/
+/validation/datasets/predictions/
+/validation/local/
+/reports/local/
+/backups/
+*.sqlite3-*
+*.bak
+*.zip

@@ -180,7 +180,7 @@ async def verify_observations(
     for out in outcomes:
         err = None
         if out.error is not None:
-            err = f"{getattr(out.error, 'code', type(out.error).__name__)}: {str(out.error)[:200]}"
+            err = str(getattr(out.error, "code", type(out.error).__name__))
             log.warning("Verification failed for %s: %s", out.obs.obs_id, err)
         record = merge_verification(out.obs, out.parsed, error=err, crop_box=out.crop_box or None,
                                     latency_s=out.latency_s)

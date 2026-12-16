@@ -11,6 +11,8 @@ from inspection_engine import InspectionEngine, InspectionOptions, load_settings
 from inspection_engine.annotation import annotate
 from inspection_engine.image_processing import load_image
 from inspection_engine.schemas import PerceptionResult
+from .admission import admit
+from ..observability import measure
 
 def _settings():
     return load_settings()
@@ -37,9 +39,11 @@ def crop_png(loaded, box: dict) -> bytes:
     return out.getvalue()
 
 def inspect_bytes(data: bytes, filename: str):
-    result = InspectionEngine(_settings()).inspect_sync(
-        data, InspectionOptions(name=Path(filename).name, verify=False, annotate=True)
-    )
+    settings = _settings()
+    with admit(settings.max_concurrency), measure("perception"):
+        result = InspectionEngine(settings).inspect_sync(
+            data, InspectionOptions(name=Path(filename).name, verify=False, annotate=True)
+        )
     annotated = None
     if result.annotated_bgr is not None:
         ok, buffer = cv2.imencode(".jpg", result.annotated_bgr, [cv2.IMWRITE_JPEG_QUALITY, 94])

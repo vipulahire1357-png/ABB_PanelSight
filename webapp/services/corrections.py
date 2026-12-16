@@ -53,8 +53,12 @@ def persist_inspection_corrections(draft, expected_revision: int, metadata: dict
     revision = expected_revision + 1
     annotation_path = draft_path(draft.crop_image_path).parent / f"annotated-r{revision}.jpg"
     write_bytes(annotation_path, overlay)
-    draft.perception = metadata
-    draft.corrections = corrections
-    draft.revision = revision
-    draft.save(update_fields=["perception", "corrections", "revision", "updated_at"])
+    try:
+        draft.perception = metadata
+        draft.corrections = corrections
+        draft.revision = revision
+        draft.save(update_fields=["perception", "corrections", "revision", "updated_at"])
+    except Exception:
+        annotation_path.unlink(missing_ok=True)
+        raise
     return annotation_path

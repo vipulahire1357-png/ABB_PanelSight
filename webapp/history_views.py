@@ -8,6 +8,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET
 
 from .models import ComparisonResult, GoldenReference, Inspection, Project
+from .access import projects_for
 from .services.history import (FOLDERS, IMAGE_ROLES, PREVIEW_LIMIT, HistoryError, availability,
                                file_spec, open_verified, registered_path, _strict_json)
 from .services.review import load_report
@@ -87,7 +88,7 @@ def _entry(ref, record, kind, role, params):
 def history_home(request):
     project = reference = None
     if request.GET.get("project"):
-        project = get_object_or_404(Project, pk=_uuid(request.GET["project"]))
+        project = get_object_or_404(projects_for(request, "review"), pk=_uuid(request.GET["project"]))
     if request.GET.get("reference"):
         if not project:
             raise Http404("Select a project first.")
@@ -96,24 +97,24 @@ def history_home(request):
             return redirect(folder_url(project.id, reference.id))
     refs = GoldenReference.objects.filter(project=project).only("id", "device_class", "project_id").order_by("device_class", "id") if project else GoldenReference.objects.none()
     return render(request, "webapp/inspection_history.html", {
-        "active_page": "history", "projects": Project.objects.all().order_by("name", "id"),
+        "active_page": "history", "projects": projects_for(request, "review").order_by("name", "id"),
         "project": project, "reference": reference, "references": refs,
     })
 
 
 @require_GET
 def history_references(request, project_id):
-    project = get_object_or_404(Project, pk=project_id)
+    project = get_object_or_404(projects_for(request, "review"), pk=project_id)
     refs = GoldenReference.objects.filter(project=project).order_by("device_class", "id").values("id", "device_class")
     response = JsonResponse({"references": [{"id": str(r["id"]), "name": r["device_class"]} for r in refs]})
     response["Cache-Control"] = "private, no-store"
     return response
 
 
-def _browser_context(ref, folder=None):
+def _browser_context(request, ref, folder=None):
     return {"active_page": "history", "project": ref.project, "reference": ref, "folder": folder,
             "references": GoldenReference.objects.filter(project=ref.project).only("id", "device_class", "project_id").order_by("device_class", "id"),
-            "projects": Project.objects.all().order_by("name", "id"),
+            "projects": projects_for(request, "review").order_by("name", "id"),
             "directory_url": folder_url(ref.project_id, ref.id)}
 
 
@@ -124,7 +125,7 @@ def history_directory(request, project_id, reference_id):
     comparisons = ComparisonResult.objects.filter(golden_reference=ref, inspection__golden_reference=ref).count()
     folders = [{"name": f.title(), "count": count, "url": folder_url(project_id, reference_id, f)}
                for f, count in zip(FOLDERS, (3 * (inspections + 1), inspections + 1, comparisons))]
-    return render(request, "webapp/history_directory.html", {**_browser_context(ref), "folders": folders,
+    return render(request, "webapp/history_directory.html", {**_browser_context(request, ref), "folders": folders,
                                                                 "inspection_count": inspections})
 
 
@@ -192,7 +193,7 @@ def history_folder(request, project_id, reference_id, folder):
                 if not search or search.casefold() in record.panel_id.casefold() or search.casefold() in entry["name"].casefold():
                     entries.append(entry)
     base = folder_url(project_id, reference_id, folder)
-    return render(request, "webapp/history_folder.html", {**_browser_context(ref, folder), "entries": entries, "page": page,
+    return render(request, "webapp/history_folder.html", {**_browser_context(request, ref, folder), "entries": entries, "page": page,
         "search": search, "previous": _page_url(base, params, page.previous_page_number()) if page.has_previous() else "",
         "next": _page_url(base, params, page.next_page_number()) if page.has_next() else "", "folder_title": folder.title(),
         "empty_search": bool(search), "pending_page": pending_page, "pending_previous": pending_previous, "pending_next": pending_next,

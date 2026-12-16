@@ -14,6 +14,7 @@ import asyncio
 import base64
 import email.utils
 import logging
+import math
 import random
 import time
 from dataclasses import dataclass, field
@@ -88,7 +89,7 @@ class AbbyResponse:
 def _int_or_none(v: Any) -> int | None:
     if isinstance(v, bool):
         return None
-    if isinstance(v, (int, float)):
+    if isinstance(v, (int, float)) and math.isfinite(v) and v >= 0:
         return int(v)
     return None
 
@@ -313,6 +314,7 @@ class AbbyClient:
         json_mode = self.json_mode_active
         attempts = retries = 0
         started = time.perf_counter()
+        payload = None
 
         while True:
             remaining = None if deadline is None else deadline - time.monotonic()
@@ -321,26 +323,33 @@ class AbbyClient:
                     DeadlineExceededError("Total inspection deadline exceeded before request"),
                     attempts, retries, started,
                 )
+            if payload is None:
+                payload = self.build_payload(system=system, text=text, images=images, json_mode=json_mode,
+                                             max_tokens=max_tokens, json_schema=json_schema)
+            remaining = None if deadline is None else max(0, deadline - time.monotonic())
             timeout = s.timeout_s if remaining is None else min(s.timeout_s, remaining)
-            payload = self.build_payload(
-                system=system, text=text, images=images, json_mode=json_mode,
-                max_tokens=max_tokens, json_schema=json_schema,
-            )
-            attempts += 1
             exc: AbbyError
             try:
-                async with self._semaphore:
-                    self.in_flight += 1
-                    self.total_requests += 1
-                    self.max_in_flight = max(self.max_in_flight, self.in_flight)
-                    try:
-                        response = await self._http.post(s.endpoint, json=payload, timeout=timeout)
-                    finally:
-                        self.in_flight -= 1
+                async with asyncio.timeout(remaining):
+                    async with self._semaphore:
+                        remaining = None if deadline is None else deadline - time.monotonic()
+                        if remaining is not None and remaining <= 0:
+                            raise DeadlineExceededError("Total inspection deadline exceeded in queue")
+                        timeout = s.timeout_s if remaining is None else min(s.timeout_s, remaining)
+                        attempts += 1
+                        self.in_flight += 1
+                        self.total_requests += 1
+                        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+                        try:
+                            response = await self._http.post(s.endpoint, json=payload, timeout=timeout)
+                        finally:
+                            self.in_flight -= 1
                 classified = self._classify(response, json_mode)
                 if classified is None:
                     return self._parse_success(response, attempts, retries, started, json_mode)
                 exc = classified
+            except TimeoutError:
+                exc = DeadlineExceededError("Total inspection deadline exceeded while waiting for ABBY")
             except httpx.TimeoutException:
                 exc = AbbyTimeoutError(f"ABBY request timed out after {timeout:.1f}s")
             except httpx.TransportError as err:
@@ -352,6 +361,7 @@ class AbbyClient:
                 log.warning("ABBY rejected response_format=json_object; retrying with prompt-only JSON.")
                 self._json_mode_rejected = True
                 json_mode = False
+                payload = None
                 continue
 
             if not exc.retryable or retries >= s.max_retries:

@@ -472,3 +472,9 @@ Open [Inspection History](http://127.0.0.1:8000/history/) to browse registered e
 ```
 
 Phase 6 requires no migration or additional dependency. History is read-only and makes no AI requests. See [Docs/Docs6.md](Docs/Docs6.md) for routes, security, verification, and limitations. The local application has no authenticated role authorization.
+
+## Phase 7 · Validation and production preparation
+
+Phase 7 adds production authentication, project roles, evidence auditing, backup and recovery, offline validation and performance measurements. The release classification is **PRODUCTION ACCEPTANCE PENDING**. Industrial validation and ABB approvals remain outstanding.
+
+See [Phase 7](Docs/Docs7.md), the [deployment guide](Docs/DEPLOYMENT_GUIDE.md), and the [release checklist](reports/release_checklist.md). The local development server remains suitable for loopback use. Production requires the new migration and approved configuration.

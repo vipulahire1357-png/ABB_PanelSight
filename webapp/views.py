@@ -14,10 +14,12 @@ from inspection_engine import load_settings
 from inspection_engine.schemas import PerceptionResult, ProcessingStatus
 from inspection_engine.redaction import redact
 from .forms import GoldenReferenceForm, ProjectForm
+from .access import actor, projects_for
 from .models import GenerationDraft, GoldenReference, Project
 from .services.projects import active_projects, archive_project, create_project
 from .services.perception import crop_png, decode_upload, inspect_bytes, regenerate_overlay
-from .services.storage import draft_dir, draft_path, reference_path, write_bytes
+from .services.storage import draft_dir, draft_file, draft_path, reference_path, write_bytes
+from .services.history import HistoryError, file_spec, open_verified
 
 def _json_error(message, status=400):
     return JsonResponse({"ok": False, "error": str(message)}, status=status)
@@ -31,13 +33,13 @@ def _draft_for_session(request, draft_id):
 def setup(request):
     if not request.session.session_key:
         request.session.create()
-    projects = list(active_projects())
+    projects = list(projects_for(request, "admin", active=True))
     selected = request.GET.get("project")
     if not selected and projects:
         selected = str(projects[0].id)
     if selected and not any(str(p.id) == selected for p in projects):
         selected = str(projects[0].id) if projects else ""
-    draft = GenerationDraft.objects.filter(session_key=request.session.session_key).exclude(state="submitted").first()
+    draft = GenerationDraft.objects.filter(session_key=request.session.session_key, project__in=projects).exclude(state="submitted").first()
     refs = GoldenReference.objects.filter(project_id=selected).select_related("project")[:30] if selected else []
     context = {"active_page": "setup", "projects": projects, "selected_project": selected, "draft": draft,
                "references": refs, "generation_key": uuid.uuid4()}
@@ -49,7 +51,7 @@ def project_create(request):
     if not form.is_valid():
         return _json_error(" ".join(form.errors.get("name", ["Check the project fields."])))
     try:
-        project = create_project(form.cleaned_data["name"], form.cleaned_data["description"])
+        project = create_project(form.cleaned_data["name"], form.cleaned_data["description"], user=actor(request))
     except ValueError as exc:
         return _json_error(exc)
     return JsonResponse({"ok": True, "id": str(project.id), "name": project.name})
@@ -65,7 +67,7 @@ def generate_reference(request):
     form = GoldenReferenceForm(request.POST, request.FILES)
     if not form.is_valid():
         return _json_error(" ".join(str(e) for e in form.errors.values()))
-    project = active_projects().filter(id=form.cleaned_data["project_id"]).first()
+    project = projects_for(request, "admin", active=True).filter(id=form.cleaned_data["project_id"]).first()
     if project is None:
         return _json_error("Select an active project.")
     if GoldenReference.objects.filter(project=project, device_class__iexact=form.cleaned_data["device_class"]).exists():
@@ -73,6 +75,9 @@ def generate_reference(request):
     key = form.cleaned_data["generation_key"]
     existing = GenerationDraft.objects.filter(generation_key=key, session_key=request.session.session_key).first()
     if existing:
+        if (existing.project_id != project.id or existing.device_class != form.cleaned_data["device_class"] or
+                existing.admin_name != form.cleaned_data["admin_name"]):
+            return _json_error("This request key is already bound to a different reference.", 409)
         return JsonResponse({"ok": True, "draft_id": str(existing.id), "reused": True})
     upload = form.cleaned_data.get("image")
     if upload is None:
@@ -92,7 +97,7 @@ def generate_reference(request):
     draft_id = uuid.uuid4()
     try:
         draft = GenerationDraft.objects.create(
-            id=draft_id, generation_key=key, session_key=request.session.session_key,
+            id=draft_id, generation_key=key, session_key=request.session.session_key, created_by=actor(request),
             project=project, device_class=form.cleaned_data["device_class"],
             admin_name=form.cleaned_data["admin_name"], description=form.cleaned_data["description"],
             crop_box=json.loads(form.cleaned_data["crop"]), state="processing")
@@ -203,6 +208,7 @@ def correct_draft(request, draft_id):
                                       "revision": draft.revision + 1})
         overlay = regenerate_overlay(draft_path(draft.crop_image_path), result.model_dump(mode="json"))
         annotation_path = draft_path(draft.crop_image_path).parent / f"annotated-r{revision + 1}.jpg"
+        written = False
         try:
             with transaction.atomic():
                 claimed = GenerationDraft.objects.filter(id=draft.id, session_key=request.session.session_key,
@@ -210,12 +216,14 @@ def correct_draft(request, draft_id):
                 if not claimed:
                     return _json_error("This draft changed in another request. Reload it before editing.", 409)
                 write_bytes(annotation_path, overlay)
+                written = True
                 draft.perception = result.model_dump(mode="json")
                 draft.row_dispositions = row_dispositions
                 draft.revision = revision + 1
                 draft.save(update_fields=["perception", "corrections", "row_dispositions", "revision", "updated_at"])
         except Exception:
-            annotation_path.unlink(missing_ok=True)
+            if written:
+                annotation_path.unlink(missing_ok=True)
             raise
         return JsonResponse({"ok": True, "revision": draft.revision, "metadata": draft.perception})
     except (ValueError, TypeError, KeyError) as exc:
@@ -244,6 +252,8 @@ def _submission_errors(draft, payload):
         errors.append("Device Name status must be resolved before submission.")
     if result.device_id is None or not result.device_id.text or not result.device_id.text.strip():
         errors.append("Device ID OCR must be resolved.")
+    elif result.device_id.status != "ok":
+        errors.append("Device ID status must be resolved before submission.")
     observations = result.observations()
     for obs in observations:
         if not obs.text or not obs.text.strip() or obs.status != "ok":
@@ -303,7 +313,13 @@ def submit_reference(request, draft_id):
         return _json_error("Draft image files are missing or unavailable; generate the reference again.", 409)
     try:
         result = PerceptionResult.model_validate(draft.perception)
-        from ..services.perception import regenerate_overlay
+        original = PerceptionResult.model_validate(draft.original_perception)
+        digest = hashlib.sha256(cropped).hexdigest()
+        if (not result.image or not original.image or result.image.sha256 != digest or original.image.sha256 != digest or
+                result.inspection_id != original.inspection_id or
+                (result.image.original_width, result.image.original_height) !=
+                (original.image.original_width, original.image.original_height)):
+            return _json_error("The canonical crop does not match the generated perception.", 409)
         overlay = regenerate_overlay(draft_path(draft.crop_image_path), draft.perception)
     except Exception:
         return _json_error("Could not rebuild the canonical annotation from this draft.", 409)
@@ -325,6 +341,11 @@ def submit_reference(request, draft_id):
                 "processing_warnings": draft.perception.get("issues", []),
                 "provider": draft.perception.get("provider", {}), "metrics": draft.perception.get("metrics", {})}
     metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
+    claimed = GenerationDraft.objects.filter(id=draft.id, session_key=request.session.session_key,
+        state="ready", revision=draft.revision).update(state="submitting")
+    if not claimed:
+        return _json_error("This draft changed or was already submitted.", 409)
+    created_folder = False
     try:
         folder.mkdir(parents=True, exist_ok=False)
         created_folder = True
@@ -339,40 +360,46 @@ def submit_reference(request, draft_id):
         reference_root = Path(settings.REFERENCE_ROOT).resolve()
         relative = lambda path: path.resolve().relative_to(reference_root).as_posix()
         with transaction.atomic():
+            current = GenerationDraft.objects.select_for_update().get(id=draft.id, session_key=request.session.session_key)
+            if current.state != "submitting" or current.revision != draft.revision:
+                raise ValueError("The draft changed before submission.")
             if not Project.objects.filter(id=draft.project_id, is_archived=False).exists():
                 raise ValueError("Project was archived before the reference could be submitted.")
             reference = GoldenReference.objects.create(
-                id=ref_id, project=draft.project, device_class=draft.device_class,
+                id=ref_id, project=draft.project, device_class=draft.device_class, submitted_by=draft.created_by,
                 device_name=metadata["device_name"], admin_name=draft.admin_name,
                 description=draft.description, image_path=relative(images_dir / source_name),
                 cropped_image_path=relative(images_dir / crop_name), annotated_image_path=relative(images_dir / annotation_name),
                 metadata_path=relative(metadata_dir / metadata_name), metadata=metadata,
                 original_metadata=metadata["original_perception"], corrections=metadata["corrections"],
                 crop_box=draft.crop_box)
-            draft.state = "submitted"
-            draft.save(update_fields=["state", "updated_at"])
+            current.state = "submitted"
+            current.save(update_fields=["state", "updated_at"])
     except IntegrityError:
-        if locals().get("created_folder") and folder.exists():
+        if created_folder and folder.exists():
             shutil.rmtree(folder)
+        GenerationDraft.objects.filter(id=draft.id, state="submitting", revision=draft.revision).update(state="ready")
         return _json_error("A Golden Reference for this Device Class was submitted concurrently.", 409)
     except Exception:
-        if locals().get("created_folder") and folder.exists():
+        if created_folder and folder.exists():
             shutil.rmtree(folder)
+        GenerationDraft.objects.filter(id=draft.id, state="submitting", revision=draft.revision).update(state="ready")
         return _json_error("Could not store this Golden Reference. The draft remains available for retry.", 500)
     return JsonResponse({"ok": True, "reference_id": str(reference.id)})
 
 @require_GET
 def reference_detail(request, reference_id):
     ref = get_object_or_404(GoldenReference.objects.select_related("project"), id=reference_id)
-    if ref.annotated_image_path:
-        path = (Path(settings.REFERENCE_ROOT) / ref.annotated_image_path).resolve()
-        root = Path(settings.REFERENCE_ROOT).resolve()
-        if root not in path.parents:
-            raise Http404
-        return JsonResponse({"id": str(ref.id), "project": ref.project.name, "device_class": ref.device_class,
+    try:
+        stream, _ = open_verified(file_spec(ref, ref, "reference", "metadata"))
+        stream.close()
+    except HistoryError:
+        return _json_error("Reference evidence failed verification.", 409)
+    response = JsonResponse({"id": str(ref.id), "project": ref.project.name, "device_class": ref.device_class,
                              "device_name": ref.device_name, "admin_name": ref.admin_name,
                              "description": ref.description, "metadata": ref.metadata})
-    raise Http404
+    response["Cache-Control"] = "private, no-store"
+    return response
 
 @require_GET
 def draft_image(request, draft_id, kind):
@@ -382,20 +409,27 @@ def draft_image(request, draft_id, kind):
         paths[kind] = f"{Path(draft.crop_image_path).parent.as_posix()}/annotated-r{draft.revision}.jpg" if draft.revision > 1 else f"{Path(draft.crop_image_path).parent.as_posix()}/annotated.jpg"
     if kind not in paths or not paths[kind]:
         raise Http404
-    path = draft_path(paths[kind])
+    try:
+        path = draft_file(draft, paths[kind])
+    except (ValueError, OSError, RuntimeError):
+        raise Http404 from None
     if not path.is_file():
         raise Http404
     content_type = "image/jpeg" if path.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
-    return FileResponse(path.open("rb"), content_type=content_type)
+    response = FileResponse(path.open("rb"), content_type=content_type)
+    response["Cache-Control"] = "private, no-store"
+    return response
 
 @require_GET
 def reference_image(request, reference_id, kind):
-    ref = get_object_or_404(GoldenReference, id=reference_id)
-    relative = {"source": ref.image_path, "crop": ref.cropped_image_path, "annotated": ref.annotated_image_path}.get(kind)
-    if not relative:
+    ref = get_object_or_404(GoldenReference.objects.select_related("project"), id=reference_id)
+    role = {"source": "source", "crop": "canonical", "annotated": "annotated"}.get(kind)
+    if not role:
         raise Http404
-    root = Path(settings.REFERENCE_ROOT).resolve()
-    path = (root / relative).resolve()
-    if root not in path.parents or not path.is_file():
-        raise Http404
-    return FileResponse(path.open("rb"), content_type="image/jpeg" if path.suffix.lower() in {".jpg", ".jpeg"} else "image/png")
+    try:
+        stream, content_type = open_verified(file_spec(ref, ref, "reference", role))
+    except HistoryError:
+        return _json_error("Reference evidence failed verification.", 409)
+    response = FileResponse(stream, content_type=content_type)
+    response["Cache-Control"] = "private, no-store"
+    return response

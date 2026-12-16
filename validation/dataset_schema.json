@@ -1,0 +1,74 @@
+{
+  "$defs": {
+    "Sample": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,80}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "image": {
+          "title": "Image",
+          "type": "string"
+        },
+        "annotation": {
+          "title": "Annotation",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "panel": {
+          "minLength": 1,
+          "title": "Panel",
+          "type": "string"
+        },
+        "session": {
+          "minLength": 1,
+          "title": "Session",
+          "type": "string"
+        },
+        "split": {
+          "pattern": "^(calibration|validation|test)$",
+          "title": "Split",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "image",
+        "annotation",
+        "sha256",
+        "panel",
+        "session",
+        "split"
+      ],
+      "title": "Sample",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "pattern": "^panelsight\\.dataset\\.v1$",
+      "title": "Version",
+      "type": "string"
+    },
+    "samples": {
+      "items": {
+        "$ref": "#/$defs/Sample"
+      },
+      "title": "Samples",
+      "type": "array"
+    }
+  },
+  "required": [
+    "version",
+    "samples"
+  ],
+  "title": "Manifest",
+  "type": "object"
+}

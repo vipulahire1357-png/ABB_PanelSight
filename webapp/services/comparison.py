@@ -11,7 +11,7 @@ import uuid
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.utils import timezone
 
 from comparison_engine import ComparisonConfig, ComparisonEngine, ComparisonOptions, ComparisonResult as ResultModel, load_config
@@ -20,6 +20,7 @@ from comparison_engine.exceptions import EvidenceError
 from comparison_engine.schemas import EvidenceInfo
 from ..models import ComparisonResult, GoldenReference, Inspection, Project
 from .storage import reference_path, write_bytes
+from ..observability import measured
 
 logger = logging.getLogger(__name__)
 MAX_METADATA_BYTES = 25 * 1024 * 1024
@@ -197,7 +198,7 @@ def _claim(inspection_id):
     token = uuid.uuid4()
     now = timezone.now()
     claimed = Inspection.objects.filter(pk=inspection_id).filter(
-        Q(comparison_claim__isnull=True) | Q(comparison_claim_until__lt=now)
+        Q(comparison_claim__isnull=True) | Q(comparison_claim_until__isnull=True) | Q(comparison_claim_until__lt=now)
     ).update(comparison_claim=token, comparison_claim_until=now + CLAIM_DURATION)
     if not claimed:
         if not Inspection.objects.filter(pk=inspection_id).exists():
@@ -222,7 +223,9 @@ def _verify_report(record, folder, token, *, export):
     if _sha(payload) != record.result_sha256:
         raise ComparisonPersistenceError("The stored comparison record failed its integrity check.")
     if not record.result_path:
-        return
+        if record.status == "ERROR":
+            return
+        raise ComparisonPersistenceError("The stored comparison report has no registered file.")
     try:
         if _sha(_read(_contained(folder, record.result_path), "Comparison report", MAX_METADATA_BYTES)) == record.result_sha256:
             return
@@ -283,6 +286,7 @@ def _persist(inspection, result, folder, token, revision, *, export=True):
         raise ComparisonPersistenceError("Comparison publication failed.") from exc
 
 
+@measured("comparison")
 def compare_inspection(inspection_id, *, new_revision: bool = False, options: ComparisonOptions | None = None,
                        export: bool = True, engine: ComparisonEngine | None = None) -> ResultModel:
     """Compare once per evidence/configuration fingerprint and retain every published revision."""
@@ -386,13 +390,20 @@ def latest_comparison(inspection: Inspection) -> ComparisonResult | None:
 
 def panel_overview(project: Project, panel_id: str) -> dict:
     """Summarize the latest submitted attempt per registered class."""
+    from .review import _current_headers
     devices = []
-    for ref in GoldenReference.objects.filter(project=project).order_by("device_class"):
-        latest = Inspection.objects.filter(golden_reference=ref, panel_id=panel_id).order_by("-attempt_number").first()
+    latest = Inspection.objects.filter(golden_reference_id=OuterRef("pk"), panel_id=panel_id).order_by("-attempt_number")
+    refs = GoldenReference.objects.filter(project=project).annotate(
+        latest_id=Subquery(latest.values("id")[:1]), latest_attempt=Subquery(latest.values("attempt_number")[:1]),
+        latest_status=Subquery(latest.values("comparison_status")[:1])).order_by("device_class")
+    refs = list(refs)
+    _, invalid = _current_headers(Inspection.objects.filter(id__in=[r.latest_id for r in refs if r.latest_id]))
+    invalid = set(invalid)
+    for ref in refs:
         devices.append({"device_class": ref.device_class, "golden_reference_id": str(ref.id),
-                        "inspection_id": str(latest.id) if latest else None,
-                        "attempt_number": latest.attempt_number if latest else None,
-                        "comparison_status": latest.comparison_status if latest else "NOT_INSPECTED"})
+                        "inspection_id": str(ref.latest_id) if ref.latest_id else None,
+                        "attempt_number": ref.latest_attempt,
+                        "comparison_status": "ERROR" if ref.latest_id in invalid else ref.latest_status or "NOT_INSPECTED"})
     states = {d["comparison_status"] for d in devices}
     status = ("NO_REFERENCES" if not states else "FAIL" if "FAIL" in states else
               "INCOMPLETE" if "NOT_INSPECTED" in states else "ERROR" if "ERROR" in states else

@@ -13,6 +13,7 @@ from PIL import Image, UnidentifiedImageError
 from comparison_engine.input_validation import MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_METADATA_BYTES
 from .storage import reference_path, safe_folder_name
 from ..models import ComparisonResult, Inspection
+from ..observability import measured
 
 IMAGE_ROLES = ("source", "canonical", "annotated")
 FOLDERS = ("images", "metadata", "comparisons")
@@ -186,6 +187,7 @@ def _check_bindings(spec, digest):
         raise _failed()
 
 
+@measured("evidence_read")
 def open_verified(spec):
     """Return an open, verified file and MIME type. The caller owns the handle."""
     path = registered_path(spec)

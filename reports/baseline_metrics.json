@@ -1,0 +1,43 @@
+{
+  "source_commit": "e488cfd4a7381a393d3dc08ce1961bd191f8e582",
+  "environment": {
+    "os": "Windows 10 build 26200 AMD64",
+    "python": "3.11.9",
+    "logical_cpus": 16,
+    "ram_bytes": 16873545728,
+    "django": "5.2.20",
+    "opencv_python_headless": "5.1.0.95",
+    "numpy": "2.4.6",
+    "pillow": "13.0.0"
+  },
+  "tests": {"passed": 327, "skipped": 3, "subtests_passed": 8, "seconds": 50.50},
+  "comparison": {
+    "conditions": "27 seeded synthetic scenarios, three per category, one timed run",
+    "overall_status_accuracy": 0.8519,
+    "correspondence_accuracy": 0.994,
+    "review_rate": 0.3704,
+    "false_pass_count": 0,
+    "false_fail_count": 0,
+    "defect_counts": {
+      "WRONG_FERRULE_ID": [3, 0, 0],
+      "MISSING_FERRULE": [0, 0, 3],
+      "EXTRA_FERRULE": [2, 0, 1],
+      "SWAPPED_FERRULES": [3, 0, 0],
+      "WRONG_DEVICE_ID": [3, 0, 0]
+    },
+    "latency_ms": {"mean": 98.579, "median": 12.937, "p95": 71.891, "max": 2115.893}
+  },
+  "image": {
+    "conditions": "2400x1600 synthetic text, three warm runs per setting, median milliseconds and encoded bytes",
+    "rows": [
+      [1024,75,122.8,30358],[1024,85,107.44,33023],[1024,88,57.49,34335],[1024,92,56.71,36680],
+      [1536,75,85.63,67177],[1536,85,61.94,73461],[1536,88,76.51,76399],[1536,92,68.22,81436],
+      [2048,75,96.06,122952],[2048,85,131.53,134239],[2048,88,74.88,139755],[2048,92,76.96,148929],
+      [2400,75,44.05,170768],[2400,85,31.96,186193],[2400,88,61.13,193851],[2400,92,48.79,206803]
+    ]
+  },
+  "live_perception": "NOT MEASURED",
+  "live_api_calls_and_tokens": "NOT MEASURED",
+  "end_to_end_latency": "NOT MEASURED",
+  "page_latency_and_peak_memory": "NOT MEASURED"
+}

@@ -283,7 +283,7 @@ def encode_jpeg(img: Image.Image, quality: int) -> bytes:
     return buf.getvalue()
 
 
-def preprocess(loaded: LoadedImage, settings: Settings) -> PreparedImage:
+def preprocess(loaded: LoadedImage, settings: Settings, *, rgb: np.ndarray | None = None) -> PreparedImage:
     """Resize (only if needed, never upscale) and encode the image for ABBY."""
     width, height = loaded.size
     transforms = list(loaded.transforms)
@@ -296,7 +296,7 @@ def preprocess(loaded: LoadedImage, settings: Settings) -> PreparedImage:
         transforms.append(f"resize_lanczos:{width}x{height}->{new_size[0]}x{new_size[1]}")
     data = encode_jpeg(img, settings.jpeg_quality)
     transforms.append(f"jpeg_encode:q{settings.jpeg_quality}:444")
-    quality = assess_quality(loaded.as_array(), settings)
+    quality = assess_quality(rgb if rgb is not None else loaded.as_array(), settings)
     return PreparedImage(
         data=data,
         mime_type="image/jpeg",

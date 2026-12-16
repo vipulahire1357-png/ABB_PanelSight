@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "abb-panelsight"
 version = "1.0.0"
-description = "ABB PanelSight Phase 1 - Common Inspection Engine (ABBY gateway, gemini-3.8-flash)"
+description = "ABB PanelSight industrial inspection and deterministic evidence comparison"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -16,6 +16,7 @@ dependencies = [
     "Pillow>=10.3",
     "python-dotenv>=1.0",
     "Django>=5.2,<5.3",
+    "waitress>=3.0.2,<4",
 ]
 
 [project.optional-dependencies]
@@ -25,7 +26,7 @@ dev = ["pytest>=8.0", "pytest-django>=4.8"]
 panelsight = "inspection_engine.cli:main"
 
 [tool.setuptools]
-packages = ["inspection_engine", "comparison_engine", "panelsight", "webapp", "webapp.migrations", "webapp.services", "webapp.management", "webapp.management.commands"]
+packages = ["inspection_engine", "comparison_engine", "panelsight", "webapp", "webapp.migrations", "webapp.services", "webapp.management", "webapp.management.commands", "validation"]
 include-package-data = true
 
 [tool.setuptools.package-data]

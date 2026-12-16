@@ -1,0 +1,14 @@
+{
+  "version": "panelsight.dataset.v1",
+  "samples": [
+    {
+      "id": "example-001",
+      "image": "images/example-001.png",
+      "annotation": "annotations/example-001.json",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "panel": "panel-example",
+      "session": "capture-example",
+      "split": "test"
+    }
+  ]
+}

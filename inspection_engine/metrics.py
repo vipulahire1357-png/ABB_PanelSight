@@ -43,17 +43,21 @@ class MetricsRecorder:
 
     def record_response(self, response: AbbyResponse, verification: bool = False) -> None:
         self.metrics.api_requests += response.attempts
+        self.metrics.successful_api_requests += 1
+        self.metrics.failed_api_requests += max(0, response.attempts - 1)
         self.metrics.retries += response.retries
         if verification:
             self.metrics.verification_calls += 1
+        self._usages.extend([None] * max(0, response.attempts - 1))
         self._usages.append(response.usage)
 
     def record_error(self, exc: Exception, verification: bool = False) -> None:
         if isinstance(exc, AbbyError):
             self.metrics.api_requests += exc.attempts
+            self.metrics.failed_api_requests += exc.attempts
             self.metrics.retries += exc.retries
             if exc.attempts:
-                self._usages.append(None)
+                self._usages.extend([None] * exc.attempts)
         if verification:
             self.metrics.verification_calls += 1
 
@@ -63,9 +67,11 @@ class MetricsRecorder:
         for name in TOKEN_FIELDS:
             values = [getattr(u, name) for u in reported if getattr(u, name) is not None]
             setattr(m, name, sum(values) if values else None)
+            m.token_usage_coverage[name] = len(values)
         if not self._usages or not reported:
             m.token_usage_source = "unavailable"
-        elif len(reported) == len(self._usages):
+        elif all(m.token_usage_coverage[name] == len(self._usages)
+                 for name in ("input_tokens", "output_tokens", "total_tokens")):
             m.token_usage_source = "provider_reported"
         else:
             m.token_usage_source = "partially_reported"

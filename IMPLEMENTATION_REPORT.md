@@ -755,6 +755,3 @@ Open `http://127.0.0.1:8000/history/`. Verify representative authorized evidence
 ### Phase 7 readiness
 
 The indexed evidence browser and exact revision links provide a foundation for future validation work. Phase 7 remains outside scope. Existing project records and evidence were preserved.
-=======
-
-

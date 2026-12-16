@@ -1,0 +1,71 @@
+{
+  "split": "test",
+  "samples": 9,
+  "config_digest": "f6d6d14d7a03fb26daa5643ae38080aa695c0385e1965e7f4dc77bc2e8974b93",
+  "overall_status_accuracy": 0.8889,
+  "false_pass_rate": 0.0,
+  "false_fail_rate": 0.0,
+  "defect_precision": 1.0,
+  "defect_recall": 0.8,
+  "automatic_coverage": 0.6667,
+  "automatic_accuracy": 1.0,
+  "review_rate": 0.3333,
+  "error_rate": 0.0,
+  "counts": {
+    "genuinely_defective": 5,
+    "genuinely_correct": 2,
+    "false_pass": 0,
+    "false_fail": 0,
+    "automatic": 6
+  },
+  "zero_false_pass_upper_95": 0.4507,
+  "status_confusion": {
+    "FAIL->FAIL": 4,
+    "FAIL->REVIEW": 1,
+    "PASS->PASS": 2,
+    "REVIEW->REVIEW": 2
+  },
+  "defects": {
+    "EXTRA_FERRULE": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "MISSING_FERRULE": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 1,
+      "precision": null,
+      "recall": 0.0
+    },
+    "SWAPPED_FERRULES": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "WRONG_DEVICE_ID": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "WRONG_FERRULE_ID": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    }
+  },
+  "latency_ms": {
+    "mean": 237.08189999989474,
+    "median": 18.027099999017082,
+    "p95": null,
+    "max": 2001.0626000002958
+  }
+}

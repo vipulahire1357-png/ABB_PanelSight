@@ -20,7 +20,7 @@ import numpy as np
 from .abby_client import AbbyClient, ImagePart
 from .annotation import annotate
 from .config import Settings, load_settings
-from .exceptions import AbbyError, PanelSightError, ResponseParseError
+from .exceptions import AbbyError, ImageValidationError, PanelSightError, ResponseParseError
 from .image_processing import load_image, preprocess
 from .metrics import MetricsRecorder, Stopwatch
 from .prompts import EXTRACT_PROMPT, PROMPT_VERSION, SYSTEM_PROMPT, VERIFY_PROMPT_VERSION, extraction_json_schema
@@ -186,9 +186,11 @@ class InspectionEngine:
             result.image = ImageInfo(name=loaded.name, sha256=loaded.sha256, source_format=loaded.source_format,
                                      original_width=w, original_height=h,
                                      exif_orientation=loaded.exif_orientation, transforms=list(loaded.transforms))
+            if all(low == high for low, high in loaded.rgb.getextrema()):
+                raise ImageValidationError("The image is uniform. Recapture the device or adjust the crop.")
 
             with Stopwatch() as sw:
-                prepared = await asyncio.to_thread(preprocess, loaded, s)
+                prepared = await asyncio.to_thread(preprocess, loaded, s, rgb=rgb)
             rec.set("preprocess_s", sw.elapsed)
             result.image.sent_width, result.image.sent_height = prepared.sent_size
             result.image.scale_x, result.image.scale_y = round(prepared.scale_x, 6), round(prepared.scale_y, 6)
@@ -265,4 +267,4 @@ class InspectionEngine:
     def _set_error(self, result: PerceptionResult, code: str, message: str) -> None:
         result.error = ErrorInfo(code=code, message=redact(message, self.settings.secrets())[:1000])
         result.status = ProcessingStatus.ERROR
-        log.error("Inspection %s failed: %s", result.inspection_id, result.error.message)
+        log.error("Inspection %s failed with code %s", result.inspection_id, code)

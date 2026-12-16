@@ -19,7 +19,9 @@
         <a class="nav-item {% if active_page == 'results' %}active{% endif %}" href="{% url 'webapp:inspection_results' %}" aria-label="Inspection Result and Review" title="Inspection Result and Review" {% if active_page == 'results' %}aria-current="page"{% endif %}><span class="nav-icon">03</span>Inspection Result and Review</a>
         <a class="nav-item {% if active_page == 'history' %}active{% endif %}" href="{% url 'webapp:history' %}" aria-label="Inspection History" title="Inspection History" {% if active_page == 'history' %}aria-current="page"{% endif %}><span class="nav-icon">04</span>Inspection History</a>
       </nav>
-      <div class="sidebar-bottom"><span class="status-dot"></span> Local workspace</div>
+      <div class="sidebar-bottom"><span class="status-dot"></span> Local workspace
+        {% if user.is_authenticated %}<form action="{% url 'logout' %}" method="post">{% csrf_token %}<button type="submit" class="button secondary">Sign out</button></form>{% endif %}
+      </div>
     </aside>
     <main class="main">
       <header class="topbar"><div><div class="eyebrow">INDUSTRIAL INSPECTION</div><div class="top-title">ABB PanelSight</div></div><div class="top-right"><span class="status-pill"><i></i> {% if active_page == 'inspect' %}Image Preparation and Inspect{% elif active_page == 'results' %}Inspection Result and Review{% elif active_page == 'history' %}Inspection History{% else %}Inspection Setup{% endif %}</span></div></header>

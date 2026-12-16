@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from .models import ComparisonResult, Inspection
+from .access import projects_for
 from .services.comparison import ComparisonPersistenceError, compare_inspection
 from .services.projects import active_projects
 from .services.review import PENDING, ReviewFilters, load_report, result_listing, review_images, _current_headers
@@ -20,18 +21,19 @@ from .history_views import comparison_export_state, folder_url, navigation_param
 PAGE_SIZE = 25
 
 
-def _filters(params, *, default_project=None):
+def _filters(params, *, default_project=None, request=None):
+    projects = projects_for(request, "review", active=True) if request is not None else active_projects()
     data = params.copy()
     if "project" not in data:
-        project = default_project if default_project and not default_project.is_archived else active_projects().order_by("name", "id").first()
+        project = default_project if default_project and projects.filter(pk=default_project.pk).exists() else projects.order_by("name", "id").first()
         data["project"] = str(project.id) if project else ""
     data.setdefault("attempts", "latest")
     project = None
     try:
-        project = active_projects().filter(pk=UUID(data.get("project", ""))).first()
+        project = projects.filter(pk=UUID(data.get("project", ""))).first()
     except (ValueError, TypeError, AttributeError):
         pass
-    form = ReviewFilters(data, project=project)
+    form = ReviewFilters(data, project=project, projects=projects)
     return form
 
 
@@ -61,7 +63,7 @@ def _active_claim(inspection):
 
 @require_GET
 def results(request):
-    form = _filters(request.GET)
+    form = _filters(request.GET, request=request)
     if not form.is_valid():
         return render(request, "webapp/inspection_results.html", {"form": form, "active_page": "results"}, status=400)
     selected = form.cleaned_data
@@ -110,9 +112,9 @@ def _selected_report(inspection, revision, *, verify_file=True):
 def _back_query(request, inspection):
     if request.GET.get("history") == "1":
         return urlencode({"history": "1", **navigation_params(request.GET)})
-    form = _filters(request.GET, default_project=inspection.project)
+    form = _filters(request.GET, default_project=inspection.project, request=request)
     if not form.is_valid() or (form.cleaned_data["project"] and form.cleaned_data["project"].id != inspection.project.id):
-        form = _filters({}, default_project=inspection.project)
+        form = _filters({}, default_project=inspection.project, request=request)
     page = request.GET.get("page", "")
     return _filter_query(form, int(page) if page.isascii() and page.isdigit() and len(page) < 8 and int(page) > 0 else None)
 
@@ -193,6 +195,8 @@ def retry_comparison(request, inspection_id):
     if request.GET.get("history") == "1":
         return HttpResponse("Historical review is read-only.", status=403)
     inspection = _inspection(inspection_id)
+    if inspection.project.is_archived:
+        return HttpResponse("Archived projects are read-only.", status=403)
     _, report, problem, _ = _selected_report(inspection, None)
     if _active_claim(inspection):
         messages.warning(request, "Comparison is already running.")

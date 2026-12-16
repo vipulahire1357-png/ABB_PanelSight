@@ -1,5 +1,6 @@
 """Persistent projects, session-scoped generation drafts and references."""
 import uuid
+from django.conf import settings
 from django.db import models
 
 class Project(models.Model):
@@ -18,10 +19,25 @@ class Project(models.Model):
     def __str__(self):
         return self.name
 
+class ProjectAccess(models.Model):
+    """Explicit project membership for authenticated deployments."""
+    class Role(models.TextChoices):
+        ADMINISTRATOR = "administrator", "Administrator"
+        ASSOCIATE = "associate", "Associate"
+        REVIEWER = "reviewer", "Quality reviewer"
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="access_grants")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="panelsight_access")
+    role = models.CharField(max_length=20, choices=Role.choices)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["project", "user", "role"], name="project_user_role_unique")]
+
 class GenerationDraft(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     generation_key = models.UUIDField(unique=True, default=uuid.uuid4, editable=False)
     session_key = models.CharField(max_length=64, db_index=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="drafts")
     device_class = models.CharField(max_length=120)
     admin_name = models.CharField(max_length=120)
@@ -44,6 +60,7 @@ class GenerationDraft(models.Model):
 class GoldenReference(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="golden_references")
+    submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     device_class = models.CharField(max_length=120)
     device_name = models.CharField(max_length=200, blank=True)
     admin_name = models.CharField(max_length=120)
@@ -79,6 +96,7 @@ class InspectionDraft(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     generation_key = models.UUIDField(unique=True, default=uuid.uuid4, editable=False)
     session_key = models.CharField(max_length=64, db_index=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="inspection_drafts")
     golden_reference = models.ForeignKey(GoldenReference, on_delete=models.PROTECT, related_name="inspection_drafts")
     panel_id = models.CharField(max_length=120)
@@ -132,6 +150,7 @@ class Inspection(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     source_draft = models.OneToOneField(InspectionDraft, on_delete=models.PROTECT, related_name="inspection")
+    submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     golden_reference = models.ForeignKey(GoldenReference, on_delete=models.PROTECT, related_name="inspections")
     panel_id = models.CharField(max_length=120)
     associate_name = models.CharField(max_length=120)

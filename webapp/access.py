@@ -1,0 +1,105 @@
+"""Project-scoped authorization for authenticated installations."""
+from uuid import UUID
+
+from django.conf import settings
+from django.contrib.auth.views import redirect_to_login
+from django.http import Http404, HttpResponseForbidden, JsonResponse
+from django.urls import reverse
+
+from .models import GenerationDraft, GoldenReference, Inspection, InspectionDraft, Project, ProjectAccess
+
+ROLES = {
+    "admin": (ProjectAccess.Role.ADMINISTRATOR,),
+    "inspect": (ProjectAccess.Role.ADMINISTRATOR, ProjectAccess.Role.ASSOCIATE),
+    "review": (ProjectAccess.Role.ADMINISTRATOR, ProjectAccess.Role.REVIEWER),
+    "read_reference": tuple(ProjectAccess.Role.values),
+}
+
+
+def projects_for(request, action, *, active=False):
+    query = Project.objects.all()
+    if active:
+        query = query.filter(is_archived=False)
+    if not settings.PANELSIGHT_REQUIRE_AUTH:
+        return query
+    user = request.user
+    if not user.is_authenticated or not user.is_active:
+        return query.none()
+    if user.is_superuser:
+        return query
+    return query.filter(access_grants__user=user, access_grants__role__in=ROLES[action]).distinct()
+
+
+def actor(request):
+    return request.user if request.user.is_authenticated else None
+
+
+# Every application route must be listed. New routes fail closed until assigned a policy.
+POLICIES = {
+    "setup": ("admin", None), "project_create": ("create", None),
+    "project_archive": ("admin", "project"), "generate": ("admin", "post"),
+    "correct": ("admin", "generation"), "submit": ("admin", "generation"),
+    "draft_image": ("admin", "generation"), "reference_detail": ("read_reference", "reference"),
+    "reference_image": ("read_reference", "reference"), "inspect": ("inspect", None),
+    "project_references": ("inspect", "project"), "inspection_generate": ("inspect", "post"),
+    "inspection_correct": ("inspect", "inspection_draft"), "inspection_reanalyse": ("inspect", "inspection_draft"),
+    "inspection_discard": ("inspect", "inspection_draft"), "inspection_submit": ("inspect", "inspection_draft"),
+    "inspection_draft_image": ("inspect", "inspection_draft"), "inspection_results": ("review", None),
+    "inspection_review": ("review", "inspection"), "inspection_review_image": ("review", "inspection"),
+    "inspection_retry": ("review", "inspection"), "history": ("review", "query"),
+    "history_references": ("review", "project"), "history_directory": ("review", "project"),
+    "history_folder": ("review", "project"), "history_file": ("review", "project"),
+}
+
+
+class AccessMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        return self.get_response(request)
+
+    def process_view(self, request, view, args, kwargs):
+        if not settings.PANELSIGHT_REQUIRE_AUTH:
+            return None
+        match = request.resolver_match
+        if match and match.app_name == "admin":
+            if not request.user.is_authenticated:
+                return redirect_to_login(request.get_full_path(), reverse("login"))
+            return None if request.user.is_active and request.user.is_superuser else HttpResponseForbidden()
+        if not match or match.namespace != "webapp":
+            return None
+        if not request.user.is_authenticated or not request.user.is_active:
+            if request.method != "GET" or match.url_name in {"project_references", "history_references"}:
+                return JsonResponse({"ok": False, "error": "Authentication required."}, status=401)
+            return redirect_to_login(request.get_full_path(), reverse("login"))
+        policy = POLICIES.get(match.url_name)
+        if not policy:
+            return HttpResponseForbidden()
+        action, target = policy
+        if action == "create":
+            return None if request.user.has_perm("webapp.add_project") else HttpResponseForbidden()
+        if not target:
+            return None
+        project_id = None
+        if target == "project":
+            project_id = kwargs.get("project_id")
+        elif target in ("post", "query"):
+            value = request.POST.get("project_id") if target == "post" else request.GET.get("project")
+            if not value and target == "query":
+                return None
+            try:
+                project_id = UUID(str(value))
+            except (ValueError, TypeError, AttributeError):
+                raise Http404 from None
+        elif target == "reference":
+            project_id = GoldenReference.objects.filter(pk=kwargs["reference_id"]).values_list("project_id", flat=True).first()
+        elif target == "inspection":
+            project_id = Inspection.objects.filter(pk=kwargs["inspection_id"]).values_list("golden_reference__project_id", flat=True).first()
+        else:
+            model = GenerationDraft if target == "generation" else InspectionDraft
+            project_id = model.objects.filter(pk=kwargs["draft_id"], session_key=request.session.session_key,
+                                              created_by=request.user).values_list("project_id", flat=True).first()
+        if not project_id or not projects_for(request, action).filter(pk=project_id).exists():
+            raise Http404
+        return None

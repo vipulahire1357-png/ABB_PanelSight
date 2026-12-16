@@ -38,7 +38,8 @@ from .uncertainty import INFO_CODES, assess_observation, spatial_flags
 ROWS = ("upper", "lower")
 FINGERPRINT_NAMESPACE = uuid.UUID("6f1b2a4e-9d3c-4e55-8a77-50c0a1f4b001")
 COMPLETENESS_FLAGS = {"response_truncated", "upper_missing", "lower_missing", "upper_malformed",
-                      "lower_malformed", "unassigned_malformed", "device_malformed"}
+                      "lower_malformed", "unassigned_missing", "unassigned_malformed", "device_malformed",
+                      "row_state_invalid", "devices_invalid"}
 
 
 def _unrepresented_issues(perception):
@@ -265,6 +266,8 @@ class _Run:
             flag("device_id", "Golden Reference device ID is not resolved.", "DEVICE_ID")
         if any(i.severity == "error" for i in p.issues):
             flag("global", "Golden Reference perception contains blocking validation errors.")
+        if set(p.response_flags) & COMPLETENESS_FLAGS:
+            flag("global", "Golden Reference extraction may be incomplete.")
         if p.model_issues or any(i.severity == "review" and i.obs_id is None for i in p.issues):
             flag("global", "Golden Reference contains unresolved global perception warnings.")
         if p.status.value == "NEEDS_REVIEW" and not any(i.severity in ("review", "error") for i in p.issues):

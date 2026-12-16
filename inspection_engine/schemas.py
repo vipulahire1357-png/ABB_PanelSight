@@ -196,6 +196,8 @@ class Metrics(BaseModel):
     export_s: float | None = None
     total_s: float | None = None
     api_requests: int = 0
+    successful_api_requests: int = 0
+    failed_api_requests: int = 0
     retries: int = 0
     verification_calls: int = 0
     input_tokens: int | None = None
@@ -203,6 +205,7 @@ class Metrics(BaseModel):
     cached_tokens: int | None = None
     reasoning_tokens: int | None = None
     total_tokens: int | None = None
+    token_usage_coverage: dict[str, int] = Field(default_factory=dict)
     token_usage_source: Literal["provider_reported", "partially_reported", "unavailable"] = "unavailable"
 
 

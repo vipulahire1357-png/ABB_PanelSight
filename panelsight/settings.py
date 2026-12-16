@@ -3,10 +3,14 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.environ.get("PANELSIGHT_DJANGO_SECRET", "local-development-only-change-before-network-deployment")
 DEBUG = os.environ.get("PANELSIGHT_DEBUG", "true").lower() in {"1", "true", "yes"}
+if not DEBUG and os.environ.get("DJANGO_SETTINGS_MODULE", "panelsight.settings") == "panelsight.settings":
+    raise ImproperlyConfigured("Use panelsight.production for production deployment.")
+PANELSIGHT_REQUIRE_AUTH = not DEBUG or os.environ.get("PANELSIGHT_REQUIRE_AUTH", "").lower() in {"1", "true", "yes"}
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get("PANELSIGHT_ALLOWED_HOSTS", "127.0.0.1,localhost").split(",") if h.strip()]
 INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
@@ -14,11 +18,13 @@ INSTALLED_APPS = [
     "webapp.apps.WebappConfig",
 ]
 MIDDLEWARE = [
+    "webapp.observability.TimingMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "webapp.access.AccessMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -49,6 +55,9 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 SESSION_ENGINE = "django.contrib.sessions.backends.db"
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
+LOGIN_URL = "/accounts/login/"
+LOGIN_REDIRECT_URL = "/"
+LOGOUT_REDIRECT_URL = "/accounts/login/"
 CSRF_COOKIE_SAMESITE = "Lax"
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"

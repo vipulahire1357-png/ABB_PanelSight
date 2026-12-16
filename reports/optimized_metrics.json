@@ -1,0 +1,249 @@
+{
+  "comparison": {
+    "data": "synthetic (not representative of real-world industrial performance)",
+    "scenarios": 27,
+    "overall_status_accuracy": 0.8519,
+    "false_pass_rate": 0.0,
+    "false_fail_rate": 0.0,
+    "defect_precision": 1.0,
+    "defect_recall": 0.7333,
+    "automatic_coverage": 0.6296,
+    "automatic_accuracy": 1.0,
+    "review_rate": 0.3704,
+    "error_rate": 0.0,
+    "counts": {
+      "genuinely_defective": 15,
+      "genuinely_correct": 6,
+      "false_pass": 0,
+      "false_fail": 0,
+      "automatic": 17
+    },
+    "zero_false_pass_upper_95": 0.181,
+    "status_confusion": {
+      "FAIL->FAIL": 11,
+      "FAIL->REVIEW": 4,
+      "PASS->PASS": 6,
+      "REVIEW->REVIEW": 6
+    },
+    "defect_detection": {
+      "WRONG_FERRULE_ID": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "MISSING_FERRULE": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 3,
+        "precision": null,
+        "recall": 0.0
+      },
+      "EXTRA_FERRULE": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.6667
+      },
+      "SWAPPED_FERRULES": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "WRONG_DEVICE_ID": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    },
+    "correspondence_accuracy": 0.994,
+    "alignment_methods": {
+      "device_relative": 24,
+      "similarity": 2,
+      "homography": 1
+    },
+    "latency_ms": {
+      "mean": 63.755,
+      "median": 18.925,
+      "p95": 82.059,
+      "max": 1117.008
+    }
+  },
+  "image": {
+    "conditions": "synthetic text, three warm runs; OCR accuracy not measured",
+    "rows": [
+      {
+        "long_side": 1024,
+        "quality": 75,
+        "median_ms": 120.06,
+        "bytes": 30358
+      },
+      {
+        "long_side": 1024,
+        "quality": 85,
+        "median_ms": 83.32,
+        "bytes": 33023
+      },
+      {
+        "long_side": 1024,
+        "quality": 88,
+        "median_ms": 99.6,
+        "bytes": 34335
+      },
+      {
+        "long_side": 1024,
+        "quality": 92,
+        "median_ms": 100.2,
+        "bytes": 36680
+      },
+      {
+        "long_side": 1536,
+        "quality": 75,
+        "median_ms": 121.78,
+        "bytes": 67177
+      },
+      {
+        "long_side": 1536,
+        "quality": 85,
+        "median_ms": 88.97,
+        "bytes": 73461
+      },
+      {
+        "long_side": 1536,
+        "quality": 88,
+        "median_ms": 97.84,
+        "bytes": 76399
+      },
+      {
+        "long_side": 1536,
+        "quality": 92,
+        "median_ms": 145.9,
+        "bytes": 81436
+      },
+      {
+        "long_side": 2048,
+        "quality": 75,
+        "median_ms": 100.81,
+        "bytes": 122952
+      },
+      {
+        "long_side": 2048,
+        "quality": 85,
+        "median_ms": 80.46,
+        "bytes": 134239
+      },
+      {
+        "long_side": 2048,
+        "quality": 88,
+        "median_ms": 80.62,
+        "bytes": 139755
+      },
+      {
+        "long_side": 2048,
+        "quality": 92,
+        "median_ms": 84.96,
+        "bytes": 148929
+      },
+      {
+        "long_side": 2400,
+        "quality": 75,
+        "median_ms": 28.65,
+        "bytes": 170768
+      },
+      {
+        "long_side": 2400,
+        "quality": 85,
+        "median_ms": 28.18,
+        "bytes": 186193
+      },
+      {
+        "long_side": 2400,
+        "quality": 88,
+        "median_ms": 28.23,
+        "bytes": 193851
+      },
+      {
+        "long_side": 2400,
+        "quality": 92,
+        "median_ms": 28.12,
+        "bytes": 206803
+      }
+    ]
+  },
+  "database": {
+    "conditions": "isolated SQLite; pending records, no physical evidence or live ABBY; Python memory only",
+    "pages": [
+      {
+        "size": 100,
+        "page": "results",
+        "median_ms": 64.81,
+        "max_python_peak_bytes": 1358999,
+        "queries": 8
+      },
+      {
+        "size": 100,
+        "page": "history",
+        "median_ms": 141.46,
+        "max_python_peak_bytes": 430353,
+        "queries": 5
+      },
+      {
+        "size": 1000,
+        "page": "results",
+        "median_ms": 88.39,
+        "max_python_peak_bytes": 396354,
+        "queries": 8
+      },
+      {
+        "size": 1000,
+        "page": "history",
+        "median_ms": 115.27,
+        "max_python_peak_bytes": 222951,
+        "queries": 5
+      },
+      {
+        "size": 10000,
+        "page": "results",
+        "median_ms": 208.81,
+        "max_python_peak_bytes": 392332,
+        "queries": 8
+      },
+      {
+        "size": 10000,
+        "page": "history",
+        "median_ms": 142.06,
+        "max_python_peak_bytes": 225974,
+        "queries": 5
+      }
+    ],
+    "attempt_allocation": [
+      {
+        "users": 1,
+        "allocations": 20,
+        "unique": 20,
+        "wall_ms": 332.1,
+        "cpu_ms": 140.62
+      },
+      {
+        "users": 3,
+        "allocations": 60,
+        "unique": 60,
+        "wall_ms": 1141.06,
+        "cpu_ms": 546.88
+      },
+      {
+        "users": 5,
+        "allocations": 100,
+        "unique": 100,
+        "wall_ms": 2510.31,
+        "cpu_ms": 1031.25
+      }
+    ]
+  }
+}

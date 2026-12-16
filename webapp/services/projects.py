@@ -1,7 +1,7 @@
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
-from ..models import Project
+from ..models import Project, ProjectAccess
 
 def active_projects():
     return Project.objects.filter(is_archived=False)
@@ -9,7 +9,7 @@ def active_projects():
 def historical_projects():
     return Project.objects.all()
 
-def create_project(name: str, description: str = "") -> Project:
+def create_project(name: str, description: str = "", *, user=None) -> Project:
     name = name.strip()
     if not name:
         raise ValueError("Project name is required.")
@@ -19,7 +19,10 @@ def create_project(name: str, description: str = "") -> Project:
         raise ValueError("A project with this name already exists.")
     try:
         with transaction.atomic():
-            return Project.objects.create(name=name, description=description.strip())
+            project = Project.objects.create(name=name, description=description.strip())
+            if user is not None:
+                ProjectAccess.objects.create(project=project, user=user, role=ProjectAccess.Role.ADMINISTRATOR)
+            return project
     except IntegrityError:
         raise ValueError("A project with this name already exists.") from None
 
