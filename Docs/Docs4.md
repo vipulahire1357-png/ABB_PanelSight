@@ -2417,3 +2417,87 @@ Do not provide an entire rebuilt application.
 
 Prioritize correctness, low false-PASS rates, precision, recall, reproducibility, computational efficiency and maintainability over unnecessary algorithmic complexity.
 :::
+
+## Local Phase 4 integration record
+
+### Scope and baseline
+
+The supplied Opus package was integrated into the existing application. The archive manifest's 56 file hashes were verified after safe extraction. The local baseline was commit 9d3b6f0154f07f25b8fdf2408142339613a3c8ed. The package used 7318cd11e688a9f22ecc9b0c92a7817daf674cf0. The tracked application code matched that baseline, with the supplied ZIP added locally.
+
+The standalone comparison_engine package remains independent of Django and the ABBY client. It consumes panelsight.perception.v1 within panelsight.golden_reference.v1 and panelsight.inspection.v1 and produces panelsight.comparison.v1. It performs CPU-only validation, alignment, correspondence, classification and localization. No additional perception request is made during comparison.
+
+### Validation and alignment
+
+The engine validates schema versions, identities, reference version and digests, coordinate conventions, image dimensions, and the original/reviewed perception relationship. The Django adapter also verifies the stored files against the database and checks source, crop and annotation hashes. Paths must remain inside the reference class folder. Evidence errors yield ERROR.
+
+Boxes use half-open pixel coordinates in the orientation-corrected canonical crop. The device-relative frame uses u = (x - x0) / width and v = (y - y0) / height, with box sizes scaled by the same dimensions. Coordinates outside the device body remain valid for terminal rows.
+
+Level 1 uses valid device boxes with consistent aspect ratios. Level 2 uses ORB feature matching and seeded RANSAC similarity estimation, with homography considered when justified. Registration is checked for inlier count, coverage, reprojection error, rotation, scale, reflection and perspective distortion. Level 3 records unavailable alignment and requires review for geometry-dependent decisions. Diagnostic scores are not calibrated probabilities.
+
+### Correspondence and labels
+
+Upper and lower rows are matched independently in physical left-to-right order using a monotonic dynamic programme. The cost combines horizontal displacement relative to reference pitch, vertical displacement relative to ferrule height, and size disagreement. Explicit gaps keep a missing middle position from shifting later matches. Labels are excluded from the correspondence cost, so swaps remain visible. Ambiguous candidates and inconsistent geometry are routed to review.
+
+Device names use conservative normalization and explicitly configured aliases. Device IDs and ferrule labels are case-sensitive by default, with outer whitespace removed. Leading zeros, prefixes, separators and suffixes remain significant. OCR-confusable differences prompt review and never count as matches. Relocations and swaps are identified after spatial correspondence, including cross-row cases and repeated-label safeguards.
+
+A missing AI detection alone cannot prove physical absence. The current perception contract provides no independent positive absence evidence, so unmatched expected positions are reported as suspected missing and require REVIEW. Extra observations can be confirmed when their evidence and spatial context are reliable; uncertain extras, duplicates and unassigned observations remain review issues. Projected expected boxes are distinguished from actual detected boxes and are supplied only when geometry permits.
+
+### Uncertainty and classification
+
+ERROR takes precedence for invalid or corrupt evidence and operational failures. For valid evidence, any confirmed defect yields FAIL, otherwise unresolved relevant uncertainty yields REVIEW, and only a fully established match yields PASS. Independent review issues remain in a FAIL result.
+
+Validated text corrections can resolve text-specific uncertainty. Correction audit checks prohibit structural changes and preserve original AI output. Occlusion, partial visibility, invalid boxes, ambiguous row membership, duplicates and unreliable alignment cannot be cleared by editing text. An incomplete reference blocks a reliable PASS. The original submitted metadata and images are never rewritten.
+
+### Persistence and workflow
+
+Inspection submission first commits the Phase 3 evidence, then invokes comparison. A comparison failure leaves the submission intact and returns its actual comparison status. An operational failure can be retried. Repeated submissions reuse the existing inspection.
+
+Migration 0005_comparison_results adds lifecycle statuses, a current result pointer, a short-lived comparison claim and the versioned ComparisonResult model. Processing status remains independent of comparison status. Results reference the exact inspection and Golden Reference, carry the structured JSON, status, schema/algorithm/config identity, evidence hashes, fingerprint, revision, timing and report hash, and enforce unique fingerprints and revisions per inspection.
+
+The claim prevents concurrent publication. Image processing runs outside the database write transaction. Reports are written atomically under the class folder at Comparisons/<inspection_id>/<fingerprint>_<unique_id>.json. The database pointer and record commit together. Failed publication removes newly written files where possible and records a retryable error when the database remains available. A verified database copy can restore a missing or damaged report to a new path. Old evidence and prior results are retained.
+
+The fingerprint covers the evidence, algorithm, configuration and options. Identical comparisons reuse the existing result. A changed configuration or algorithm creates a new revision. Explicit recomparison can create a new revision as well. Historical comparison accepts archived projects and their original references; new inspection eligibility remains unchanged.
+
+The database backup taken before migration is data/backups/panelsight_before_phase4_20261216T075939Z_5d8fc4de.sqlite3. SQLite integrity was checked before migration. No database reset or historical backfill was performed.
+
+### Metadata and Phase 5 interface
+
+The comparison JSON includes identity and attempt, status and reason, device and device-ID fields, upper and lower position records, unmatched and unassigned observations, defects, review issues, errors, alignment and correspondence diagnostics, localization, evidence verification, correction audit, summary and metrics. Localization identifies actual observation boxes separately from projected expected and reference boxes, with defect/review/context roles.
+
+The main fields of panelsight.comparison.v1 are listed below. The complete typed contract is in comparison_engine/schemas.py.
+
+| Fields | Contents |
+| --- | --- |
+| comparison_id, fingerprint, revision, created_at | Result identity and revision |
+| schema_version, algorithm_version, config_version, config_digest, options | Contract and configuration identity |
+| inspection_id, golden_reference_id, reference_version, project_id, panel_id, device_class, attempt_number | Historical binding |
+| status, status_reason, device, device_id | Classification and field comparisons |
+| upper, lower, unmatched_observations, unassigned, rows | Position records and correspondence diagnostics |
+| defects, review_issues, errors, localization | Issue codes and actual or projected boxes |
+| alignment, reference_quality, corrections, evidence, summary, metrics | Reliability, provenance, counts and timing |
+
+The Django service webapp.services.comparison exposes latest_comparison(inspection) and panel_overview(project, panel_id). The latter summarizes the latest attempt for each registered reference. Phase 5 can retrieve original image paths from the associated inspection and reference and use the result's localization records. No Phase 5 screens were implemented.
+
+### Commands
+
+~~~powershell
+.\.venv\Scripts\python.exe manage.py compare_inspections --pending
+.\.venv\Scripts\python.exe manage.py compare_inspections --pending --include-errors --limit 20
+.\.venv\Scripts\python.exe manage.py compare_inspections --inspection <inspection-uuid>
+.\.venv\Scripts\python.exe manage.py compare_inspections --inspection <inspection-uuid> --new-revision
+.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
+~~~
+
+The inspection option is repeatable. Pending processing and retries use existing evidence without ABBY. No migration runs a historical backfill.
+
+### Configuration
+
+Set PANELSIGHT_COMPARISON_CONFIG to the path of a JSON file to override validated ComparisonConfig fields. Without a file the built-in defaults apply. Unknown keys and invalid ranges are rejected. The complete configuration digest participates in the fingerprint.
+
+Defaults include a 0.45 pitch horizontal gate, 0.75 ferrule-height vertical gate, 0.35 ambiguity margin, 0.15 device aspect log tolerance, 30 minimum feature matches, 25 minimum inliers and 0.010 relative maximum reprojection error. These thresholds are provisional and need representative industrial calibration. See comparison_engine/config.py for all fields and constraints.
+
+### Integration changes and limitations
+
+The adapter and migration were reconciled with the local model and storage conventions. Submission now triggers comparison after evidence publication. Integrity checks, correction validation and spatial checks were strengthened. Unspecified device counts, unverified absence, ambiguous geometry and unresolved flags are treated conservatively. Existing requirements already provide NumPy, OpenCV, Pillow and Pydantic. No dependencies were added.
+
+The comparison engine cannot recover missed detections or establish physical absence from a missing detection. Its alignment and OCR depend on perception quality. The synthetic benchmark is not an industrial accuracy measurement. Live ABBY, physical cameras and representative production images were not exercised. Deployment requires industrial validation and threshold calibration.

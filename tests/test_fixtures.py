@@ -9,12 +9,29 @@ from inspection_engine.engine import InspectionEngine
 from inspection_engine.evaluation import evaluate
 from inspection_engine.schemas import ProcessingStatus
 
-from .conftest import FIXTURES, FakeClient, make_synthetic_image
+from .conftest import FIXTURES, SYN_DEVICE_ID, SYN_LOWER, SYN_UPPER, FakeClient, make_synthetic_image
 
 
 def test_checked_in_fixture_matches_generator():
     img = cv2.cvtColor(cv2.imread(str(FIXTURES / "synthetic_device.png")), cv2.COLOR_BGR2RGB)
-    assert np.array_equal(img, make_synthetic_image())
+    generated = make_synthetic_image()
+    assert img.shape == generated.shape
+    # Hershey glyph rasterization differs between supported OpenCV versions.
+    # Keep the device layout exact and allow small shifts in the text strokes.
+    text_regions = [(SYN_DEVICE_ID[0] + 8, SYN_DEVICE_ID[1] + 15,
+                     SYN_DEVICE_ID[0] + 85, SYN_DEVICE_ID[1] + 48)]
+    text_regions += [(x + 3, y + 27, x + 31, y + 51)
+                     for x, y, _, _ in [*SYN_UPPER.values(), *SYN_LOWER.values()]]
+    layout = np.ones(img.shape[:2], dtype=bool)
+    kernel = np.ones((5, 5), dtype=np.uint8)
+    for x0, y0, x1, y1 in text_regions:
+        layout[y0:y1, x0:x1] = False
+        masks = [np.all(image[y0:y1, x0:x1] < 100, axis=2) for image in (img, generated)]
+        assert all(mask.any() for mask in masks)
+        for source, target in (masks, masks[::-1]):
+            nearby = cv2.dilate(target.astype(np.uint8), kernel).astype(bool)
+            assert (source & nearby).sum() / source.sum() >= 0.8
+    assert np.array_equal(img[layout], generated[layout])
 
 
 def test_fixture_pipeline_against_ground_truth(settings):

@@ -44,6 +44,7 @@ STATIC_ROOT = BASE_DIR / "static-collected"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = Path(os.environ.get("PANELSIGHT_MEDIA_ROOT", BASE_DIR / "data" / "drafts"))
 REFERENCE_ROOT = Path(os.environ.get("PANELSIGHT_REFERENCE_ROOT", BASE_DIR / "Inspection History"))
+PANELSIGHT_COMPARISON_CONFIG = os.environ.get("PANELSIGHT_COMPARISON_CONFIG") or None
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 SESSION_ENGINE = "django.contrib.sessions.backends.db"
 SESSION_COOKIE_HTTPONLY = True

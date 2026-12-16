@@ -423,3 +423,26 @@ per exact Golden Reference and Panel ID. Unsubmitted inspection drafts are inclu
 After updating, apply the additive database migrations with `python manage.py migrate`. Continue
 to use the Windows startup instructions above. Validate live ABBY and physical camera behavior on
 the target browser and authorized images before operational use.
+
+## Phase 4: Comparison Engine
+
+Submitting an inspection now compares its saved evidence with the exact Golden Reference bound to that attempt. Comparison runs locally after the submission commits and consumes no additional ABBY requests. The processing and comparison statuses are independent. Comparison results and their revisions are stored separately from the immutable inspection evidence.
+
+The Phase 3 description above describes the original submission behavior. Existing pending inspections remain available for explicit processing. Archived projects can be compared historically, while new inspections remain subject to the existing eligibility rules.
+
+### Windows PowerShell
+
+~~~powershell
+.\.venv\Scripts\python.exe manage.py migrate
+.\.venv\Scripts\python.exe manage.py compare_inspections --pending
+.\.venv\Scripts\python.exe manage.py compare_inspections --pending --include-errors
+.\.venv\Scripts\python.exe manage.py compare_inspections --inspection <inspection-uuid>
+.\.venv\Scripts\python.exe manage.py compare_inspections --inspection <inspection-uuid> --new-revision
+.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
+~~~
+
+Open http://127.0.0.1:8000/. The inspection UUID option can be repeated. Use --limit to bound batch processing. Comparison reports are saved in the existing device class folder under Comparisons/<inspection_id>/.
+
+Set PANELSIGHT_COMPARISON_CONFIG to a JSON configuration file path to override the validated defaults. Thresholds are provisional. Missing detections require review because the available perception evidence cannot establish physical absence. Live ABBY and physical camera behavior require separate authorized validation.
+
+See [Docs/Docs4.md](Docs/Docs4.md) for the algorithm, storage, configuration and Phase 5 interface. See [IMPLEMENTATION_REPORT.md](IMPLEMENTATION_REPORT.md) for integration verification.

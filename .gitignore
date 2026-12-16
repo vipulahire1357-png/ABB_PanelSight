@@ -23,3 +23,7 @@ test_images/*
 *.log
 .DS_Store
 Thumbs.db
+
+# Local integration workspaces and test temporary directories
+/.phase*-integration/
+.pytest-tmp-*/

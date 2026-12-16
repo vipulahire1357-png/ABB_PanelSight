@@ -1,0 +1,400 @@
+"""Read-only evidence validation and versioned Phase 4 result publication."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import timedelta
+import hashlib
+import json
+import logging
+from pathlib import Path
+import uuid
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from comparison_engine import ComparisonConfig, ComparisonEngine, ComparisonOptions, ComparisonResult as ResultModel, load_config
+from comparison_engine.engine import fingerprint
+from comparison_engine.exceptions import EvidenceError
+from comparison_engine.schemas import EvidenceInfo
+from ..models import ComparisonResult, GoldenReference, Inspection, Project
+from .storage import reference_path, write_bytes
+
+logger = logging.getLogger(__name__)
+MAX_METADATA_BYTES = 25 * 1024 * 1024
+MAX_IMAGE_BYTES = 60 * 1024 * 1024
+CLAIM_DURATION = timedelta(minutes=15)
+
+
+class ComparisonPersistenceError(RuntimeError):
+    """A comparison could not be published safely."""
+
+
+class ComparisonBusy(ComparisonPersistenceError):
+    """Another worker currently owns this inspection's comparison claim."""
+
+
+@dataclass(frozen=True)
+class ReferenceEvidence:
+    metadata_bytes: bytes
+    image_bytes: bytes
+    metadata_sha256: str
+    class_folder: Path
+    metadata: dict
+
+
+@dataclass(frozen=True)
+class InspectionEvidence:
+    metadata_bytes: bytes
+    image_bytes: bytes
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _engine() -> ComparisonEngine:
+    path = getattr(settings, "PANELSIGHT_COMPARISON_CONFIG", None)
+    return ComparisonEngine(load_config(path) if path else ComparisonConfig())
+
+
+def _contained(root: Path, relative: str) -> Path:
+    if not isinstance(relative, str) or not relative or Path(relative).is_absolute():
+        raise EvidenceError("MISSING_EVIDENCE", "A stored evidence path is invalid.")
+    root = root.resolve()
+    path = (root / relative).resolve()
+    if root not in path.parents:
+        raise EvidenceError("MISSING_EVIDENCE", "A stored evidence path escapes its evidence folder.")
+    return path
+
+
+def _read(path: Path, what: str, limit: int = MAX_IMAGE_BYTES) -> bytes:
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise EvidenceError("MISSING_EVIDENCE", f"{what} exceeds the evidence size limit.")
+        return data
+    except OSError as exc:
+        raise EvidenceError("MISSING_EVIDENCE", f"{what} is missing or unreadable.") from exc
+
+
+def _json(raw: bytes, code: str, what: str) -> dict:
+    def reject(value):
+        raise ValueError("Non-finite JSON value")
+    try:
+        data = json.loads(raw.decode("utf-8"), parse_constant=reject)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise EvidenceError(code, f"{what} is not valid JSON.") from exc
+    if not isinstance(data, dict):
+        raise EvidenceError(code, f"{what} is not a JSON object.")
+    return data
+
+
+def _supporting_images(folder: Path, paths: dict, hashes: dict, role: str) -> None:
+    for path, key in paths.items():
+        expected = hashes.get(key)
+        if not expected or _sha(_read(_contained(folder, path), f"{role} supporting image")) != expected:
+            raise EvidenceError("IMAGE_HASH_MISMATCH", f"{role} source or annotation integrity check failed.")
+
+
+def validate_reference_integrity(reference: GoldenReference) -> ReferenceEvidence:
+    """Validate the exact historical reference, including references in archived projects."""
+    project = reference.project
+    folder = reference_path(project.name, str(project.folder_id), reference.device_class, str(reference.id)).resolve()
+    root = Path(settings.REFERENCE_ROOT).resolve()
+    try:
+        paths = {}
+        for field in ("image_path", "cropped_image_path", "annotated_image_path", "metadata_path"):
+            path = _contained(root, getattr(reference, field))
+            path.relative_to(folder)
+            paths[field] = path
+    except ValueError as exc:
+        raise EvidenceError("MISSING_EVIDENCE", "Golden Reference evidence is outside its class folder.") from exc
+    raw = _read(paths["metadata_path"], "Golden Reference metadata", MAX_METADATA_BYTES)
+    image = _read(paths["cropped_image_path"], "Golden Reference canonical image")
+    metadata = _json(raw, "INVALID_REFERENCE_METADATA", "Golden Reference metadata")
+    if metadata != reference.metadata or metadata.get("original_perception") != reference.original_metadata:
+        raise EvidenceError("INVALID_REFERENCE_METADATA", "Golden Reference file and database records differ.")
+    if (metadata.get("golden_reference_id") != str(reference.id) or
+            (metadata.get("project") or {}).get("id") != str(reference.project_id) or
+            (metadata.get("device_class") or {}).get("name") != reference.device_class):
+        raise EvidenceError("REFERENCE_IDENTITY_MISMATCH", "Golden Reference identity is inconsistent.")
+    hashes = metadata.get("image_hashes") or {}
+    if _sha(image) != hashes.get("canonical_sha256"):
+        raise EvidenceError("IMAGE_HASH_MISMATCH", "Golden Reference canonical image integrity check failed.")
+    _supporting_images(folder, {
+        str(paths["image_path"].relative_to(folder)): "source_sha256",
+        str(paths["annotated_image_path"].relative_to(folder)): "annotated_sha256",
+    }, hashes, "Golden Reference")
+    return ReferenceEvidence(raw, image, _sha(raw), folder, metadata)
+
+
+def load_inspection_evidence(inspection: Inspection, ref: ReferenceEvidence) -> InspectionEvidence:
+    """Check the submitted file against its database record and exact reference binding."""
+    folder = ref.class_folder
+    raw = _read(_contained(folder, inspection.metadata_path), "Inspection metadata", MAX_METADATA_BYTES)
+    image = _read(_contained(folder, inspection.image_path), "Inspection canonical image")
+    metadata = _json(raw, "INVALID_INSPECTION_METADATA", "Inspection metadata")
+    checks = (
+        (metadata == inspection.metadata, "Inspection metadata file and database record differ."),
+        (metadata.get("inspection_id") == str(inspection.id), "Inspection identity is inconsistent."),
+        (metadata.get("perception") == inspection.perception, "Reviewed perception differs from the database."),
+        (metadata.get("original_perception") == inspection.original_perception, "Original perception differs from the database."),
+        ((metadata.get("corrections") or []) == inspection.corrections, "Correction audit differs from the database."),
+        (metadata.get("panel_id") == inspection.panel_id, "Panel ID differs from the database."),
+        (metadata.get("attempt") == inspection.attempt_number, "Attempt differs from the database."),
+        ((metadata.get("project") or {}).get("id") == str(inspection.golden_reference.project_id), "Project identity differs."),
+        ((metadata.get("device_class") or {}).get("name") == inspection.golden_reference.device_class, "Device Class differs."),
+        (metadata.get("processing_status") == inspection.processing_status, "Processing status differs."),
+    )
+    for ok, message in checks:
+        if not ok:
+            raise EvidenceError("INVALID_INSPECTION_METADATA", message)
+    binding = metadata.get("golden_reference") or {}
+    if binding.get("id") != str(inspection.golden_reference_id):
+        raise EvidenceError("REFERENCE_IDENTITY_MISMATCH", "Inspection is bound to a different Golden Reference.")
+    if binding.get("version") != ref.metadata.get("version", 1):
+        raise EvidenceError("REFERENCE_VERSION_MISMATCH", "The Golden Reference version has changed.")
+    if (binding.get("metadata_sha256") != inspection.reference_metadata_sha256 or
+            ref.metadata_sha256 != inspection.reference_metadata_sha256 or
+            binding.get("image_sha256") != inspection.reference_image_sha256 or
+            inspection.reference_image_sha256 != (ref.metadata.get("image_hashes") or {}).get("canonical_sha256")):
+        raise EvidenceError("REFERENCE_HASH_MISMATCH", "Golden Reference evidence differs from the submitted binding.")
+    hashes = metadata.get("image_hashes") or {}
+    if _sha(image) != hashes.get("canonical_sha256"):
+        raise EvidenceError("IMAGE_HASH_MISMATCH", "Inspection canonical image integrity check failed.")
+    _supporting_images(folder, {inspection.source_image_path: "source_sha256",
+                                inspection.annotated_image_path: "annotated_sha256"}, hashes, "Inspection")
+    return InspectionEvidence(raw, image)
+
+
+def _prepare(inspection: Inspection):
+    try:
+        ref = validate_reference_integrity(inspection.golden_reference)
+        return ref, load_inspection_evidence(inspection, ref)
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise EvidenceError("INVALID_INSPECTION_METADATA", "Evidence metadata has an invalid structure.") from exc
+
+
+def run_comparison(inspection: Inspection, *, options: ComparisonOptions | None = None,
+                   engine: ComparisonEngine | None = None) -> tuple[ResultModel, Path | None]:
+    """Compare one exact inspection without writing any files or database rows."""
+    engine, options = engine or _engine(), options or ComparisonOptions()
+    folder = reference_path(inspection.project.name, str(inspection.project.folder_id),
+                            inspection.device_class, str(inspection.golden_reference_id))
+    try:
+        ref, evidence = _prepare(inspection)
+    except EvidenceError as exc:
+        return engine.error_result(exc.code, exc.message, inspection.golden_reference.metadata,
+                                   inspection.metadata, options, exc.details), folder if folder.is_dir() else None
+    result = engine.compare(ref.metadata_bytes, evidence.metadata_bytes, ref.image_bytes, evidence.image_bytes, options)
+    return result, ref.class_folder
+
+
+def _claim(inspection_id):
+    token = uuid.uuid4()
+    now = timezone.now()
+    claimed = Inspection.objects.filter(pk=inspection_id).filter(
+        Q(comparison_claim__isnull=True) | Q(comparison_claim_until__lt=now)
+    ).update(comparison_claim=token, comparison_claim_until=now + CLAIM_DURATION)
+    if not claimed:
+        if not Inspection.objects.filter(pk=inspection_id).exists():
+            raise Inspection.DoesNotExist
+        raise ComparisonBusy("Comparison is already running for this inspection.")
+    return token
+
+
+def _select_current(inspection_id, record, token):
+    updated = Inspection.objects.filter(pk=inspection_id, comparison_claim=token).update(
+        current_comparison=record, comparison_status=record.status)
+    if not updated:
+        raise ComparisonBusy("The comparison claim expired before publication.")
+
+
+def _verify_report(record, folder, token, *, export):
+    """Restore a lost report from its hash-verified database copy without overwriting files."""
+    try:
+        payload = (ResultModel.model_validate(record.result).to_json() + "\n").encode("utf-8")
+    except ValueError as exc:
+        raise ComparisonPersistenceError("The stored comparison record is invalid.") from exc
+    if _sha(payload) != record.result_sha256:
+        raise ComparisonPersistenceError("The stored comparison record failed its integrity check.")
+    if not record.result_path:
+        return
+    try:
+        if _sha(_read(_contained(folder, record.result_path), "Comparison report", MAX_METADATA_BYTES)) == record.result_sha256:
+            return
+    except EvidenceError:
+        pass
+    if not export:
+        raise ComparisonPersistenceError("The stored comparison report cannot be verified.")
+    path = _contained(folder, f"Comparisons/{record.inspection_id}/{record.fingerprint}_{uuid.uuid4().hex}.json")
+    created = False
+    try:
+        write_bytes(path, payload)
+        created = True
+        with transaction.atomic():
+            if not Inspection.objects.filter(pk=record.inspection_id, comparison_claim=token).update(comparison_claim=token):
+                raise ComparisonBusy("The comparison claim expired before report recovery.")
+            record.result_path = path.relative_to(folder).as_posix()
+            record.save(update_fields=["result_path"])
+    except Exception as exc:
+        if created:
+            path.unlink(missing_ok=True)
+        raise ComparisonPersistenceError("The stored comparison report could not be restored.") from exc
+
+
+def _persist(inspection, result, folder, token, revision, *, export=True):
+    """Publish a unique file and its database record, compensating on failed commits."""
+    result = ResultModel.model_validate({**result.to_dict(), "revision": revision})
+    payload = (result.to_json() + "\n").encode("utf-8")
+    path = None
+    created_file = False
+    rel = ""
+    try:
+        if export and folder is not None:
+            if not folder.is_dir():
+                raise OSError("Comparison class folder is unavailable.")
+            path = _contained(folder, f"Comparisons/{inspection.id}/{result.fingerprint}_{uuid.uuid4().hex}.json")
+            write_bytes(path, payload)
+            created_file = True
+            rel = path.relative_to(folder.resolve()).as_posix()
+        with transaction.atomic():
+            # A write first also serializes publication on SQLite.
+            if not Inspection.objects.filter(pk=inspection.pk, comparison_claim=token).update(comparison_claim=token):
+                raise ComparisonBusy("The comparison claim expired before publication.")
+            record = ComparisonResult.objects.create(
+                id=result.comparison_id, inspection=inspection, golden_reference_id=inspection.golden_reference_id,
+                status=result.status.value, schema_version=result.schema_version, algorithm_version=result.algorithm_version,
+                config_version=result.config_version, config_digest=result.config_digest,
+                reference_evidence_sha256=result.evidence.reference_evidence_sha256 or "",
+                inspection_evidence_sha256=result.evidence.inspection_evidence_sha256 or "",
+                fingerprint=result.fingerprint, revision=revision, result=result.to_dict(), result_path=rel,
+                result_sha256=_sha(payload), duration_ms=result.metrics.total_comparison_ms)
+            _select_current(inspection.pk, record, token)
+        return record
+    except Exception as exc:
+        if created_file and path is not None:
+            path.unlink(missing_ok=True)
+        if isinstance(exc, ComparisonBusy):
+            raise
+        raise ComparisonPersistenceError("Comparison publication failed.") from exc
+
+
+def compare_inspection(inspection_id, *, new_revision: bool = False, options: ComparisonOptions | None = None,
+                       export: bool = True, engine: ComparisonEngine | None = None) -> ResultModel:
+    """Compare once per evidence/configuration fingerprint and retain every published revision."""
+    token = _claim(inspection_id)
+    try:
+        inspection = Inspection.objects.select_related("golden_reference__project").get(pk=inspection_id)
+        revision = (ComparisonResult.objects.filter(inspection=inspection).order_by("-revision")
+                    .values_list("revision", flat=True).first() or 0) + 1
+        options = options or ComparisonOptions()
+        if new_revision:
+            options = options.model_copy(update={"revision": revision})
+        try:
+            engine = engine or _engine()
+        except (OSError, ValueError):
+            engine = ComparisonEngine()
+            result = engine.error_result("COMPARISON_INTERNAL_ERROR", "Comparison configuration could not be loaded.",
+                                         inspection.golden_reference.metadata, inspection.metadata, options)
+            folder = None
+        else:
+            try:
+                ref, evidence = _prepare(inspection)
+            except EvidenceError as exc:
+                folder = reference_path(inspection.project.name, str(inspection.project.folder_id),
+                                        inspection.device_class, str(inspection.golden_reference_id))
+                result = engine.error_result(exc.code, exc.message, inspection.golden_reference.metadata,
+                                             inspection.metadata, options, exc.details)
+                folder = folder if folder.is_dir() else None
+            else:
+                info = EvidenceInfo(reference_metadata_sha256=ref.metadata_sha256,
+                                    reference_image_sha256=_sha(ref.image_bytes),
+                                    inspection_metadata_sha256=_sha(evidence.metadata_bytes),
+                                    inspection_image_sha256=_sha(evidence.image_bytes))
+                key = fingerprint(str(inspection.id), info, engine.config, options)
+                existing = ComparisonResult.objects.filter(inspection=inspection, fingerprint=key).first()
+                if existing:
+                    try:
+                        _verify_report(existing, ref.class_folder, token, export=export)
+                    except ComparisonPersistenceError:
+                        result = engine.error_result("COMPARISON_INTERNAL_ERROR", "Comparison report could not be restored.",
+                                                     ref.metadata_bytes, evidence.metadata_bytes, options)
+                        folder = None
+                    else:
+                        _select_current(inspection.pk, existing, token)
+                        return ResultModel.model_validate(existing.result)
+                else:
+                    try:
+                        result = engine.compare(ref.metadata_bytes, evidence.metadata_bytes, ref.image_bytes, evidence.image_bytes, options)
+                    except Exception:
+                        logger.exception("Comparison engine failed for inspection %s", inspection.id)
+                        result = engine.error_result("COMPARISON_INTERNAL_ERROR", "Comparison execution failed.",
+                                                     ref.metadata_bytes, evidence.metadata_bytes, options)
+                    folder = ref.class_folder
+        existing = ComparisonResult.objects.filter(inspection=inspection, fingerprint=result.fingerprint).first()
+        if existing:
+            _select_current(inspection.pk, existing, token)
+            return ResultModel.model_validate(existing.result)
+        try:
+            record = _persist(inspection, result, folder, token, revision, export=export)
+        except ComparisonBusy:
+            raise
+        except ComparisonPersistenceError:
+            # Preserve a retryable error in the database if only file publication failed.
+            if not export or folder is None:
+                raise
+            error = engine.error_result("COMPARISON_INTERNAL_ERROR", "Comparison report could not be published.",
+                                        inspection.golden_reference.metadata, inspection.metadata, options)
+            record = ComparisonResult.objects.filter(inspection=inspection, fingerprint=error.fingerprint).first()
+            if record:
+                _select_current(inspection.pk, record, token)
+            else:
+                record = _persist(inspection, error, None, token, revision, export=False)
+        return ResultModel.model_validate(record.result)
+    finally:
+        Inspection.objects.filter(pk=inspection_id, comparison_claim=token).update(
+            comparison_claim=None, comparison_claim_until=None)
+
+
+def compare_inspection_safely(inspection_id) -> str:
+    """Run after submission commits. A comparison failure never changes submitted evidence."""
+    try:
+        return compare_inspection(inspection_id).status.value
+    except Exception:
+        logger.exception("Comparison failed for inspection %s", inspection_id)
+        try:
+            return Inspection.objects.filter(pk=inspection_id).values_list("comparison_status", flat=True).first() or "PENDING_COMPARISON"
+        except Exception:
+            return "PENDING_COMPARISON"
+
+
+def pending_inspections(include_errors: bool = False):
+    statuses = [Inspection.ComparisonStatus.PENDING]
+    if include_errors:
+        statuses.append(Inspection.ComparisonStatus.ERROR)
+    return Inspection.objects.filter(comparison_status__in=statuses).order_by("submitted_at", "id")
+
+
+def latest_comparison(inspection: Inspection) -> ComparisonResult | None:
+    inspection.refresh_from_db(fields=["current_comparison"])
+    return inspection.current_comparison
+
+
+def panel_overview(project: Project, panel_id: str) -> dict:
+    """Summarize the latest submitted attempt per registered class."""
+    devices = []
+    for ref in GoldenReference.objects.filter(project=project).order_by("device_class"):
+        latest = Inspection.objects.filter(golden_reference=ref, panel_id=panel_id).order_by("-attempt_number").first()
+        devices.append({"device_class": ref.device_class, "golden_reference_id": str(ref.id),
+                        "inspection_id": str(latest.id) if latest else None,
+                        "attempt_number": latest.attempt_number if latest else None,
+                        "comparison_status": latest.comparison_status if latest else "NOT_INSPECTED"})
+    states = {d["comparison_status"] for d in devices}
+    status = ("NO_REFERENCES" if not states else "FAIL" if "FAIL" in states else
+              "INCOMPLETE" if "NOT_INSPECTED" in states else "ERROR" if "ERROR" in states else
+              "REVIEW" if "REVIEW" in states else "PASS" if states == {"PASS"} else "PENDING_COMPARISON")
+    return {"project_id": str(project.id), "panel_id": panel_id, "panel_status": status, "devices": devices}

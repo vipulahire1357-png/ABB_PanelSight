@@ -521,3 +521,93 @@ image and its test generator; the same failure was present before Phase 3.
 Live ABBY calls and physical camera capture were not exercised by automated tests. ABBY is invoked
 only on the associate's explicit Inspect or Reanalyse action; browser refresh restores a draft
 without triggering another call.
+
+## Phase 4 integration and verification
+
+### Delivered implementation
+
+The supplied Opus archive was validated and integrated into the existing application. The standalone comparison package validates exact evidence binding, normalizes device-relative coordinates, supports validated ORB/RANSAC registration, and uses monotonic spatial dynamic programming before comparing labels. It produces versioned PASS, FAIL, REVIEW and ERROR results with evidence, localization and uncertainty diagnostics.
+
+The Django adapter invokes comparison after inspection publication. It preserves submitted evidence, supports retries and historical archived projects, and retains result revisions. Atomic file publication, a database claim, unique constraints and hash checks guard against duplicate or inconsistent results. Migration 0005_comparison_results was applied after a verified SQLite backup at data/backups/panelsight_before_phase4_20261216T075939Z_5d8fc4de.sqlite3. No historical backfill or database reset was performed.
+
+### Integration findings
+
+The delivered adapter and migration required reconciliation with the local Phase 3 submission lifecycle, model and storage paths. The integration strengthened validation of immutable perception and correction provenance, spatial and device uncertainty, and evidence hashes. Missing AI detections are classified as suspected missing because the available evidence does not independently establish physical absence. Tests expecting confirmed absence were updated accordingly. New regression coverage exercises concurrent claims, repeated submission, failure and retry, file recovery, configuration revisions and archived references.
+
+The original fixture equality test failed before integration under OpenCV 5.1. It now checks the exact non-text layout and bounded glyph differences across supported OpenCV renderers. The checked-in image and application evidence were unchanged.
+
+### Verification
+
+- Full offline suite after integration and fixture test repair — 288 passed, 2 skipped.
+- Phase 4 suite — 158 passed.
+- Django system checks and migration consistency checks passed. The migration plan was empty after applying 0005.
+- The pending command completed with 0 inspections in the local database.
+- The synthetic evaluation with 90 scenarios reported 85.56% overall status accuracy, 0% false PASS, 0% false FAIL, and 36.67% REVIEW. Median comparison time was 15.969 ms and p95 was 48.929 ms on this run. These are synthetic, environment-specific measurements. Thirteen expected FAIL scenarios became REVIEW, including ten missing-detection scenarios. No manufacturing accuracy claim follows from these figures.
+- Live ABBY calls, physical camera capture and representative industrial validation were not performed. The two skipped tests are opt-in.
+
+### Readiness
+
+The versioned result schema, original evidence links, per-position results and localization records provide a foundation for Phase 5. The result and panel summary service interfaces are documented in Docs/Docs4.md. No Phase 5 pages were added. Industrial calibration and validation remain necessary before operational use.
+
+### File inventory
+
+New comparison package
+
+- comparison_engine/__init__.py
+- comparison_engine/__main__.py
+- comparison_engine/alignment.py
+- comparison_engine/classification.py
+- comparison_engine/cli.py
+- comparison_engine/config.py
+- comparison_engine/corrections.py
+- comparison_engine/engine.py
+- comparison_engine/evaluation.py
+- comparison_engine/examples.py
+- comparison_engine/exceptions.py
+- comparison_engine/geometry.py
+- comparison_engine/input_validation.py
+- comparison_engine/labels.py
+- comparison_engine/localization.py
+- comparison_engine/matching.py
+- comparison_engine/schemas.py
+- comparison_engine/synthetic.py
+- comparison_engine/uncertainty.py
+
+New tests
+
+- tests/comparison/__init__.py
+- tests/comparison/conftest.py
+- tests/comparison/helpers.py
+- tests/comparison/test_alignment.py
+- tests/comparison/test_classification.py
+- tests/comparison/test_cli_and_evaluation.py
+- tests/comparison/test_comparison_engine.py
+- tests/comparison/test_comparison_integration.py
+- tests/comparison/test_geometry.py
+- tests/comparison/test_input_validation.py
+- tests/comparison/test_labels.py
+- tests/comparison/test_localization.py
+- tests/comparison/test_matching.py
+- tests/comparison/test_migration.py
+- tests/comparison/test_safety.py
+- tests/comparison/test_uncertainty.py
+
+New Django files
+
+- webapp/services/comparison.py
+- webapp/management/commands/compare_inspections.py
+- webapp/migrations/0005_comparison_results.py
+
+Modified existing files
+
+- .gitignore
+- panelsight/settings.py
+- pyproject.toml
+- webapp/models.py
+- webapp/inspection_views.py
+- webapp/static/webapp/js/inspection_workflow.js
+- tests/test_inspections.py
+- tests/test_fixtures.py
+- Docs/Docs4.md
+- README.md
+- IMPLEMENTATION_REPORT.md

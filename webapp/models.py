@@ -125,6 +125,10 @@ class Inspection(models.Model):
     """Immutable evidence record consumed later by the Phase 4 comparison service."""
     class ComparisonStatus(models.TextChoices):
         PENDING = "PENDING_COMPARISON", "Pending comparison"
+        PASS = "PASS", "Pass"
+        FAIL = "FAIL", "Fail"
+        REVIEW = "REVIEW", "Review"
+        ERROR = "ERROR", "Error"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     source_draft = models.OneToOneField(InspectionDraft, on_delete=models.PROTECT, related_name="inspection")
@@ -145,6 +149,9 @@ class Inspection(models.Model):
     crop_box = models.JSONField(default=dict, blank=True)
     processing_status = models.CharField(max_length=20)
     comparison_status = models.CharField(max_length=32, choices=ComparisonStatus.choices, default=ComparisonStatus.PENDING, db_index=True)
+    current_comparison = models.ForeignKey("ComparisonResult", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    comparison_claim = models.UUIDField(null=True, blank=True, editable=False)
+    comparison_claim_until = models.DateTimeField(null=True, blank=True, editable=False)
     reference_metadata_sha256 = models.CharField(max_length=64)
     reference_image_sha256 = models.CharField(max_length=64)
     submitted_at = models.DateTimeField(auto_now_add=True)
@@ -161,3 +168,31 @@ class Inspection(models.Model):
     @property
     def device_class(self):
         return self.golden_reference.device_class
+
+class ComparisonResult(models.Model):
+    """Immutable, versioned comparison of one submitted inspection and its exact reference."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    inspection = models.ForeignKey(Inspection, on_delete=models.PROTECT, related_name="comparison_results")
+    golden_reference = models.ForeignKey(GoldenReference, on_delete=models.PROTECT, related_name="comparison_results")
+    status = models.CharField(max_length=16, db_index=True)
+    schema_version = models.CharField(max_length=64)
+    algorithm_version = models.CharField(max_length=64)
+    config_version = models.CharField(max_length=64)
+    config_digest = models.CharField(max_length=64)
+    reference_evidence_sha256 = models.CharField(max_length=64, blank=True)
+    inspection_evidence_sha256 = models.CharField(max_length=64, blank=True)
+    fingerprint = models.CharField(max_length=64, db_index=True)
+    revision = models.PositiveIntegerField(default=1)
+    result = models.JSONField()
+    result_path = models.CharField(max_length=500, blank=True)
+    result_sha256 = models.CharField(max_length=64, blank=True)
+    duration_ms = models.FloatField(default=0.0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-revision", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["inspection", "fingerprint"], name="comparison_inspection_fingerprint_unique"),
+            models.UniqueConstraint(fields=["inspection", "revision"], name="comparison_inspection_revision_unique"),
+        ]
+        indexes = [models.Index(fields=["inspection", "created_at"])]

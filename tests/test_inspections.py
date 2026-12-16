@@ -135,7 +135,8 @@ def test_needs_review_can_submit_and_attempt_is_persisted_with_reference_binding
         record = Inspection.objects.get(source_draft=draft)
         assert record.attempt_number == 1
         assert record.panel_id == "0007-A"
-        assert record.comparison_status == "PENDING_COMPARISON"
+        assert response.json()["comparison_status"] == record.comparison_status
+        assert record.comparison_status in {"PASS", "FAIL", "REVIEW", "ERROR"}
         assert record.reference_metadata_sha256 == binding.metadata_sha256
         class_folder = reference_path(project.name, str(project.folder_id), ref.device_class, str(ref.id))
         assert (class_folder / Path(record.image_path)).is_file()

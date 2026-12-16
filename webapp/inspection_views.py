@@ -17,6 +17,7 @@ from inspection_engine.schemas import PerceptionResult, ProcessingStatus
 from .forms import InspectionForm
 from .models import InspectionDraft, Project
 from .services.corrections import apply_inspection_label_edits, persist_inspection_corrections
+from .services.comparison import compare_inspection_safely
 from .services.inspections import (ReferenceUnavailable, eligible_references, get_reference_binding,
                                    publish_inspection, run_inspection)
 from .services.perception import crop_png, decode_upload
@@ -271,17 +272,24 @@ def submit_inspection(request, draft_id):
         payload = json.loads(request.body or b"{}")
         if not isinstance(payload, dict) or set(payload) != {"revision", "confirmed"}:
             return _error("Submission request must contain only revision and confirmation.")
-        record = publish_inspection(draft, confirmed=payload["confirmed"], expected_revision=int(payload["revision"]))
+        revision = int(payload["revision"])
+        if draft.state == InspectionDraft.State.SUBMITTED and payload["confirmed"] is True and revision == draft.revision:
+            record = draft.inspection
+        else:
+            record = publish_inspection(draft, confirmed=payload["confirmed"], expected_revision=revision)
     except ValueError as exc:
         return _error(exc, 422 if "Confirm" in str(exc) or "failed" in str(exc) else 409)
     except (TypeError, KeyError, json.JSONDecodeError):
         return _error("Invalid inspection submission request.")
     _set_common_session(request, draft.project_id, draft.panel_id, draft.associate_name)
+    status = record.comparison_status
+    if status == record.ComparisonStatus.PENDING:
+        status = compare_inspection_safely(record.id)
     request.session["panelsight_inspection_success"] = (
         f"Inspection saved for Panel {record.panel_id}, {record.device_class}. Inspection ID: {record.id}. "
-        "Comparison is pending.")
+        f"Comparison status: {status}.")
     return JsonResponse({"ok": True, "inspection_id": str(record.id), "panel_id": record.panel_id,
-                         "device_class": record.device_class, "comparison_status": record.comparison_status})
+                         "device_class": record.device_class, "comparison_status": status})
 
 @require_GET
 def inspection_draft_image(request, draft_id, kind):
