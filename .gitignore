@@ -9,6 +9,7 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+static-collected/
 output/*
 !output/.gitkeep
 db.sqlite3

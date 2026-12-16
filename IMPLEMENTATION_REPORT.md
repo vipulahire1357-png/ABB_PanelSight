@@ -611,3 +611,76 @@ Modified existing files
 - Docs/Docs4.md
 - README.md
 - IMPLEMENTATION_REPORT.md
+
+## Phase 5 — Inspection Result and Review
+
+### Delivery
+
+The third sidebar page now provides project and reference selection, panel search, status filters, a filtered summary, and paginated device inspection results. Every status has a dedicated review page. The report includes the exact canonical crops, device information, upper and lower correspondence, extra and unassigned observations, confirmed defects, attention and processing issues, and links to physical attempts and comparison revisions.
+
+Results use the highest physical attempt number per exact reference and panel by default. All Attempts is available explicitly. Status filtering follows attempt selection. Database ordering places FAIL first, REVIEW second, ERROR and pending next, and PASS last. Submission time and UUID break ties. Counts describe device inspections or the selected class, with no whole-panel acceptance claim.
+
+### Reused comparison components
+
+Phase 5 uses the persisted `Inspection.current_comparison` and `ComparisonResult` relationships, the Phase 4 typed schema, evidence validation, comparison service, and localization records. The shared localization geometry helper also serves the OpenCV drawing function. Review uses SVG overlays on validated canonical crops. Red marks confirmed defects, yellow marks attention, blue marks reference context, and dashed lines mark projected positions. Identical rectangles are grouped while preserving linked issues. Original mode, finding selection, zoom, pan, reset, and enlargement are available.
+
+The read-only loader checks result identity, status, schema, versions, evidence digests, and report hashes. Invalid reports appear as ERROR. Image checks run when a report is opened. A failed check produces an unavailable-evidence state. An explicit CSRF-protected POST retries through the Phase 4 service and its existing claim and idempotency controls. Review makes no ABBY calls.
+
+### Files
+
+New files
+
+- `Docs/Docs5.md`
+- `tests/test_inspection_review.py`
+- `webapp/review_views.py`
+- `webapp/services/review.py`
+- `webapp/services/review_presentation.py`
+- `webapp/static/webapp/js/review_workflow.js`
+- `webapp/templates/webapp/inspection_results.html`
+- `webapp/templates/webapp/inspection_review.html`
+- `webapp/templates/webapp/_review_issues.html`
+- `webapp/templates/webapp/_review_table.html`
+- `webapp/templates/webapp/_review_viewer.html`
+
+Modified files
+
+- `.gitignore`
+- `comparison_engine/localization.py`
+- `webapp/urls.py`
+- `webapp/static/webapp/css/app.css`
+- `webapp/templates/webapp/base.html`
+- `webapp/templates/webapp/image_preparation_inspect.html`
+- `README.md`
+- `IMPLEMENTATION_REPORT.md`
+
+### Verification
+
+- Baseline offline suite before Phase 5 — 288 passed, 2 skipped.
+- Phase 5 review suite — 21 passed.
+- Full offline regression after Phase 5 — 309 passed, 2 skipped.
+- Django system checks and migration consistency checks passed. No database migration was needed.
+- JavaScript syntax and Git whitespace checks passed.
+- A local browser check used isolated synthetic evidence to inspect results, a failed report, location highlighting, original mode, and enlargement.
+
+The regression suite covers the existing Phase 1–4 functionality. Phase 5 tests cover filtering, ordering, pagination, attempt and revision identity, status inconsistencies, canonical evidence, mixed findings, extra observations, escaping, CSRF, and explicit retry. Synthetic tests do not establish industrial accuracy.
+
+### Security and performance
+
+The list streams current report payloads for integrity validation, filters and sorts in the database, and paginates at 25 records. Compact headers and report-file digests use bounded caches. Images are validated on demand and overlays are rendered in the browser without writing evidence. The initial integrity scan can be slower for large projects.
+
+Paths remain inside controlled evidence folders. UUIDs and project relationships are validated, templates escape untrusted text, and image responses use private no-store and nosniff headers. The existing local application has no authentication or role authorization. Deployment beyond localhost requires appropriate access controls and TLS.
+
+### Startup and manual validation
+
+```powershell
+.\.venv\Scripts\python.exe manage.py check
+.\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
+```
+
+Open `http://127.0.0.1:8000/results/`. On authorized representative images, verify label readability, physical alignment, reviewer interaction, and the site's comparison thresholds. Live ABBY, camera hardware, and manufacturing acceptance were not validated in this phase.
+
+### Phase 6 readiness
+
+The review page and immutable attempt and revision links provide a foundation for the future Inspection History page. Phase 6 and Phase 7 remain outside this implementation. Existing evidence and database records were preserved. No branch, push, pull request, or archive was created.

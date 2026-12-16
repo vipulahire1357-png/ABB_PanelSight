@@ -50,6 +50,16 @@ def build_items(issues: list[IssueRecord], width: int, height: int, ref_width: i
 _COLORS = {"defect": (0, 0, 255), "review": (0, 215, 255), "context": (255, 160, 0)}
 
 
+def display_geometry(item: LocalizationItem) -> dict[str, int] | None:
+    """Convert the stored half-open pixel box to a rectangle for display."""
+    if len(item.box_px) != 4:
+        return None
+    x0, y0, x1, y1 = item.box_px
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0}
+
+
 def _dashed_rect(img, p0, p1, color, thickness=2, dash=10):
     x0, y0 = p0
     x1, y1 = p1
@@ -62,12 +72,16 @@ def _dashed_rect(img, p0, p1, color, thickness=2, dash=10):
 
 
 def draw(image_rgb: np.ndarray, items: list[LocalizationItem], image_role: str = "inspection") -> np.ndarray:
-    """Return a BGR copy with localization boxes drawn (algorithm testing only; not Phase 5 UI)."""
+    """Return a BGR copy with localization boxes drawn for offline visualization."""
     out = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR).copy()
     for item in items:
         if item.image_role != image_role:
             continue
-        x0, y0, x1, y1 = item.box_px
+        geometry = display_geometry(item)
+        if not geometry:
+            continue
+        x0, y0 = geometry["x"], geometry["y"]
+        x1, y1 = x0 + geometry["width"], y0 + geometry["height"]
         color = _COLORS[item.color_role]
         if item.line_style == "dashed":
             _dashed_rect(out, (x0, y0), (x1 - 1, y1 - 1), color)

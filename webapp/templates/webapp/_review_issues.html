@@ -1,0 +1,20 @@
+<div class="review-issue-list">
+  {% for issue in presentation.issues %}
+    {% if issue.record.category == category %}
+    <article class="review-issue tone-{{ issue.tone }}" data-issue-ids="{{ issue.ids }}">
+      <div class="issue-heading"><strong>{{ issue.name }}</strong>
+        <span>{% if issue.record.row != 'global' %}{{ issue.record.row|title }}{% endif %}{% if issue.record.position_index %} · Position {{ issue.record.position_index }}{% endif %}</span></div>
+      <p>{{ issue.record.message }}</p>
+      {% if issue.record.expected_label or issue.record.observed_label %}
+      <p class="issue-values">Expected {{ issue.record.expected_label|default:"—" }} · Observed {{ issue.record.observed_label|default:"—" }}</p>
+      {% endif %}
+      {% if issue.affected_positions %}<p class="issue-values">Affected positions · {{ issue.affected_positions }}</p>{% endif %}
+      <button type="button" class="link-button" data-select-issue="{{ issue.ids }}" data-explanation="{{ issue.record.message }}">
+        {% if issue.has_location %}Show location{% else %}Select finding{% endif %}</button>
+      {% if not issue.located %}<small class="status-note">{{ issue.location_note }}</small>{% endif %}
+      {% if issue.record.related_issue_ids %}<small class="status-note">Related issues · {{ issue.record.related_issue_ids|join:", " }}</small>{% endif %}
+      <details class="issue-technical"><summary>Technical details</summary><code>{{ issue.record.code }} · {{ issue.record.issue_id }}</code></details>
+    </article>
+    {% endif %}
+  {% endfor %}
+</div>

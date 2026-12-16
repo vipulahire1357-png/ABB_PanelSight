@@ -1,0 +1,32 @@
+<section class="review-viewer" data-viewer>
+  <div class="viewer-heading"><h3>{{ viewer.label }}</h3>
+    {% if viewer.image %}<button class="button secondary small enlarge-view" type="button" data-enlarge>Enlarge</button>{% endif %}</div>
+  {% if viewer.image %}
+  <svg class="evidence-svg" data-evidence-svg data-width="{{ viewer.image.width }}" data-height="{{ viewer.image.height }}"
+       viewBox="0 0 {{ viewer.image.width }} {{ viewer.image.height }}" role="img" tabindex="0"
+       aria-label="{{ viewer.label }} canonical image. Use arrow keys to pan when zoomed.">
+    <defs><clipPath id="clip-{{ viewer.role }}" data-clip-path><rect data-clip-rect x="0" y="0" width="{{ viewer.image.width }}" height="{{ viewer.image.height }}" /></clipPath></defs>
+    <g data-canvas clip-path="url(#clip-{{ viewer.role }})">
+    <image href="{{ viewer.url }}" x="0" y="0" width="{{ viewer.image.width }}" height="{{ viewer.image.height }}" />
+    <g class="overlay-layer">
+      {% for box in viewer.boxes %}
+      <g class="review-box box-{{ box.tone }} {% if box.style == 'dashed' %}projected-box{% endif %}"
+         data-issue-ids="{{ box.ids }}" data-categories="{{ box.categories }}" data-source="{{ box.source }}" {% if box.mixed %}data-mixed="true"{% endif %}>
+        <title>{{ box.source_label }}{% if box.label %} · {{ box.label }}{% endif %}{% if box.mixed %} · Also requires attention{% endif %}</title>
+        <rect x="{{ box.x }}" y="{{ box.y }}" width="{{ box.width }}" height="{{ box.height }}" vector-effect="non-scaling-stroke" />
+        {% if box.mixed %}<circle class="mixed-marker" cx="{{ box.x|add:box.width }}" cy="{{ box.y }}" r="7" />{% endif %}
+      </g>
+      {% endfor %}
+    </g></g>
+  </svg>
+  <div class="viewer-controls">
+    <button type="button" class="button secondary small" data-zoom="out" aria-label="Zoom out">−</button>
+    <span data-zoom-label>100%</span>
+    <button type="button" class="button secondary small" data-zoom="in" aria-label="Zoom in">+</button>
+    <button type="button" class="button secondary small" data-reset-view>Reset view</button>
+    <span class="viewer-hint">Drag to pan when zoomed</span>
+  </div>
+  {% else %}
+  <div class="evidence-unavailable" role="status">{{ viewer.problem|default:"Canonical image unavailable." }}</div>
+  {% endif %}
+</section>

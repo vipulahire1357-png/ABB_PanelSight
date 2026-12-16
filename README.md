@@ -446,3 +446,19 @@ Open http://127.0.0.1:8000/. The inspection UUID option can be repeated. Use --l
 Set PANELSIGHT_COMPARISON_CONFIG to a JSON configuration file path to override the validated defaults. Thresholds are provisional. Missing detections require review because the available perception evidence cannot establish physical absence. Live ABBY and physical camera behavior require separate authorized validation.
 
 See [Docs/Docs4.md](Docs/Docs4.md) for the algorithm, storage, configuration and Phase 5 interface. See [IMPLEMENTATION_REPORT.md](IMPLEMENTATION_REPORT.md) for integration verification.
+
+## Phase 5: Inspection Result and Review
+
+Open **Inspection Result and Review** or visit [the results page](http://127.0.0.1:8000/results/). Filter by project, exact Golden Reference, panel ID, status, and attempt view. The default view shows the latest physical attempt per panel and reference. Failures appear first, followed by review, processing attention, and passed device inspections.
+
+Each report opens the exact submitted crops and persisted comparison revision. Select a finding to highlight its available locations, switch image overlays, zoom, pan, or enlarge the evidence. Earlier attempts and revisions remain accessible. Comparison retries require an explicit action and use stored evidence without an ABBY request.
+
+Start locally with PowerShell.
+
+```powershell
+.\.venv\Scripts\python.exe manage.py check
+.\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run
+.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
+```
+
+Phase 5 requires no new migration or dependency. The review workspace has no user authentication or role authorization. Keep it on localhost until deployment controls are in place. See [Docs/Docs5.md](Docs/Docs5.md) for integrity checks, routes, testing, and limitations.

@@ -1,0 +1,111 @@
+{% extends "webapp/base.html" %}
+{% load static %}
+{% block title %}Inspection {{ inspection.panel_id }} | ABB PanelSight{% endblock %}
+{% block body_class %}phase5-review{% endblock %}
+{% block content %}
+<div class="review-back"><a class="button secondary small" href="{% url 'webapp:inspection_results' %}{% if back_query %}?{{ back_query }}{% endif %}">← Back to Results</a></div>
+{% for message in messages %}<div class="notice" role="status">{{ message }}</div>{% endfor %}
+<section class="page-heading">
+  <div><div class="eyebrow red">INSPECTION REPORT</div><h1>{{ inspection.panel_id }} · {{ inspection.device_class }}</h1>
+    <p>{{ inspection.project.name }}{% if archived %} · Archived project{% endif %} · Attempt {{ inspection.attempt_number }}</p></div>
+  <span class="review-badge tone-{{ status_tone }}">{{ status_label }}</span>
+</section>
+<section class="panel report-identity">
+  <div class="report-meta">
+    <div><small>Project</small><strong>{{ inspection.project.name }}</strong></div>
+    <div><small>Panel ID</small><strong>{{ inspection.panel_id }}</strong></div>
+    <div><small>Device class</small><strong>{{ inspection.device_class }}</strong></div>
+    <div><small>Associate</small><strong>{{ inspection.associate_name }}</strong></div>
+    <div><small>Attempt</small><strong>{{ inspection.attempt_number }}</strong></div>
+    <div><small>Submitted</small><strong>{{ inspection.submitted_at|date:"Y-m-d H:i T" }}</strong></div>
+    <div><small>Reference version</small><strong>{{ inspection.source_draft.reference_version }}</strong></div>
+  </div>
+  <div class="report-reason">
+    {% if record and not current %}<strong>Historical comparison revision {{ record.revision }}.</strong> {% endif %}
+    {% if report %}{{ report.status_reason }}
+    {% elif report_problem %}{{ report_problem }}
+    {% else %}A comparison result is not yet available for this inspection.{% endif %}
+  </div>
+  {% if image_problems %}<div class="error-banner" role="alert">Some evidence could not be verified. The stored report remains available where valid. Images with failed integrity checks are unavailable.</div>{% endif %}
+  {% if claim_active %}<p class="review-caption">Comparison is currently running.</p>{% endif %}
+  {% if retry_allowed %}
+  <form method="post" action="{% url 'webapp:inspection_retry' inspection.id %}{% if back_query %}?{{ back_query }}{% endif %}">
+    {% csrf_token %}<button class="button primary" type="submit">Retry comparison</button>
+    <span class="review-caption">Uses stored evidence and makes no AI request.</span>
+  </form>
+  {% endif %}
+</section>
+<section class="panel">
+  <div class="section-heading"><div class="section-index">01</div><div><h2>Evidence comparison</h2>
+    <p>Canonical crops with localization from the selected comparison revision.</p></div></div>
+  <div class="overlay-toolbar" data-overlay-controls>
+    <div class="button-group" aria-label="Image display">
+      <button type="button" data-image-mode="all" aria-pressed="true">All findings</button>
+      <button type="button" data-image-mode="defect" aria-pressed="false">Defects</button>
+      <button type="button" data-image-mode="review" aria-pressed="false">Attention</button>
+      <button type="button" data-image-mode="original" aria-pressed="false">Original</button>
+    </div>
+    <span class="overlay-legend"><i class="legend-defect"></i> Defect <i class="legend-review"></i> Attention <i class="legend-context"></i> Reference context</span>
+  </div>
+  <div class="selection-notice" data-selection-notice role="status" hidden></div>
+  <div class="evidence-grid">
+    {% for viewer in viewers %}{% include "webapp/_review_viewer.html" with viewer=viewer only %}{% endfor %}
+  </div>
+  <p class="review-caption">Dashed boxes show projected expected positions. Reference boxes provide context. A yellow marker on a red box indicates an additional attention finding. Select a finding to highlight its available locations.</p>
+</section>
+{% if report %}
+<section class="panel">
+  <div class="section-heading"><div class="section-index">02</div><div><h2>Device comparison</h2><p>Expected and observed device information.</p></div></div>
+  {% include "webapp/_review_table.html" with items=presentation.device_fields first_column="Field" only %}
+</section>
+<section class="panel">
+  <div class="section-heading"><div class="section-index">03</div><div><h2>Ferrule correspondence</h2><p>Positions and matches are supplied by the comparison engine.</p></div></div>
+  <h3 class="subheading">Upper row</h3>
+  {% include "webapp/_review_table.html" with items=presentation.upper first_column="Position" only %}
+  <h3 class="subheading">Lower row</h3>
+  {% include "webapp/_review_table.html" with items=presentation.lower first_column="Position" only %}
+  <h3 class="subheading">Extra and unassigned observations</h3>
+  {% include "webapp/_review_table.html" with items=presentation.observations first_column="Row" show_coordinates=True only %}
+</section>
+<section class="panel">
+  <div class="section-heading"><div class="section-index">04</div><div><h2>Confirmed defects</h2>
+    <p>{{ report.summary.defects }} confirmed issue records. Related swap findings may describe the same positions.</p></div></div>
+  {% if report.defects %}{% include "webapp/_review_issues.html" with presentation=presentation category="defect" only %}
+  {% else %}<p class="review-caption">No confirmed defects in this comparison.</p>{% endif %}
+</section>
+<section class="panel">
+  <div class="section-heading"><div class="section-index">05</div><div><h2>Attention and processing issues</h2>
+    <p>Uncertain observations and operational errors remain separate from confirmed defects.</p></div></div>
+  {% if report.review_issues %}<h3 class="subheading">Review issues</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="review" only %}{% endif %}
+  {% if report.errors %}<h3 class="subheading">Processing errors</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="error" only %}{% endif %}
+  {% if not report.review_issues and not report.errors %}<p class="review-caption">No unresolved attention or processing issues in this comparison.</p>{% endif %}
+</section>
+<section class="panel">
+  <details><summary class="details-heading">Advanced comparison details</summary>
+    <dl class="technical-list"><dt>Comparison ID</dt><dd>{{ report.comparison_id }}</dd>
+      <dt>Algorithm</dt><dd>{{ report.algorithm_version }}</dd><dt>Configuration</dt><dd>{{ report.config_version }} · {{ report.config_digest }}</dd>
+      <dt>Alignment</dt><dd>{% if report.alignment %}{{ report.alignment.method }} · level {{ report.alignment.level }}{% else %}Unavailable{% endif %}</dd>
+      <dt>Schema</dt><dd>{{ report.schema_version }}</dd></dl>
+  </details>
+</section>
+{% endif %}
+<section class="panel">
+  <div class="section-heading"><div class="section-index">06</div><div><h2>Attempts and comparison revisions</h2>
+    <p>Each physical attempt retains its own evidence. Revisions belong to one attempt.</p></div></div>
+  <div class="history-links">
+    <div><h3 class="subheading">Physical attempts</h3>
+      {% for attempt in attempt_links %}<a href="{{ attempt.url }}" class="history-link">Attempt {{ attempt.number }} · {{ attempt.status }}{% if attempt.id == inspection.id %} · Viewing{% endif %}</a>{% endfor %}
+      {% if more_attempts %}<p class="review-caption">Showing the most recent 50 attempts. Use All attempts in Results to access the rest.</p>{% endif %}
+    </div>
+    <div><h3 class="subheading">Comparison revisions</h3>
+      {% for revision in revisions %}<a href="{{ revision.url }}" class="history-link">Revision {{ revision.revision }} · {{ revision.created_at|date:"Y-m-d H:i" }}{% if revision.id == record.id %} · Viewing{% endif %}{% if revision.id == inspection.current_comparison_id %} · Current{% endif %}</a>
+      {% empty %}<p class="review-caption">No comparison revisions recorded.</p>{% endfor %}
+    </div>
+  </div>
+</section>
+<dialog class="viewer-dialog" data-viewer-dialog>
+  <div class="dialog-head"><h2>Enlarged evidence</h2><button type="button" class="button secondary" data-close-viewer>Close</button></div>
+  <div data-dialog-content></div>
+</dialog>
+{% endblock %}
+{% block scripts %}<script src="{% static 'webapp/js/review_workflow.js' %}" defer></script>{% endblock %}
