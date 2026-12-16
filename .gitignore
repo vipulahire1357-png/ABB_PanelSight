@@ -20,7 +20,6 @@ Inspection History/
 data/drafts/
 data/*
 !data/.gitkeep
-test_images/*
 !test_images/README.md
 *.log
 .DS_Store
