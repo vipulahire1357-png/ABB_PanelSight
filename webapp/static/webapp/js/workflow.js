@@ -64,18 +64,26 @@
       const {x, y, w, h} = currentRect;
       const sx = canvas.width / image.naturalWidth, sy = canvas.height / image.naturalHeight;
       const cx = x * sx, cy = y * sy, cw = w * sx, ch = h * sy;
+      ctx.save();
       ctx.fillStyle = 'rgba(0,0,0,.30)'; ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.clearRect(cx, cy, cw, ch); ctx.drawImage(image, x, y, w, h, cx, cy, cw, ch);
-      ctx.strokeStyle = '#e60000'; ctx.lineWidth = Math.max(2, canvas.width / 700); ctx.setLineDash([8, 5]);
-      ctx.strokeRect(cx, cy, cw, ch); ctx.setLineDash([]);
-      const c = ctx.lineWidth * 4; ctx.beginPath(); ctx.moveTo(cx + cw / 2 - c, cy + ch / 2); ctx.lineTo(cx + cw / 2 + c, cy + ch / 2); ctx.moveTo(cx + cw / 2, cy + ch / 2 - c); ctx.lineTo(cx + cw / 2, cy + ch / 2 + c); ctx.stroke();
-      const rect = canvas.getBoundingClientRect(), size = 6 * canvas.width / (rect.width || canvas.width);
-      ctx.fillStyle = '#fff'; ctx.strokeStyle = '#e60000'; ctx.lineWidth = Math.max(1, size / 3);
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) { ctx.restore(); return; }
+      // Draw the controls in displayed CSS pixels, independent of the canvas buffer.
+      ctx.scale(canvas.width / rect.width, canvas.height / rect.height);
+      const left = x * rect.width / image.naturalWidth, top = y * rect.height / image.naturalHeight;
+      const width = w * rect.width / image.naturalWidth, height = h * rect.height / image.naturalHeight;
+      ctx.strokeStyle = '#e60000'; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.lineJoin = 'miter'; ctx.lineCap = 'butt';
+      ctx.strokeRect(left, top, width, height);
+      const centerX = left + width / 2, centerY = top + height / 2;
+      ctx.beginPath(); ctx.moveTo(centerX - 4, centerY); ctx.lineTo(centerX + 4, centerY);
+      ctx.moveTo(centerX, centerY - 4); ctx.lineTo(centerX, centerY + 4); ctx.stroke();
+      ctx.fillStyle = '#e60000';
       for (const [, hx, hy] of handles(currentRect)) {
-        const px = hx * sx, py = hy * sy;
-        ctx.fillRect(px - size, py - size, size * 2, size * 2);
-        ctx.strokeRect(px - size, py - size, size * 2, size * 2);
+        ctx.beginPath();
+        ctx.arc(hx * rect.width / image.naturalWidth, hy * rect.height / image.naturalHeight, 1, 0, Math.PI * 2); ctx.fill();
       }
+      ctx.restore();
     }
   };
   const setImage = file => {
@@ -99,7 +107,11 @@
     if (imageObjectUrl) URL.revokeObjectURL(imageObjectUrl); imageObjectUrl = null;
     if (input) input.value = ''; if (fileName) fileName.textContent = 'JPG, PNG or WEBP · validated against engine limits';
   };
-  if (canvas) window.PanelSightCrop = {clear: clearImage};
+  if (canvas) {
+    window.PanelSightCrop = {clear: clearImage};
+    window.addEventListener('resize', paint);
+    if ('ResizeObserver' in window) new ResizeObserver(paint).observe(canvas);
+  }
   input?.addEventListener('change', () => setImage(input.files?.[0]));
   $('#replace-image')?.addEventListener('click', () => { if (input) input.value = ''; input?.click(); });
   $('#clear-image')?.addEventListener('click', clearImage);
