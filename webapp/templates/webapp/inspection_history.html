@@ -6,6 +6,27 @@
 <section class="page-heading"><div><div class="eyebrow red">EVIDENCE LIBRARY</div><h1>Inspection History</h1>
   <p>Browse submitted evidence for active and archived projects.</p></div></section>
 {% include "webapp/_history_controls.html" %}
-<div class="empty-state history-empty" data-history-content><b>Select a project and device name</b><span>Open a device to browse its registered evidence.</span></div>
+<div data-history-content>
+  {% if device_page is not None %}
+  <section class="panel"><div class="section-heading"><div class="section-index">01</div><div><h2>Registered devices</h2>
+    <p>Expand a device to browse its panel inspections.</p></div></div>
+    {% for item in devices %}
+    <article class="history-device">
+      <div class="history-device-heading">
+        {% if item.preview %}<img src="{{ item.preview }}" alt="Golden Reference for {{ item.reference.registered_name }}" loading="lazy">{% endif %}
+        <div><strong>{{ item.reference.registered_name }}</strong><small>{{ item.reference.panel_count }} inspected panel{{ item.reference.panel_count|pluralize }} · {{ item.reference.attempt_count }} attempt{{ item.reference.attempt_count|pluralize }}</small></div>
+        <a class="button secondary small" href="{{ item.url }}">Device evidence</a>
+      </div>
+      <details data-history-device data-attempts-url="{{ item.url }}">
+        <summary class="button secondary small">Expand</summary>
+        <div data-attempts-content><a href="{{ item.url }}">Open device inspections</a></div>
+      </details>
+    </article>
+    {% empty %}<div class="empty-state"><b>No registered devices</b></div>{% endfor %}
+    {% if device_page.paginator.num_pages > 1 %}<div class="review-pagination"><span>Page {{ device_page.number }} of {{ device_page.paginator.num_pages }}</span>
+      <div>{% if previous %}<a class="button secondary small" href="{{ previous }}">Previous</a>{% endif %}{% if next %}<a class="button secondary small" href="{{ next }}">Next</a>{% endif %}</div></div>{% endif %}
+  </section>
+  {% else %}<div class="empty-state history-empty"><b>Select a project</b><span>Open all registered devices or select one device.</span></div>{% endif %}
+</div>
 {% endblock %}
 {% block scripts %}<script src="{% static 'webapp/js/history_workflow.js' %}" defer></script>{% endblock %}

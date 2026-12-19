@@ -3,14 +3,40 @@
   const filters = document.querySelector('[data-review-filters]');
   if (filters) {
     const project = filters.querySelector('[name="project"]');
+    const panel = filters.querySelector('[name="panel"]');
     const reference = filters.querySelector('[name="reference"]');
-    project.addEventListener('change', () => {
-      reference.replaceChildren(new Option('All device names', ''));
-      filters.requestSubmit();
-    });
-    for (const name of ['reference', 'status', 'attempts']) {
-      filters.querySelector(`[name="${name}"]`).addEventListener('change', () => filters.requestSubmit());
-    }
+    const note = filters.querySelector('[data-options-note]');
+    let controller;
+    const reset = (select, label) => select.replaceChildren(new Option(label, ''));
+    const load = async includePanels => {
+      controller?.abort();
+      const current = new AbortController();
+      controller = current;
+      if (includePanels) reset(panel, 'Select panel');
+      reset(reference, 'All device names');
+      panel.disabled = includePanels;
+      reference.disabled = true;
+      note.textContent = '';
+      if (!project.value) { panel.disabled = false; return; }
+      note.textContent = 'Loading…';
+      try {
+        const url = new URL(filters.dataset.optionsUrl.replace('00000000-0000-0000-0000-000000000000', project.value), location.origin);
+        if (!includePanels && panel.value) url.searchParams.set('panel', panel.value);
+        const response = await fetch(url, {signal: current.signal, cache: 'no-store'});
+        if (!response.ok) throw new Error('Options unavailable');
+        const data = await response.json();
+        if (current !== controller) return;
+        if (includePanels) for (const name of data.panels) panel.add(new Option(name, name));
+        for (const ref of data.references) reference.add(new Option(ref.name, ref.id));
+        note.textContent = includePanels && !data.panels.length ? 'No inspected panels available.' : '';
+      } catch (error) {
+        if (current === controller && error.name !== 'AbortError') note.textContent = 'Unable to load options. Select the parent again to retry.';
+      } finally {
+        if (current === controller) { panel.disabled = false; reference.disabled = false; }
+      }
+    };
+    project.addEventListener('change', () => load(true));
+    panel.addEventListener('change', () => load(false));
   }
 
   const dialog = document.querySelector('[data-viewer-dialog]');

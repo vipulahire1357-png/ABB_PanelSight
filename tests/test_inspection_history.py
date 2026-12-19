@@ -227,6 +227,10 @@ class InspectionHistoryTests(TestCase):
         self.assertEqual(b"".join(download.streaming_content), original)
         download.close()
         export.unlink()
+        attempt = self.client.get(self.url("history_attempt", self.project.id, self.reference.id, self.inspection.id))
+        revision = attempt.context["revisions"][0]
+        self.assertFalse(revision["json"])
+        self.assertContains(self.client.get(revision["database_json"]), "not the original export file")
         self.assertContains(self.client.get(self.folder_url("comparisons")), "View database JSON")
         self.assertEqual(self.client.get(self.file_url("comparison", record, "json", "download")).status_code, 404)
         self.assertContains(self.client.get(self.file_url("comparison", record, "json") + "?database=1"), "not the original export file")
@@ -344,3 +348,28 @@ class InspectionHistoryTests(TestCase):
         after = {str(p.relative_to(self.root)): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
         self.assertEqual(before, after)
         self.assertEqual(snapshot, list(Inspection.objects.values("id", "current_comparison_id", "comparison_status", "metadata")))
+
+    def test_device_centric_history_keeps_attempts_and_revisions_separate(self):
+        other = self._create_reference(self.case, "Other device")
+        second = self.make_inspection("0008-B")
+        retry = self.make_inspection("0007-A", attempt=2)
+        first_revision = compare_inspection(self.inspection.id)
+        compare_inspection(self.inspection.id, new_revision=True)
+        home = self.client.get(self.url("history"), {"project": self.project.id, "open": 1})
+        devices = {item["reference"].id: item for item in home.context["devices"]}
+        self.assertEqual(devices[self.reference.id]["reference"].panel_count, 2)
+        self.assertEqual(devices[self.reference.id]["reference"].attempt_count, 3)
+        self.assertEqual(devices[other.id]["reference"].attempt_count, 0)
+        selected = self.client.get(self.url("history"), {"project": self.project.id, "reference": self.reference.id, "open": 1})
+        self.assertRedirects(selected, self.directory(), fetch_redirect_response=False)
+        fragment = self.client.get(self.directory(), {"fragment": 1})
+        self.assertEqual({row["inspection"].id for row in fragment.context["attempt_rows"]},
+                         {self.inspection.id, second.id, retry.id})
+        self.assertContains(fragment, "Attempt 2")
+        evidence = self.client.get(self.url("history_attempt", self.project.id, self.reference.id, self.inspection.id))
+        self.assertContains(evidence, "Original source")
+        self.assertContains(evidence, "Revision 1")
+        self.assertContains(evidence, "Revision 2")
+        self.assertContains(evidence, str(first_revision.comparison_id))
+        wrong = self.url("history_attempt", self.project.id, other.id, self.inspection.id)
+        self.assertEqual(self.client.get(wrong).status_code, 404)

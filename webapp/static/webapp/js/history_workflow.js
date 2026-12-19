@@ -7,7 +7,7 @@
     const open = form.querySelector('[data-history-open]');
     const note = form.querySelector('[data-history-note]');
     let controller = null;
-    const update = () => { open.disabled = !project.value || !reference.value; };
+    const update = () => { open.disabled = !project.value; };
     update();
     reference.addEventListener('change', () => {
       update();
@@ -18,7 +18,7 @@
       controller?.abort();
       const current = new AbortController();
       controller = current;
-      reference.replaceChildren(new Option('Select device name', ''));
+      reference.replaceChildren(new Option('All registered devices', ''));
       reference.disabled = true;
       const content = document.querySelector('[data-history-content]');
       if (content) content.hidden = true;
@@ -42,6 +42,36 @@
     });
   }
 
+  const attemptRequests = new WeakMap();
+  const loadAttempts = async (device, target) => {
+    attemptRequests.get(device)?.abort();
+    const controller = new AbortController();
+    attemptRequests.set(device, controller);
+    const content = device.querySelector('[data-attempts-content]');
+    const url = new URL(target || device.dataset.attemptsUrl, location.origin);
+    url.searchParams.set('fragment', '1');
+    content.textContent = 'Loading inspections…';
+    try {
+      const response = await fetch(url, {cache: 'no-store', signal: controller.signal});
+      if (!response.ok) throw new Error('Unable to load inspections.');
+      content.innerHTML = await response.text();
+      content.dataset.loaded = '1';
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+      content.replaceChildren();
+      const retry = document.createElement('button');
+      retry.type = 'button'; retry.className = 'button secondary small'; retry.textContent = 'Retry loading inspections';
+      retry.addEventListener('click', () => loadAttempts(device, target));
+      content.append(retry);
+      delete content.dataset.loaded;
+    }
+  };
+  document.addEventListener('toggle', event => {
+    const device = event.target;
+    if (device.matches('[data-history-device]') && device.open && !device.querySelector('[data-attempts-content]').dataset.loaded)
+      loadAttempts(device);
+  }, true);
+
   const dialog = document.querySelector('[data-history-dialog]');
   const zoom = (viewer, scale) => {
     scale = Math.max(1, Math.min(6, scale));
@@ -51,6 +81,9 @@
     if (scale === 1) viewer.querySelector('.history-image-scroll').scrollTo(0, 0);
   };
   document.addEventListener('click', async event => {
+    const page = event.target.closest('[data-attempt-page]');
+    const device = page?.closest('[data-history-device]');
+    if (device) { event.preventDefault(); loadAttempts(device, page.href); return; }
     const button = event.target.closest('button');
     if (!button) return;
     const viewer = button.closest('[data-history-viewer]');

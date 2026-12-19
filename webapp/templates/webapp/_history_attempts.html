@@ -1,0 +1,17 @@
+<div data-history-attempts>
+  {% for row in attempt_rows %}
+  <article class="history-revision">
+    <div><strong>Panel {{ row.inspection.panel_id }} · Attempt {{ row.inspection.attempt_number }}</strong>
+      <small>{{ row.inspection.associate_name }} · {{ row.inspection.submitted_at|date:"Y-m-d H:i T" }}</small>
+      <small>Inspection {{ row.inspection.id }}</small>
+    </div>
+    <span class="review-badge {% if row.status == 'FAIL' %}tone-defect{% elif row.status == 'PASS' %}tone-pass{% else %}tone-operational{% endif %}">{{ row.status }}</span>
+    <div class="history-actions"><a href="{{ row.report }}">View Report</a><a href="{{ row.evidence }}">View Evidence</a></div>
+  </article>
+  {% empty %}<div class="empty-state"><b>No panel inspections</b><span>No physical attempts have been submitted for this device.</span></div>{% endfor %}
+  {% if attempt_page.paginator.num_pages > 1 %}
+  <div class="review-pagination"><span>Page {{ attempt_page.number }} of {{ attempt_page.paginator.num_pages }}</span>
+    <div>{% if attempt_previous %}<a class="button secondary small" data-attempt-page href="{{ attempt_previous }}">Previous</a>{% endif %}
+      {% if attempt_next %}<a class="button secondary small" data-attempt-page href="{{ attempt_next }}">Next</a>{% endif %}</div></div>
+  {% endif %}
+</div>

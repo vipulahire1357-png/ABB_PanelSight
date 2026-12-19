@@ -3,6 +3,8 @@ from urllib.parse import urlencode
 from uuid import UUID
 
 from django.http import FileResponse, Http404, JsonResponse
+from django.core.paginator import Paginator
+from django.db.models import Count
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET
@@ -11,7 +13,7 @@ from .models import ComparisonResult, GoldenReference, Inspection, Project
 from .access import projects_for
 from .services.history import (FOLDERS, IMAGE_ROLES, PREVIEW_LIMIT, HistoryError, availability,
                                file_spec, open_verified, registered_path, _strict_json)
-from .services.review import load_report
+from .services.review import load_report, _current_headers
 
 PAGE_SIZE = 25
 ROLE_LABELS = {"source": "Original source", "canonical": "Canonical crop", "annotated": "Annotated image",
@@ -96,9 +98,26 @@ def history_home(request):
         if request.GET.get("open"):
             return redirect(folder_url(project.id, reference.id))
     refs = GoldenReference.objects.filter(project=project).only("id", "device_class", "device_name", "project_id").order_by("device_class", "id") if project else GoldenReference.objects.none()
+    device_page = None
+    devices = []
+    if project and request.GET.get("open") and not reference:
+        query = refs.select_related("project").only("id", "project_id", "device_class", "device_name", "cropped_image_path",
+                                                    "project__name", "project__folder_id").annotate(
+            panel_count=Count("inspections__panel_id", distinct=True), attempt_count=Count("inspections"))
+        device_page = Paginator(query, PAGE_SIZE).get_page(navigation_params(request.GET).get("page", 1))
+        for ref in device_page:
+            spec = file_spec(ref, ref, "reference", "canonical", include_hash=False)
+            preview = (_file_url(ref, "reference", ref.id, "canonical", "view") + "?raw=1"
+                       if availability(spec) == "Present · unchecked" else "")
+            devices.append({"reference": ref, "preview": preview, "url": folder_url(project.id, ref.id)})
+    base = reverse("webapp:history")
+    params = {"project": str(project.id), "open": "1"} if project else {}
     return render(request, "webapp/inspection_history.html", {
         "active_page": "history", "projects": projects_for(request, "review").order_by("name", "id"),
         "project": project, "reference": reference, "references": refs,
+        "device_page": device_page, "devices": devices,
+        "previous": base + "?" + urlencode({**params, "page": device_page.previous_page_number()}) if device_page and device_page.has_previous() else "",
+        "next": base + "?" + urlencode({**params, "page": device_page.next_page_number()}) if device_page and device_page.has_next() else "",
     })
 
 
@@ -121,12 +140,57 @@ def _browser_context(request, ref, folder=None):
 @require_GET
 def history_directory(request, project_id, reference_id):
     ref = _reference(project_id, reference_id)
+    attempt_context = _device_attempts(ref, request)
+    if request.GET.get("fragment") == "1":
+        return render(request, "webapp/_history_attempts.html", attempt_context)
     inspections = Inspection.objects.filter(golden_reference=ref).count()
     comparisons = ComparisonResult.objects.filter(golden_reference=ref, inspection__golden_reference=ref).count()
     folders = [{"name": f.title(), "count": count, "url": folder_url(project_id, reference_id, f)}
                for f, count in zip(FOLDERS, (3 * (inspections + 1), inspections + 1, comparisons))]
-    return render(request, "webapp/history_directory.html", {**_browser_context(request, ref), "folders": folders,
-                                                                "inspection_count": inspections})
+    return render(request, "webapp/history_directory.html", {**_browser_context(request, ref), **attempt_context,
+                                                               "folders": folders, "inspection_count": inspections})
+
+
+def _device_attempts(ref, request):
+    query = Inspection.objects.filter(golden_reference=ref).only(
+        "id", "panel_id", "attempt_number", "associate_name", "submitted_at", "comparison_status", "panel_batch_id"
+    ).order_by("-submitted_at", "-id")
+    number = request.GET.get("attempt_page", 1)
+    page = Paginator(query, PAGE_SIZE).get_page(number)
+    records = list(page.object_list)
+    _, invalid = _current_headers(Inspection.objects.filter(id__in=[r.id for r in records]))
+    invalid = set(invalid)
+    base = folder_url(ref.project_id, ref.id)
+    rows = [{"inspection": r, "status": "ERROR" if r.id in invalid else r.comparison_status,
+             "report": reverse("webapp:inspection_review", args=[r.id]) + "?history=1&device_history=1",
+             "evidence": reverse("webapp:history_attempt", args=[ref.project_id, ref.id, r.id])} for r in records]
+    def page_url(n):
+        return base + "?" + urlencode({"attempt_page": n})
+    return {"attempt_rows": rows, "attempt_page": page, "reference": ref,
+            "attempt_previous": page_url(page.previous_page_number()) if page.has_previous() else "",
+            "attempt_next": page_url(page.next_page_number()) if page.has_next() else ""}
+
+
+@require_GET
+def history_attempt(request, project_id, reference_id, inspection_id):
+    ref = _reference(project_id, reference_id)
+    inspection = get_object_or_404(Inspection, pk=inspection_id, golden_reference=ref)
+    images = [_entry(ref, inspection, "inspection", role, {}) for role in IMAGE_ROLES]
+    metadata = _entry(ref, inspection, "inspection", "metadata", {})
+    revisions = ComparisonResult.objects.filter(inspection=inspection, golden_reference=ref).select_related("inspection").only(
+        "id", "revision", "status", "created_at", "result_path", "result_sha256",
+        "inspection__id", "inspection__golden_reference_id"
+    ).order_by("-revision")
+    revision_rows = []
+    for record in revisions:
+        url = _file_url(ref, "comparison", record.id, "json", "view")
+        present = availability(file_spec(ref, record, "comparison", "json")) == "Present · unchecked"
+        revision_rows.append({"record": record,
+            "report": reverse("webapp:inspection_review", args=[inspection.id]) +
+                      "?" + urlencode({"history": "1", "device_history": "1", "revision": str(record.id)}),
+            "json": url if present else "", "database_json": url + "?database=1"})
+    return render(request, "webapp/history_attempt.html", {**_browser_context(request, ref), "inspection": inspection,
+        "images": images, "metadata": metadata, "revisions": revision_rows})
 
 
 @require_GET

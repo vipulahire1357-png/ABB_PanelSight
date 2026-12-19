@@ -46,9 +46,11 @@ POLICIES = {
     "inspection_correct": ("inspect", "inspection_draft"), "inspection_reanalyse": ("inspect", "inspection_draft"),
     "inspection_discard": ("inspect", "inspection_draft"), "inspection_submit": ("inspect", "inspection_draft"),
     "inspection_draft_image": ("inspect", "inspection_draft"), "inspection_results": ("review", None),
+    "result_options": ("review", None),
     "inspection_review": ("review", "inspection"), "inspection_review_image": ("review", "inspection"),
     "inspection_retry": ("review", "inspection"), "history": ("review", "query"),
     "history_references": ("review", "project"), "history_directory": ("review", "project"),
+    "history_attempt": ("review", "project"),
     "history_folder": ("review", "project"), "history_file": ("review", "project"),
     "panel_references": ("inspect", "project"), "panel_prepare": ("inspect", "post"),
     "panel_remove": ("inspect", "inspection_draft"), "panel_start": ("inspect", "project"),
@@ -115,7 +117,8 @@ class AccessMiddleware:
             project_id = query.filter(pk=kwargs["draft_id"], created_by=request.user).values_list("project_id", flat=True).first()
         if not project_id or not projects_for(request, action).filter(pk=project_id).exists():
             if match.url_name in {"inspection_review", "inspection_review_image"} and project_id:
-                own = Inspection.objects.filter(pk=kwargs["inspection_id"], panel_batch__created_by=request.user).exists()
+                own = Inspection.objects.filter(pk=kwargs["inspection_id"]).filter(
+                    Q(panel_batch__created_by=request.user) | Q(panel_batch__isnull=True, submitted_by=request.user)).exists()
                 if own and projects_for(request, "inspect").filter(pk=project_id).exists():
                     return None
             raise Http404

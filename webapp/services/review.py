@@ -44,6 +44,27 @@ class ReviewFilters(forms.Form):
             self.fields["reference"].queryset = GoldenReference.objects.filter(project=project).order_by("device_class", "id")
 
 
+class PanelReviewFilters(forms.Form):
+    """Choices are limited to inspections visible to the requesting user."""
+    project = forms.ModelChoiceField(queryset=active_projects().none(), empty_label="Select project")
+    panel = forms.ChoiceField(choices=(), label="Panel ID")
+    reference = forms.ModelChoiceField(queryset=GoldenReference.objects.none(), required=False,
+                                       empty_label="All device names")
+
+    def __init__(self, *args, projects, project=None, panel="", inspections=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["project"].queryset = projects.order_by("name", "id")
+        self.fields["reference"].label_from_instance = lambda ref: ref.registered_name
+        panels = []
+        if project and inspections is not None:
+            panels = list(inspections.order_by("panel_id").values_list("panel_id", flat=True).distinct())
+            if panel in panels:
+                self.fields["reference"].queryset = GoldenReference.objects.filter(
+                    project=project, id__in=inspections.filter(panel_id=panel).values("golden_reference_id")
+                ).order_by("device_class", "id")
+        self.fields["panel"].choices = [("", "Select panel"), *((p, p) for p in panels)]
+
+
 def _digest(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
@@ -189,22 +210,32 @@ def _current_headers(query):
     return headers, invalid
 
 
-@measured("results_listing")
-def result_listing(project, reference=None, panel="", status="", attempts="latest", *, panel_owner=None):
+def inspection_scope(project, owner=None):
+    from django.db.models import Q
     if not project:
-        return Inspection.objects.none(), {"total": 0, "failed": 0, "attention": 0, "passed": 0}, {}
+        return Inspection.objects.none()
     query = Inspection.objects.filter(golden_reference__project=project)
-    if panel_owner is not None:
-        query = query.filter(panel_batch__created_by=panel_owner)
+    if owner is not None:
+        query = query.filter(Q(panel_batch__created_by=owner) | Q(panel_batch__isnull=True, submitted_by=owner))
+    return query
+
+
+@measured("results_listing")
+def result_listing(project, reference=None, panel="", status="", attempts="latest", *, panel_owner=None, exact_panel=False):
+    query = inspection_scope(project, panel_owner)
+    if not project:
+        return query, {"total": 0, "failed": 0, "attention": 0, "passed": 0}, {}
     if reference:
         query = query.filter(golden_reference=reference)
     if panel:
-        query = query.filter(panel_id__icontains=panel)
+        query = query.filter(**({"panel_id": panel} if exact_panel else {"panel_id__icontains": panel}))
     if attempts != "all":
         newer = Inspection.objects.filter(golden_reference_id=OuterRef("golden_reference_id"),
                                           panel_id=OuterRef("panel_id"), attempt_number__gt=OuterRef("attempt_number"))
         if panel_owner is not None:
-            newer = newer.filter(panel_batch__created_by=panel_owner)
+            from django.db.models import Q
+            newer = newer.filter(Q(panel_batch__created_by=panel_owner) |
+                                 Q(panel_batch__isnull=True, submitted_by=panel_owner))
         query = query.annotate(has_newer=Exists(newer)).filter(has_newer=False)
     # Pending rows have no report to verify. Preserve checks for inconsistent pointers.
     headers, invalid = _current_headers(query.exclude(current_comparison_id__isnull=True, comparison_status=PENDING))
@@ -219,7 +250,7 @@ def result_listing(project, reference=None, panel="", status="", attempts="lates
     priority = Case(When(effective_status="FAIL", then=Value(0)), When(effective_status="REVIEW", then=Value(1)),
                     When(effective_status__in=("ERROR", PENDING), then=Value(2)), default=Value(3),
                     output_field=IntegerField())
-    query = query.annotate(priority=priority).select_related("golden_reference__project").defer(
+    query = query.annotate(priority=priority).select_related("golden_reference__project", "panel_batch").defer(
         "metadata", "original_perception", "perception", "corrections", "crop_box",
         "golden_reference__metadata", "golden_reference__original_metadata",
         "golden_reference__corrections", "golden_reference__crop_box"

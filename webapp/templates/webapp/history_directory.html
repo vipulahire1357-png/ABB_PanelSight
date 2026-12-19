@@ -8,6 +8,10 @@
 {% include "webapp/_history_controls.html" %}
 <div data-history-content>
   {% include "webapp/_history_breadcrumb.html" %}
+  <section class="panel"><div class="section-heading"><div class="section-index">01</div><div><h2>Panel inspections</h2>
+    <p>{{ reference.registered_name }} · Physical attempts across panels.</p></div></div>
+    {% include "webapp/_history_attempts.html" %}
+  </section>
   <section class="panel"><div class="section-heading"><div class="section-index">01</div><div><h2>Evidence folders</h2>
     <p>Registered files for this exact Golden Reference.</p></div></div>
     <div class="history-folders">

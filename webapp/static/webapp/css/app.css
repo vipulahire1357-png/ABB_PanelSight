@@ -142,6 +142,17 @@ button:focus-visible,a:focus-visible,svg:focus-visible,input:focus-visible,selec
 .history-file-table{min-width:760px}.history-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;font-weight:650}
 .history-attempt{font-size:12px;font-weight:700;color:#58636d;margin:10px 0 4px}.history-revision{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:4px;margin-bottom:6px;flex-wrap:wrap}
 .history-revision small{display:block}.history-filename{overflow-wrap:anywhere}.history-image-scroll{overflow:auto;background:#e9ecee;max-height:65vh;text-align:center}
+.panel-result-filters{grid-template-columns:repeat(3,minmax(120px,1fr)) auto}
+.panel-result-filters .filter-note,.panel-result-filters .filter-errors{grid-column:1/-1}
+.panel-result-filters .filter-note:empty{display:none}
+.history-device{border:1px solid var(--line);border-radius:5px;padding:12px;margin:8px 0;background:#fafbfc}
+.history-device-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.history-device-heading img{width:64px;height:44px;object-fit:contain;background:#eef0f2;border:1px solid var(--line)}
+.history-device-heading>div{flex:1}.history-device-heading small{display:block;color:var(--muted);margin-top:3px}
+.history-device summary{cursor:pointer;display:inline-flex;list-style:none}
+.history-device summary::-webkit-details-marker{display:none}
+@media(max-width:850px){.panel-result-filters{grid-template-columns:repeat(2,minmax(120px,1fr))}}
+@media(max-width:620px){.panel-result-filters{grid-template-columns:1fr}}
 .history-image-scroll img{display:block;width:100%;height:auto;max-width:none;margin:auto}.history-image-viewer .viewer-controls{border:1px solid var(--line)}
 .history-json-section{border:1px solid var(--line);border-radius:4px;margin-top:10px;padding:10px 12px}.history-json-section summary{font-size:12px;font-weight:700;cursor:pointer}
 .history-json-section pre{overflow:auto;max-height:55vh;white-space:pre;font:12px/1.5 Consolas,monospace;background:#f5f6f7;padding:12px;color:#303b44}

@@ -8,8 +8,8 @@
       </select>
     </label>
     <label>Device name
-      <select name="reference" required data-history-reference>
-        <option value="">Select device name</option>
+      <select name="reference" data-history-reference>
+        <option value="">All registered devices</option>
         {% for item in references %}<option value="{{ item.id }}" {% if reference.id == item.id %}selected{% endif %}>{{ item.registered_name }}</option>{% endfor %}
       </select>
     </label>

@@ -40,7 +40,7 @@ class InspectionReviewTests(TestCase):
         self.detail_url = reverse("webapp:inspection_review", args=[self.inspection.id])
 
     def filters(self, **kwargs):
-        return {"project": str(self.project.id), "reference": str(self.reference.id), "attempts": "latest", **kwargs}
+        return {"project": str(self.project.id), "panel": "0007-A", "reference": str(self.reference.id), **kwargs}
 
     def test_pending_and_pass_are_reviewable_without_ai(self):
         with patch("webapp.services.inspections.run_inspection", side_effect=AssertionError("AI called")), \
@@ -133,13 +133,14 @@ class InspectionReviewTests(TestCase):
 
     def test_filters_preserve_panel_text_and_navigation(self):
         compare_inspection(self.inspection.id)
-        response = self.client.get(self.list_url, self.filters(panel="0007-A", status="PASS", attempts="all"))
-        self.assertEqual(response.context["summary"], {"total": 1, "failed": 0, "attention": 0, "passed": 1})
-        detail = self.client.get(self.detail_url, self.filters(panel="0007-A", status="PASS", attempts="all"))
+        response = self.client.get(self.list_url, self.filters())
+        self.assertEqual([r["status"] for r in response.context["rows"]], ["PASS"])
+        self.assertNotContains(response, 'aria-label="Filtered inspection summary"')
+        detail = self.client.get(self.detail_url, self.filters())
         self.assertIn("panel=0007-A", detail.context["back_query"])
-        self.assertIn("attempts=all", detail.context["back_query"])
-        self.assertIn("status=PASS", detail.context["back_query"])
-        self.assertEqual(self.client.get(self.list_url, self.filters(panel="0007-B")).context["summary"]["total"], 0)
+        self.assertNotIn("attempts=", detail.context["back_query"])
+        self.assertNotIn("status=", detail.context["back_query"])
+        self.assertEqual(self.client.get(self.list_url, self.filters(panel="0007-B")).status_code, 400)
 
     def test_localization_uses_stored_roles_and_preserves_swap_links(self):
         case = syn.make_case(insp_spec=syn.Spec(upper=["-BAR1-L2", "-BAR1-L1", "-BAR1-L3", "-BAR1-L4"],
@@ -179,25 +180,25 @@ class InspectionReviewTests(TestCase):
         compare_inspection(self.inspection.id)
         fail = self._create_inspection(
             syn.make_case(insp_spec=syn.Spec(upper=["-X", "-Y", "-Z", "-W"], lower=["-1", "-2", "-3"])),
-            self.reference, panel_id="FAIL")
+            self.reference, attempt=2, panel_id="0007-A")
         review = self._create_inspection(
             syn.make_case(insp_spec=syn.Spec(upper=["-BAR1-L1", None, "-BAR1-L3", "-BAR1-L4"],
                                              lower=["-BAR1-11", "-BAR1-12", "-BAR1-13"])),
-            self.reference, panel_id="REVIEW")
-        error = self._create_inspection(self.case, self.reference, panel_id="ERROR")
-        pending = self._create_inspection(self.case, self.reference, panel_id="PENDING")
+            self.reference, attempt=3, panel_id="0007-A")
+        error = self._create_inspection(self.case, self.reference, attempt=4, panel_id="0007-A")
+        pending = self._create_inspection(self.case, self.reference, attempt=5, panel_id="0007-A")
         compare_inspection(fail.id)
         compare_inspection(review.id)
         Inspection.objects.filter(pk=error.id).update(comparison_status="ERROR")
         response = self.client.get(self.list_url, self.filters())
-        self.assertEqual(response.context["summary"], {"total": 5, "failed": 1, "attention": 3, "passed": 1})
+        self.assertEqual(response.context["page"].paginator.count, 5)
         statuses = [row["status"] for row in response.context["rows"]]
         self.assertEqual(statuses[0:2], ["FAIL", "REVIEW"])
         self.assertCountEqual(statuses[2:4], ["ERROR", "PENDING_COMPARISON"])
         self.assertEqual(statuses[-1], "PASS")
-        filtered = self.client.get(self.list_url, self.filters(status="REVIEW"))
-        self.assertEqual(filtered.context["summary"]["total"], 1)
-        self.assertEqual(filtered.context["rows"][0]["inspection"].id, review.id)
+        filtered, summary, _ = result_listing(self.project, self.reference, status="REVIEW", attempts="all")
+        self.assertEqual(summary["total"], 1)
+        self.assertEqual(filtered.first().id, review.id)
         detail = self.client.get(reverse("webapp:inspection_review", args=[review.id]))
         self.assertContains(detail, "box-review")
         self.assertContains(detail, "projected-box")
@@ -208,10 +209,10 @@ class InspectionReviewTests(TestCase):
     def test_global_order_precedes_pagination_without_loading_images_or_n_plus_one(self):
         now = timezone.now()
         for n in range(26):
-            self._create_inspection(self.case, self.reference, panel_id=f"PAGE-{n:03d}")
+            self._create_inspection(self.case, self.reference, attempt=n + 2, panel_id="0007-A")
         fail = self._create_inspection(
             syn.make_case(insp_spec=syn.Spec(upper=["-X", "-Y", "-Z", "-W"], lower=["-1", "-2", "-3"])),
-            self.reference, panel_id="FAIL-OLD")
+            self.reference, attempt=28, panel_id="0007-A")
         compare_inspection(fail.id)
         Inspection.objects.filter(pk=fail.id).update(submitted_at=now - timedelta(days=2))
         with patch("webapp.review_views.review_images", side_effect=AssertionError("loaded images")), \
@@ -222,10 +223,10 @@ class InspectionReviewTests(TestCase):
         self.assertLess(len(queries), 20)
         second = self.client.get(self.list_url, self.filters(page="2"))
         self.assertEqual(len(second.context["rows"]), 3)
-        self.assertEqual(second.context["summary"]["total"], 28)
+        self.assertEqual(second.context["page"].paginator.count, 28)
 
     def test_status_order_uses_timestamp_within_priority(self):
-        newer = self._create_inspection(self.case, self.reference, panel_id="NEW")
+        newer = self._create_inspection(self.case, self.reference, attempt=2, panel_id="0007-A")
         now = timezone.now()
         Inspection.objects.filter(pk=self.inspection.id).update(submitted_at=now - timedelta(days=1))
         Inspection.objects.filter(pk=newer.id).update(submitted_at=now)
@@ -235,11 +236,11 @@ class InspectionReviewTests(TestCase):
     def test_no_projects_and_no_references_have_empty_states(self):
         empty = Project.objects.create(name="Empty")
         response = self.client.get(self.list_url, {"project": str(empty.id)})
-        self.assertContains(response, "No matching inspections")
+        self.assertContains(response, "Select a project and panel")
         self.project.is_archived = empty.is_archived = True
         self.project.save(update_fields=["is_archived"])
         empty.save(update_fields=["is_archived"])
-        self.assertContains(self.client.get(self.list_url), "Create or select an active project")
+        self.assertContains(self.client.get(self.list_url), "Select a project and panel")
 
     def test_invalid_comparison_file_path_never_serves_or_changes_evidence(self):
         compare_inspection(self.inspection.id)
@@ -252,12 +253,10 @@ class InspectionReviewTests(TestCase):
     def test_status_mismatch_is_error_and_cannot_be_filtered_as_pass(self):
         compare_inspection(self.inspection.id)
         Inspection.objects.filter(pk=self.inspection.id).update(comparison_status="FAIL")
-        passed = self.client.get(self.list_url, self.filters(status="PASS"))
-        failed = self.client.get(self.list_url, self.filters(status="FAIL"))
-        errors = self.client.get(self.list_url, self.filters(status="ERROR"))
-        self.assertEqual(passed.context["summary"]["total"], 0)
-        self.assertEqual(failed.context["summary"]["total"], 0)
-        self.assertEqual(errors.context["summary"]["total"], 1)
+        for status, count in (("PASS", 0), ("FAIL", 0), ("ERROR", 1)):
+            _, summary, _ = result_listing(self.project, self.reference, status=status, attempts="all")
+            self.assertEqual(summary["total"], count)
+        self.assertEqual(self.client.get(self.list_url, self.filters()).context["rows"][0]["status"], "ERROR")
         self.assertContains(self.client.get(self.detail_url), "unavailable or inconsistent")
 
     def test_latest_is_scoped_to_project_and_exact_reference(self):
@@ -315,7 +314,41 @@ class InspectionReviewTests(TestCase):
         inspection.refresh_from_db()
         ComparisonResult.objects.filter(pk=inspection.current_comparison_id).update(inspection_evidence_sha256="invalid")
         self.assertContains(self.client.get(url), "unavailable or inconsistent")
-        self.assertContains(self.client.get(self.list_url, self.filters(status="ERROR")), "Report unavailable")
+        self.assertContains(self.client.get(self.list_url, self.filters(panel="OCR")), "Report unavailable")
+
+    def test_panel_options_are_exact_scoped_and_include_all_physical_attempts(self):
+        other_ref = self._create_reference(self.case, "Other device")
+        other = self._create_inspection(self.case, other_ref, panel_id="OTHER-PANEL")
+        again = self._create_inspection(self.case, self.reference, attempt=2, panel_id="0007-A")
+        options = reverse("webapp:result_options", args=[self.project.id])
+        self.assertEqual(self.client.get(options).json()["panels"], ["0007-A", "OTHER-PANEL"])
+        refs = self.client.get(options, {"panel": "0007-A"}).json()["references"]
+        self.assertEqual([r["id"] for r in refs], [str(self.reference.id)])
+        self.assertEqual(self.client.get(self.list_url, self.filters(reference=str(other_ref.id))).status_code, 400)
+        self.assertEqual(self.client.get(self.list_url, self.filters(panel="0007")).status_code, 400)
+        response = self.client.get(self.list_url, {"project": self.project.id, "panel": "0007-A"})
+        self.assertEqual({r["inspection"].id for r in response.context["rows"]}, {self.inspection.id, again.id})
+        self.assertNotContains(response, "Comparison status</label>")
+        self.assertNotContains(response, "Attempt view</label>")
+        self.assertNotContains(response, "Filtered inspection summary")
+        self.assertNotIn(other.id, {r["inspection"].id for r in response.context["rows"]})
+
+    @override_settings(PANELSIGHT_REQUIRE_AUTH=True)
+    def test_associate_options_and_legacy_reports_are_ownership_scoped(self):
+        from django.contrib.auth import get_user_model
+        from webapp.models import ProjectAccess
+        user = get_user_model().objects.create_user(username="owner")
+        stranger = get_user_model().objects.create_user(username="other")
+        ProjectAccess.objects.create(project=self.project, user=user, role=ProjectAccess.Role.ASSOCIATE)
+        Inspection.objects.filter(pk=self.inspection.id).update(submitted_by=user)
+        other = self._create_inspection(self.case, self.reference, panel_id="PRIVATE")
+        Inspection.objects.filter(pk=other.id).update(submitted_by=stranger)
+        self.client.force_login(user)
+        options = self.client.get(reverse("webapp:result_options", args=[self.project.id])).json()
+        self.assertEqual(options["panels"], ["0007-A"])
+        self.assertEqual(self.client.get(self.list_url, self.filters(panel="PRIVATE")).status_code, 400)
+        self.assertEqual(self.client.get(self.detail_url).status_code, 200)
+        self.assertEqual(self.client.get(reverse("webapp:inspection_review", args=[other.id])).status_code, 404)
 
     def test_sidebar_and_historical_revision_are_read_only(self):
         first = compare_inspection(self.inspection.id)
