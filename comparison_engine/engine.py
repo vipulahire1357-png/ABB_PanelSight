@@ -26,7 +26,7 @@ from .config import ComparisonConfig
 from .corrections import AuditReport, ObservationAudit, audit
 from .exceptions import EvidenceError
 from .geometry import Frame, box_problem, inside_fraction, iou, clip_box
-from .input_validation import Evidence, canonical_json_sha256, load_evidence, load_metadata
+from .input_validation import Evidence, canonical_json_sha256, load_evidence, load_metadata, use_registered_device_name
 from .labels import compare_device_names, labels_equal, ocr_confusable
 from .localization import build_items
 from .matching import Element, align_row, nearest, row_scale
@@ -92,7 +92,8 @@ class ComparisonEngine:
     # ------------------------------------------------------------------------------------
     def compare(self, golden_reference: Any, inspection: Any, reference_image: Any = None,
                 inspection_image: Any = None, options: ComparisonOptions | None = None, *,
-                reference_metadata_sha256: str | None = None) -> ComparisonResult:
+                reference_metadata_sha256: str | None = None,
+                registered_device_name: str | None = None) -> ComparisonResult:
         """Compare one inspection against its exact Golden Reference. Never raises for bad evidence."""
         options = options or ComparisonOptions()
         t0 = time.perf_counter()
@@ -101,6 +102,8 @@ class ComparisonEngine:
                                      reference_metadata_sha256=reference_metadata_sha256,
                                      verify_reference_digest=options.verify_reference_digest,
                                      array_color_space=options.array_color_space)
+            if registered_device_name is not None:
+                use_registered_device_name(evidence, registered_device_name)
         except EvidenceError as exc:
             return self._error(exc.code, exc.message, golden_reference, inspection, options, t0, exc.details)
         try:

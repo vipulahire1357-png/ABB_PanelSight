@@ -12,10 +12,10 @@ def apply_inspection_label_edits(draft, edits: dict, expected_revision: int, ass
     if expected_revision != draft.revision:
         raise ValueError("This inspection draft changed. Reload it before editing.")
     result = PerceptionResult.model_validate(draft.perception)
-    allowed = {"DEVICE": (result.device, "name") if result.device is not None else (None, None)}
+    allowed = {}
     if result.device_id is not None:
         allowed[result.device_id.obs_id] = (result.device_id, "text")
-    for observation in [*result.upper, *result.lower]:
+    for observation in [*result.upper, *result.lower, *result.unassigned]:
         allowed[observation.obs_id] = (observation, "text")
     if not isinstance(edits, dict):
         raise ValueError("Corrections must be an object keyed by observation ID.")
@@ -32,11 +32,11 @@ def apply_inspection_label_edits(draft, edits: dict, expected_revision: int, ass
         old = getattr(target, field)
         if old == field_value:
             continue
-        ai_value = (draft.original_perception.get("device", {}).get("name") if obs_id == "DEVICE" else
-                    (draft.original_perception.get("device_id", {}).get("text") if obs_id == "DEVICE_ID" else
+        ai_value = (draft.original_perception.get("device_id", {}).get("text") if obs_id == "DEVICE_ID" else
                      next((item.get("text") for item in
-                           draft.original_perception.get("upper", []) + draft.original_perception.get("lower", [])
-                           if item.get("obs_id") == obs_id), None)))
+                           draft.original_perception.get("upper", []) + draft.original_perception.get("lower", []) +
+                           draft.original_perception.get("unassigned", [])
+                           if item.get("obs_id") == obs_id), None))
         corrections.append({
             "obs_id": obs_id, "field": field, "original_ai_value": ai_value,
             "previous_reviewed_value": old, "new_reviewed_value": field_value,

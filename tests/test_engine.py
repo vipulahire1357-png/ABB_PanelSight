@@ -19,7 +19,7 @@ def test_full_pipeline_complete(settings, synthetic_png):
     res = InspectionEngine(settings, client=client).inspect_sync(synthetic_png)
     p = res.perception
     assert p.status == ProcessingStatus.COMPLETE, p.issues
-    assert p.device.name == "VMR" and p.device_id.text == "BAR1"
+    assert p.device.name is None and p.device_id.text == "BAR1"
     assert [o.text for o in p.upper] == list(SYN_UPPER) and [o.text for o in p.lower] == list(SYN_LOWER)
     assert [o.box_px for o in p.upper] == list(SYN_UPPER.values())
     assert p.image.original_width == 900 and p.image.sent_width == 900 and len(p.image.sha256) == 64
@@ -30,6 +30,12 @@ def test_full_pipeline_complete(settings, synthetic_png):
     # exactly one request with exactly one image and no golden reference
     assert len(client.calls) == 1 and len(client.calls[0]["images"]) == 1
     assert client.calls[0]["images"][0].mime_type == "image/jpeg"
+
+
+def test_device_name_comes_from_operator(settings, synthetic_png):
+    result = InspectionEngine(settings, client=FakeClient(primary=synthetic_response())).inspect_sync(
+        synthetic_png, InspectionOptions(device_name="Fuse"))
+    assert result.perception.device.name == "Fuse"
 
 
 def test_resized_image_coordinates_map_to_original():

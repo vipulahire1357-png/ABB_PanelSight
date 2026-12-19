@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-PROMPT_VERSION = "extract.v1"
+PROMPT_VERSION = "extract.v2"
 VERIFY_PROMPT_VERSION = "verify.v1"
 
 SYSTEM_PROMPT = (
@@ -15,7 +15,7 @@ SYSTEM_PROMPT = (
 )
 
 EXTRACT_PROMPT = (
-    "Identify the target electrical device, its device ID label, and all physical ferrules "
+    "Locate the target electrical device and its device ID label, and all physical ferrules "
     "connected above it (upper) and below it (lower). Read IDs exactly as visible, keeping case, "
     "hyphens, prefixes and suffixes. Use null for unreadable text. Never infer characters, labels "
     "or hidden objects. The device ID label is not manufacturer branding; printed terminal markings "
@@ -24,7 +24,7 @@ EXTRACT_PROMPT = (
     "status: ok|unreadable|ambiguous|occluded. rows: present|empty|not_visible|partial. "
     "devices: count of distinct devices visible. issues: short codes for ambiguity or "
     "incomplete visibility. If no device is visible, device is null.\n"
-    'JSON: {"device":{"name":str|null,"id":str|null,"box":[4]|null,"id_box":[4]|null,"status":s}|null,'
+    'JSON: {"device":{"id":str|null,"box":[4]|null,"id_box":[4]|null,"status":s}|null,'
     '"upper":[{"id":str|null,"box":[4],"status":s}],"lower":[...],"unassigned":[...],'
     '"rows":{"upper":r,"lower":r},"devices":int,"issues":[str]}'
 )
@@ -60,8 +60,8 @@ def extraction_json_schema() -> dict[str, Any]:
                 "anyOf": [
                     {
                         "type": "object",
-                        "properties": {"name": _TEXT, "id": _TEXT, "box": _BOX, "id_box": _BOX, "status": _STATUS},
-                        "required": ["name", "id", "box", "id_box", "status"],
+                        "properties": {"id": _TEXT, "box": _BOX, "id_box": _BOX, "status": _STATUS},
+                        "required": ["id", "box", "id_box", "status"],
                         "additionalProperties": False,
                     },
                     {"type": "null"},

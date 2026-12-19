@@ -9,10 +9,10 @@
 </section>
 <section class="panel review-filters">
   <div class="section-heading"><div class="section-index">01</div><div><h2>Filter inspections</h2>
-    <p>Select an active project and a registered device class.</p></div></div>
+    <p>Select an active project and a registered device name.</p></div></div>
   <form method="get" class="review-filter-grid" data-review-filters>
     <label>Project {{ form.project }}</label>
-    <label>Device class {{ form.reference }}</label>
+    <label>Device name {{ form.reference }}</label>
     <label>Panel ID search {{ form.panel }}</label>
     <label>Comparison status {{ form.status }}</label>
     <label>Attempt view {{ form.attempts }}</label>
@@ -28,7 +28,7 @@
   <div class="summary-cell pass"><span>Passed</span><strong>{{ summary.passed }}</strong></div>
 </section>
 <p class="review-caption">
-  {% if selected_reference %}Summary for {{ selected_reference.device_class }}.{% else %}Counts are device inspections across classes.{% endif %}
+  {% if selected_reference %}Summary for {{ selected_reference.registered_name }}.{% else %}Counts are device inspections across device names.{% endif %}
   {% if form.cleaned_data.attempts == 'all' %} All physical attempts are included.{% else %} Latest physical attempt per panel and reference.{% endif %}
   Attention includes review, error and pending states. Statuses reflect stored comparisons. Evidence is verified when a report is opened. Device results do not establish whole-panel acceptance.
 </p>
@@ -38,10 +38,10 @@
   {% if rows %}
   <div class="review-table-scroll">
     <table class="review-table">
-      <thead><tr><th>Panel ID</th><th>Device class</th><th>Device ID</th><th>Associate</th><th>Attempt</th><th>Submitted</th><th>Defects</th><th>Attention</th><th>Status</th><th>Action</th></tr></thead>
+      <thead><tr><th>Panel ID</th><th>Device name</th><th>Device ID</th><th>Inspector</th><th>Attempt</th><th>Submitted</th><th>Defects</th><th>Attention</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>{% for row in rows %}
         <tr class="result-row-{{ row.tone }}">
-          <td><strong>{{ row.inspection.panel_id }}</strong></td><td>{{ row.inspection.golden_reference.device_class }}</td>
+          <td><strong>{{ row.inspection.panel_id }}</strong></td><td>{{ row.inspection.golden_reference.registered_name }}</td>
           <td>{{ row.inspection.device_id|default:"Unavailable" }}</td><td>{{ row.inspection.associate_name }}</td>
           <td>{{ row.inspection.attempt_number }}</td><td>{{ row.inspection.submitted_at|date:"Y-m-d H:i" }}</td>
           <td>{% if row.header %}{{ row.header.defects }}{% else %}—{% endif %}</td>
@@ -49,7 +49,7 @@
           <td><span class="review-badge tone-{{ row.tone }}">{{ row.label }}</span>
             {% if row.invalid %}<small class="status-note">Report unavailable</small>{% endif %}
             {% if row.claim %}<small class="status-note">Comparison running</small>{% endif %}</td>
-          <td><a class="button secondary small" href="{{ row.url }}" aria-label="Review {{ row.inspection.panel_id }}, {{ row.inspection.golden_reference.device_class }}, attempt {{ row.inspection.attempt_number }}">Review</a></td>
+          <td><a class="button secondary small" href="{{ row.url }}" aria-label="Review {{ row.inspection.panel_id }}, {{ row.inspection.golden_reference.registered_name }}, attempt {{ row.inspection.attempt_number }}">Review</a></td>
         </tr>
       {% endfor %}</tbody>
     </table>
@@ -61,7 +61,7 @@
   </div>
   {% else %}
   <div class="empty-state"><b>No matching inspections</b>
-    <span>{% if not selected_project %}Create or select an active project first.{% else %}No submitted inspections match these filters. Check the device class and search settings.{% endif %}</span></div>
+    <span>{% if not selected_project %}Create or select an active project first.{% else %}No submitted inspections match these filters. Check the device name and search settings.{% endif %}</span></div>
   {% endif %}
 </section>
 {% endif %}

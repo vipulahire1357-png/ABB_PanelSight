@@ -5,7 +5,7 @@
     const project = filters.querySelector('[name="project"]');
     const reference = filters.querySelector('[name="reference"]');
     project.addEventListener('change', () => {
-      reference.replaceChildren(new Option('All device classes', ''));
+      reference.replaceChildren(new Option('All device names', ''));
       filters.requestSubmit();
     });
     for (const name of ['reference', 'status', 'attempts']) {

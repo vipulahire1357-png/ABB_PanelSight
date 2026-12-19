@@ -247,12 +247,11 @@ def build_extraction(data: dict[str, Any], width: int, height: int, settings: Se
             ProviderDevice.model_validate(dev_raw)
         except ValidationError:
             dflags.append("schema_violation")
-        name, nflags = clean_text(dev_raw.get("name"))
         status, sflags = clean_status(dev_raw.get("status"))
         box_yx, bflags = validate_ai_box(dev_raw.get("box"), tol)
-        dflags += [f for f in nflags if f != "id_placeholder"] + sflags + bflags
+        dflags += sflags + bflags
         ex.device = DeviceRecord(
-            name=name,
+            name=None,
             status=status,
             box_px=ai_to_pixels(box_yx, width, height) if box_yx else None,
             box_ai=[round(v, 3) for v in box_yx] if box_yx else None,
@@ -345,8 +344,6 @@ def assess(result: PerceptionResult, settings: Settings) -> None:
         codes = [(f, flag_severity(f)) for f in dev.extraction_flags]
         if dev.status != "ok":
             codes.append((f"observation_{dev.status}", "review"))
-        if dev.name is None:
-            codes.append(("device_name_unreadable", "review"))
         dev.issues = list(dict.fromkeys(c for c, _ in codes))
         dev.needs_review = any(s == "review" for _, s in codes)
         for c, s in dict.fromkeys(codes):

@@ -31,14 +31,14 @@ _headers_lock = Lock()
 
 class ReviewFilters(forms.Form):
     project = forms.ModelChoiceField(queryset=active_projects().none(), required=False, empty_label="Select project")
-    reference = forms.ModelChoiceField(queryset=GoldenReference.objects.none(), required=False, empty_label="All device classes")
+    reference = forms.ModelChoiceField(queryset=GoldenReference.objects.none(), required=False, empty_label="All device names")
     panel = forms.CharField(required=False, max_length=120, strip=False)
     status = forms.ChoiceField(required=False, choices=[("", "All statuses"), *((s, s.replace("_", " ").title()) for s in STATUSES)])
     attempts = forms.ChoiceField(required=False, choices=[("latest", "Latest attempts"), ("all", "All attempts")])
 
     def __init__(self, data=None, *, project=None, projects=None):
         super().__init__(data)
-        self.fields["reference"].label_from_instance = lambda reference: reference.device_class
+        self.fields["reference"].label_from_instance = lambda reference: reference.registered_name
         self.fields["project"].queryset = (projects if projects is not None else active_projects()).order_by("name", "id")
         if project:
             self.fields["reference"].queryset = GoldenReference.objects.filter(project=project).order_by("device_class", "id")
@@ -190,10 +190,12 @@ def _current_headers(query):
 
 
 @measured("results_listing")
-def result_listing(project, reference=None, panel="", status="", attempts="latest"):
+def result_listing(project, reference=None, panel="", status="", attempts="latest", *, panel_owner=None):
     if not project:
         return Inspection.objects.none(), {"total": 0, "failed": 0, "attention": 0, "passed": 0}, {}
     query = Inspection.objects.filter(golden_reference__project=project)
+    if panel_owner is not None:
+        query = query.filter(panel_batch__created_by=panel_owner)
     if reference:
         query = query.filter(golden_reference=reference)
     if panel:
@@ -201,6 +203,8 @@ def result_listing(project, reference=None, panel="", status="", attempts="lates
     if attempts != "all":
         newer = Inspection.objects.filter(golden_reference_id=OuterRef("golden_reference_id"),
                                           panel_id=OuterRef("panel_id"), attempt_number__gt=OuterRef("attempt_number"))
+        if panel_owner is not None:
+            newer = newer.filter(panel_batch__created_by=panel_owner)
         query = query.annotate(has_newer=Exists(newer)).filter(has_newer=False)
     # Pending rows have no report to verify. Preserve checks for inconsistent pointers.
     headers, invalid = _current_headers(query.exclude(current_comparison_id__isnull=True, comparison_status=PENDING))

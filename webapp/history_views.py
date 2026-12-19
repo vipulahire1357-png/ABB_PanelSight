@@ -95,7 +95,7 @@ def history_home(request):
         reference = _reference(project.id, _uuid(request.GET["reference"]))
         if request.GET.get("open"):
             return redirect(folder_url(project.id, reference.id))
-    refs = GoldenReference.objects.filter(project=project).only("id", "device_class", "project_id").order_by("device_class", "id") if project else GoldenReference.objects.none()
+    refs = GoldenReference.objects.filter(project=project).only("id", "device_class", "device_name", "project_id").order_by("device_class", "id") if project else GoldenReference.objects.none()
     return render(request, "webapp/inspection_history.html", {
         "active_page": "history", "projects": projects_for(request, "review").order_by("name", "id"),
         "project": project, "reference": reference, "references": refs,
@@ -105,15 +105,15 @@ def history_home(request):
 @require_GET
 def history_references(request, project_id):
     project = get_object_or_404(projects_for(request, "review"), pk=project_id)
-    refs = GoldenReference.objects.filter(project=project).order_by("device_class", "id").values("id", "device_class")
-    response = JsonResponse({"references": [{"id": str(r["id"]), "name": r["device_class"]} for r in refs]})
+    refs = GoldenReference.objects.filter(project=project).order_by("device_class", "id").values("id", "device_class", "device_name")
+    response = JsonResponse({"references": [{"id": str(r["id"]), "name": r["device_class"] or r["device_name"]} for r in refs]})
     response["Cache-Control"] = "private, no-store"
     return response
 
 
 def _browser_context(request, ref, folder=None):
     return {"active_page": "history", "project": ref.project, "reference": ref, "folder": folder,
-            "references": GoldenReference.objects.filter(project=ref.project).only("id", "device_class", "project_id").order_by("device_class", "id"),
+            "references": GoldenReference.objects.filter(project=ref.project).only("id", "device_class", "device_name", "project_id").order_by("device_class", "id"),
             "projects": projects_for(request, "review").order_by("name", "id"),
             "directory_url": folder_url(ref.project_id, ref.id)}
 

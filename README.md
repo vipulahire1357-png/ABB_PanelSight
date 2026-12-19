@@ -1,9 +1,12 @@
 # ABB PanelSight - Phase 1: Common Inspection Engine
 
 A standalone, reusable visual perception engine for cropped images of industrial electrical
-devices. It extracts the device name/type, the device ID (OCR), all upper and lower connected
+devices. It locates the device, extracts the device ID (OCR), all upper and lower connected
 ferrules with their IDs, and bounding boxes for every observation. It returns validated
 structured metadata (`panelsight.perception.v1`) and an OpenCV-annotated image.
+
+Device names are supplied by the application or CLI operator. See the
+[panel inspection workflow](Docs/Panel_Inspection_Workflow.md) for local setup and queue recovery.
 
 Principle: **AI for perception. Programming for deterministic processing. Humans for ambiguity resolution.**
 
@@ -465,7 +468,7 @@ Phase 5 requires no new migration or dependency. The review workspace has no use
 
 ## Phase 6 — Inspection History
 
-Open [Inspection History](http://127.0.0.1:8000/history/) to browse registered evidence for active and archived projects. Select a project and device class, then open Images, Metadata, or Comparisons. Each file can be viewed or downloaded individually after integrity validation. All physical attempts and comparison revisions remain accessible.
+Open [Inspection History](http://127.0.0.1:8000/history/) to browse registered evidence for active and archived projects. Select a project and device name, then open Images, Metadata, or Comparisons. Each file can be viewed or downloaded individually after integrity validation. All physical attempts and comparison revisions remain accessible.
 
 ```powershell
 .\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000

@@ -9,6 +9,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, render
+from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 from inspection_engine import load_settings
 from inspection_engine.schemas import PerceptionResult, ProcessingStatus
@@ -40,10 +41,23 @@ def setup(request):
     if selected and not any(str(p.id) == selected for p in projects):
         selected = str(projects[0].id) if projects else ""
     draft = GenerationDraft.objects.filter(session_key=request.session.session_key, project__in=projects).exclude(state="submitted").first()
-    refs = GoldenReference.objects.filter(project_id=selected).select_related("project")[:30] if selected else []
+    refs = GoldenReference.objects.filter(project_id=selected).select_related("project") if selected else []
     context = {"active_page": "setup", "projects": projects, "selected_project": selected, "draft": draft,
                "references": refs, "generation_key": uuid.uuid4()}
     return render(request, "webapp/inspection_setup.html", context)
+
+@require_GET
+def setup_references(request, project_id):
+    project = projects_for(request, "admin", active=True).filter(pk=project_id).first()
+    if not project:
+        return _json_error("Select an active project.", 404)
+    refs = GoldenReference.objects.filter(project=project).select_related("project")
+    return JsonResponse({"ok": True, "references": [{
+        "id": str(ref.id), "name": ref.registered_name, "project": ref.project.name,
+        "admin": ref.admin_name, "submitted_at": ref.submitted_at.strftime("%Y-%m-%d %H:%M"),
+        "thumbnail": reverse("webapp:reference_image", args=[ref.id, "annotated"]),
+        "detail": reverse("webapp:reference_detail", args=[ref.id]),
+    } for ref in refs]})
 
 @require_POST
 def project_create(request):
@@ -64,18 +78,23 @@ def project_archive(request, project_id):
 
 @require_POST
 def generate_reference(request):
-    form = GoldenReferenceForm(request.POST, request.FILES)
+    # Accept the former field name from older clients.
+    fields = request.POST.copy()
+    if not fields.get("device_name") and fields.get("device_class"):
+        fields["device_name"] = fields["device_class"]
+    form = GoldenReferenceForm(fields, request.FILES)
     if not form.is_valid():
         return _json_error(" ".join(str(e) for e in form.errors.values()))
     project = projects_for(request, "admin", active=True).filter(id=form.cleaned_data["project_id"]).first()
     if project is None:
         return _json_error("Select an active project.")
-    if GoldenReference.objects.filter(project=project, device_class__iexact=form.cleaned_data["device_class"]).exists():
-        return _json_error("A Golden Reference already exists for this Device Class in the selected project.", 409)
+    device_name = form.cleaned_data["device_name"]
+    if GoldenReference.objects.filter(project=project, device_class__iexact=device_name).exists():
+        return _json_error("A Golden Reference already exists for this Device Name in the selected project.", 409)
     key = form.cleaned_data["generation_key"]
     existing = GenerationDraft.objects.filter(generation_key=key, session_key=request.session.session_key).first()
     if existing:
-        if (existing.project_id != project.id or existing.device_class != form.cleaned_data["device_class"] or
+        if (existing.project_id != project.id or existing.device_class != device_name or
                 existing.admin_name != form.cleaned_data["admin_name"]):
             return _json_error("This request key is already bound to a different reference.", 409)
         return JsonResponse({"ok": True, "draft_id": str(existing.id), "reused": True})
@@ -98,7 +117,7 @@ def generate_reference(request):
     try:
         draft = GenerationDraft.objects.create(
             id=draft_id, generation_key=key, session_key=request.session.session_key, created_by=actor(request),
-            project=project, device_class=form.cleaned_data["device_class"],
+            project=project, device_class=device_name,
             admin_name=form.cleaned_data["admin_name"], description=form.cleaned_data["description"],
             crop_box=json.loads(form.cleaned_data["crop"]), state="processing")
     except IntegrityError:
@@ -121,8 +140,12 @@ def generate_reference(request):
         rel_crop = crop_file.relative_to(settings.MEDIA_ROOT).as_posix()
         draft.source_image_path, draft.crop_image_path = rel_src, rel_crop
         draft.save(update_fields=["source_image_path", "crop_image_path", "updated_at"])
-        metadata, overlay = inspect_bytes(crop_bytes, f"{draft.device_class}-crop.png")
+        metadata, overlay = inspect_bytes(crop_bytes, "reference.png")
         metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
+        if metadata.get("device"):
+            metadata["device"]["name"] = draft.device_class
+        if overlay:
+            overlay = regenerate_overlay(crop_file, metadata)
         draft.perception = metadata
         draft.original_perception = json.loads(json.dumps(metadata))
         draft.state = "ready"
@@ -164,6 +187,8 @@ def correct_draft(request, draft_id):
             if obs_id not in allowed or not isinstance(fields, dict) or not fields:
                 raise ValueError("Unknown observation ID or invalid edit.")
             obj, text_field = allowed[obs_id]
+            if obs_id == "DEVICE":
+                raise ValueError("Device Name comes from the registered reference details.")
             if obj is None:
                 raise ValueError("Device observation is not present.")
             permitted = {text_field, "status"} if obs_id != "DEVICE" else {"name"}
@@ -246,10 +271,8 @@ def _submission_errors(draft, payload):
         errors.append("The perception result must identify exactly one device for a Golden Reference.")
     if any(issue.severity == "error" for issue in result.issues):
         errors.append("The perception result contains blocking validation errors.")
-    if result.device is None or not result.device.name or not result.device.name.strip():
-        errors.append("Device Name must be resolved.")
-    elif result.device.status != "ok":
-        errors.append("Device Name status must be resolved before submission.")
+    if result.device is None:
+        errors.append("The target device must be localized.")
     if result.device_id is None or not result.device_id.text or not result.device_id.text.strip():
         errors.append("Device ID OCR must be resolved.")
     elif result.device_id.status != "ok":
@@ -328,7 +351,7 @@ def submit_reference(request, draft_id):
                 "golden_reference_id": str(ref_id), "version": 1,
                 "project": {"id": str(draft.project_id), "folder_id": str(draft.project.folder_id), "name": draft.project.name},
                 "device_class": {"id": str(ref_id), "name": draft.device_class},
-                "device_name": result.device.name if result.device else "", "admin_name": draft.admin_name,
+                "device_name": draft.device_class, "admin_name": draft.admin_name,
                 "description": draft.description, "crop_box": draft.crop_box, "submitted_at": timezone.now().isoformat(),
                 "filenames": {"source": f"0000_source{ext}", "image": "0000_golden_reference.png",
                               "annotated": "0000_golden_reference_annotated.jpg", "metadata": "0000_golden_reference.json"},
@@ -396,7 +419,7 @@ def reference_detail(request, reference_id):
     except HistoryError:
         return _json_error("Reference evidence failed verification.", 409)
     response = JsonResponse({"id": str(ref.id), "project": ref.project.name, "device_class": ref.device_class,
-                             "device_name": ref.device_name, "admin_name": ref.admin_name,
+                             "device_name": ref.registered_name, "admin_name": ref.admin_name,
                              "description": ref.description, "metadata": ref.metadata})
     response["Cache-Control"] = "private, no-store"
     return response

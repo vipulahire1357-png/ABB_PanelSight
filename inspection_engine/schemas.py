@@ -35,7 +35,6 @@ class ProviderObservation(BaseModel):
 
 class ProviderDevice(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    name: str | None = None
     id: str | None = None
     box: list[float] | None = None
     id_box: list[float] | None = None

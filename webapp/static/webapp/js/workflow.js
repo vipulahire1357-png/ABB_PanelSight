@@ -48,7 +48,12 @@
 
   const input = $('#image-input'), area = $('#crop-area'), canvas = $('#crop-canvas'), cropValue = $('#crop-value');
   const fileName = $('#file-name'), cropSize = $('#crop-size'), confirmed = $('#crop-confirmed'), cropPreview = $('#crop-preview');
-  let image = new Image(), selectedFile = null, imageObjectUrl = null, startPoint = null, currentRect = null, cropIsConfirmed = false, isDragging = false;
+  let image = new Image(), selectedFile = null, imageObjectUrl = null, startPoint = null, currentRect = null, cropIsConfirmed = false, drag = null, selectionEdited = false;
+  const handles = r => [
+    ['nw', r.x, r.y], ['n', r.x + r.w / 2, r.y], ['ne', r.x + r.w, r.y],
+    ['e', r.x + r.w, r.y + r.h / 2], ['se', r.x + r.w, r.y + r.h],
+    ['s', r.x + r.w / 2, r.y + r.h], ['sw', r.x, r.y + r.h], ['w', r.x, r.y + r.h / 2]
+  ];
   const clearCropConfirmation = () => { cropIsConfirmed = false; confirmed.hidden = true; cropValue.value = ''; if ($('#crop-preview-wrap')) $('#crop-preview-wrap').hidden = true; };
   const paint = () => {
     if (!canvas || !image.complete || !image.naturalWidth) return;
@@ -64,12 +69,19 @@
       ctx.strokeStyle = '#e60000'; ctx.lineWidth = Math.max(2, canvas.width / 700); ctx.setLineDash([8, 5]);
       ctx.strokeRect(cx, cy, cw, ch); ctx.setLineDash([]);
       const c = ctx.lineWidth * 4; ctx.beginPath(); ctx.moveTo(cx + cw / 2 - c, cy + ch / 2); ctx.lineTo(cx + cw / 2 + c, cy + ch / 2); ctx.moveTo(cx + cw / 2, cy + ch / 2 - c); ctx.lineTo(cx + cw / 2, cy + ch / 2 + c); ctx.stroke();
+      const rect = canvas.getBoundingClientRect(), size = 6 * canvas.width / (rect.width || canvas.width);
+      ctx.fillStyle = '#fff'; ctx.strokeStyle = '#e60000'; ctx.lineWidth = Math.max(1, size / 3);
+      for (const [, hx, hy] of handles(currentRect)) {
+        const px = hx * sx, py = hy * sy;
+        ctx.fillRect(px - size, py - size, size * 2, size * 2);
+        ctx.strokeRect(px - size, py - size, size * 2, size * 2);
+      }
     }
   };
   const setImage = file => {
     if (!file) return;
     if (imageObjectUrl) URL.revokeObjectURL(imageObjectUrl);
-    selectedFile = file; clearCropConfirmation(); currentRect = null;
+    selectedFile = file; clearCropConfirmation(); currentRect = null; selectionEdited = false;
     image = new Image();
     image.onload = () => {
       const scale = Math.min(1, 2600 / Math.max(image.naturalWidth, image.naturalHeight));
@@ -83,30 +95,70 @@
     imageObjectUrl = URL.createObjectURL(file); image.src = imageObjectUrl;
   };
   const clearImage = () => {
-    selectedFile = null; currentRect = null; clearCropConfirmation(); area.hidden = true;
+    selectedFile = null; currentRect = null; drag = null; selectionEdited = false; clearCropConfirmation(); area.hidden = true;
     if (imageObjectUrl) URL.revokeObjectURL(imageObjectUrl); imageObjectUrl = null;
     if (input) input.value = ''; if (fileName) fileName.textContent = 'JPG, PNG or WEBP · validated against engine limits';
   };
+  if (canvas) window.PanelSightCrop = {clear: clearImage};
   input?.addEventListener('change', () => setImage(input.files?.[0]));
   $('#replace-image')?.addEventListener('click', () => { if (input) input.value = ''; input?.click(); });
   $('#clear-image')?.addEventListener('click', clearImage);
-  $('#reset-crop')?.addEventListener('click', () => { if (!selectedFile) return; currentRect = {x: 0, y: 0, w: image.naturalWidth, h: image.naturalHeight}; clearCropConfirmation(); cropSize.textContent = `Full image · ${image.naturalWidth} × ${image.naturalHeight}px`; paint(); });
+  $('#reset-crop')?.addEventListener('click', () => { if (!selectedFile) return; selectionEdited = false; currentRect = {x: 0, y: 0, w: image.naturalWidth, h: image.naturalHeight}; clearCropConfirmation(); cropSize.textContent = `Full image · ${image.naturalWidth} × ${image.naturalHeight}px`; paint(); });
   const canvasPosition = event => {
     const rect = canvas.getBoundingClientRect();
     return {x: Math.max(0, Math.min(image.naturalWidth, (event.clientX - rect.left) * image.naturalWidth / rect.width)),
             y: Math.max(0, Math.min(image.naturalHeight, (event.clientY - rect.top) * image.naturalHeight / rect.height))};
   };
-  canvas?.addEventListener('pointerdown', event => { if (!selectedFile) return; canvas.setPointerCapture(event.pointerId); startPoint = canvasPosition(event); currentRect = {x: startPoint.x, y: startPoint.y, w: 0, h: 0}; isDragging = true; clearCropConfirmation(); paint(); });
+  const hitHandle = p => {
+    if (!currentRect) return null;
+    const bounds = canvas.getBoundingClientRect(), sx = bounds.width / image.naturalWidth, sy = bounds.height / image.naturalHeight;
+    return handles(currentRect).find(([, x, y]) => Math.hypot((p.x - x) * sx, (p.y - y) * sy) <= 12)?.[0] || null;
+  };
+  const inside = p => currentRect && p.x >= currentRect.x && p.x <= currentRect.x + currentRect.w &&
+    p.y >= currentRect.y && p.y <= currentRect.y + currentRect.h;
+  const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+  canvas?.addEventListener('pointerdown', event => {
+    if (!selectedFile || !currentRect) return;
+    event.preventDefault(); canvas.setPointerCapture(event.pointerId);
+    startPoint = canvasPosition(event);
+    const handle = hitHandle(startPoint);
+    const mode = handle || (selectionEdited && inside(startPoint) ? 'move' : 'new');
+    drag = {mode, original: {...currentRect}};
+    if (mode === 'new') currentRect = {x: startPoint.x, y: startPoint.y, w: 0, h: 0};
+    clearCropConfirmation(); paint();
+  });
   canvas?.addEventListener('pointermove', event => {
-    if (!isDragging || !startPoint) return;
-    const p = canvasPosition(event); currentRect = {x: Math.min(p.x, startPoint.x), y: Math.min(p.y, startPoint.y), w: Math.abs(p.x - startPoint.x), h: Math.abs(p.y - startPoint.y)};
+    if (!selectedFile) return;
+    const p = canvasPosition(event);
+    if (!drag || !startPoint) {
+      const h = hitHandle(p);
+      canvas.style.cursor = h ? `${h}-resize` : selectionEdited && inside(p) ? 'move' : 'crosshair';
+      return;
+    }
+    const r = drag.original, mode = drag.mode, iw = image.naturalWidth, ih = image.naturalHeight;
+    if (mode === 'new') currentRect = {x: Math.min(p.x, startPoint.x), y: Math.min(p.y, startPoint.y), w: Math.abs(p.x - startPoint.x), h: Math.abs(p.y - startPoint.y)};
+    else if (mode === 'move') currentRect = {...r, x: clamp(r.x + p.x - startPoint.x, 0, iw - r.w), y: clamp(r.y + p.y - startPoint.y, 0, ih - r.h)};
+    else {
+      let left = r.x, right = r.x + r.w, top = r.y, bottom = r.y + r.h;
+      if (mode.includes('w')) left = clamp(p.x, 0, right - 32);
+      if (mode.includes('e')) right = clamp(p.x, left + 32, iw);
+      if (mode.includes('n')) top = clamp(p.y, 0, bottom - 32);
+      if (mode.includes('s')) bottom = clamp(p.y, top + 32, ih);
+      currentRect = {x: left, y: top, w: right - left, h: bottom - top};
+    }
     cropSize.textContent = `${Math.round(currentRect.w)} × ${Math.round(currentRect.h)}px`; paint();
   });
-  const finishDrag = () => { isDragging = false; startPoint = null; };
+  const finishDrag = () => {
+    if (drag && currentRect && (currentRect.w < 32 || currentRect.h < 32)) currentRect = drag.original;
+    else if (drag) selectionEdited = true;
+    drag = null; startPoint = null; paint();
+  };
   canvas?.addEventListener('pointerup', finishDrag); canvas?.addEventListener('pointercancel', finishDrag);
   $('#confirm-crop')?.addEventListener('click', () => {
     if (!selectedFile || !currentRect || currentRect.w < 32 || currentRect.h < 32) return showNotice('Select a crop at least 32 × 32 pixels.', true);
-    const x = Math.round(currentRect.x), y = Math.round(currentRect.y), width = Math.round(currentRect.w), height = Math.round(currentRect.h);
+    const x = Math.round(currentRect.x), y = Math.round(currentRect.y);
+    const width = Math.min(image.naturalWidth - x, Math.round(currentRect.x + currentRect.w) - x);
+    const height = Math.min(image.naturalHeight - y, Math.round(currentRect.y + currentRect.h) - y);
     cropValue.value = JSON.stringify({x, y, width, height}); cropIsConfirmed = true; confirmed.hidden = false;
     const previewCanvas = document.createElement('canvas');
     const previewScale = Math.min(1, 1000 / Math.max(width, height));
@@ -158,6 +210,44 @@
   window.addEventListener('pagehide', releaseCamera);
 
   const generateForm = $('#generate-form');
+  const referenceFilter = $('#reference-project-filter'), referenceList = $('#submitted-references');
+  const createProject = $('select[name="project_id"]', generateForm || document);
+  let filterRequest = 0;
+  const refreshReferences = async () => {
+    if (!referenceFilter?.value || !referenceList) return;
+    const seq = ++filterRequest, selected = referenceFilter.value;
+    try {
+      const response = await fetch(`/projects/${encodeURIComponent(selected)}/setup-references/`);
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Could not load references.');
+      if (seq !== filterRequest || referenceFilter.value !== selected) return;
+      const list = document.createElement('div'); list.className = 'reference-list';
+      for (const ref of data.references) {
+        const row = document.createElement('article'); row.className = 'reference-row';
+        const image = document.createElement('img'); image.src = ref.thumbnail; image.alt = '';
+        const main = document.createElement('div'); main.className = 'reference-main';
+        const name = document.createElement('b'); name.textContent = ref.name;
+        const info = document.createElement('small'); info.textContent = `${ref.project} · submitted by ${ref.admin} · ${ref.submitted_at} UTC`;
+        main.append(name, info);
+        const link = document.createElement('a'); link.className = 'button small secondary'; link.href = ref.detail;
+        link.target = '_blank'; link.rel = 'noopener'; link.textContent = 'View metadata';
+        row.append(image, main, link); list.append(row);
+      }
+      if (!data.references.length) {
+        list.className = 'empty-state'; list.textContent = 'No Golden References yet for this project.';
+      }
+      referenceList.replaceChildren(list);
+      const count = $('.submitted-panel .count-pill');
+      if (count) count.textContent = `${data.references.length} RECORD${data.references.length === 1 ? '' : 'S'}`;
+    } catch (err) { if (seq === filterRequest) showNotice(err.message, true); }
+  };
+  const syncReferenceFilter = () => {
+    if (referenceFilter && createProject) { referenceFilter.value = createProject.value; refreshReferences(); }
+  };
+  referenceFilter?.addEventListener('change', refreshReferences);
+  createProject?.addEventListener('change', syncReferenceFilter);
+  generateForm?.addEventListener('submit', syncReferenceFilter);
+  $('.generate-button', generateForm || document)?.addEventListener('click', syncReferenceFilter);
   const generationKey = $('input[name="generation_key"]', generateForm || document);
   if (generationKey) {
     const storedKey = sessionStorage.getItem('panelsight-generation-key');

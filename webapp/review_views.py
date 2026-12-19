@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
-from .models import ComparisonResult, Inspection
+from .models import ComparisonResult, Inspection, Project
 from .access import projects_for
 from .services.comparison import ComparisonPersistenceError, compare_inspection
 from .services.projects import active_projects
@@ -22,7 +22,12 @@ PAGE_SIZE = 25
 
 
 def _filters(params, *, default_project=None, request=None):
-    projects = projects_for(request, "review", active=True) if request is not None else active_projects()
+    if request is not None:
+        review_ids = projects_for(request, "review", active=True).values_list("id", flat=True)
+        inspect_ids = projects_for(request, "inspect", active=True).values_list("id", flat=True)
+        projects = Project.objects.filter(id__in=review_ids) | Project.objects.filter(id__in=inspect_ids)
+    else:
+        projects = active_projects()
     data = params.copy()
     if "project" not in data:
         project = default_project if default_project and projects.filter(pk=default_project.pk).exists() else projects.order_by("name", "id").first()
@@ -67,8 +72,10 @@ def results(request):
     if not form.is_valid():
         return render(request, "webapp/inspection_results.html", {"form": form, "active_page": "results"}, status=400)
     selected = form.cleaned_data
+    can_review = bool(selected["project"] and projects_for(request, "review").filter(pk=selected["project"].pk).exists())
+    owner = request.user if not can_review and request.user.is_authenticated else None
     query, summary, headers = result_listing(selected["project"], selected["reference"], selected["panel"],
-                                            selected["status"], selected["attempts"] or "latest")
+                                            selected["status"], selected["attempts"] or "latest", panel_owner=owner)
     paginator = Paginator(query, PAGE_SIZE)
     page = paginator.get_page(request.GET.get("page", 1))
     filter_query = _filter_query(form, page.number)
@@ -139,6 +146,9 @@ def inspection_review(request, inspection_id):
                         "image": images.get(role), "url": image_urls.get(role), "boxes": presentation["boxes"][role],
                         "problem": image_problems.get(role)})
     attempts = Inspection.objects.filter(golden_reference=inspection.golden_reference, panel_id=inspection.panel_id).order_by("-attempt_number")
+    can_review = projects_for(request, "review").filter(pk=inspection.project.id).exists()
+    if not can_review:
+        attempts = attempts.filter(panel_batch__created_by=request.user)
     more_attempts = attempts.count() > 50
     attempts = attempts[:50]
     _, invalid = _current_headers(attempts)
@@ -164,7 +174,7 @@ def inspection_review(request, inspection_id):
         "image_urls": image_urls, "viewers": viewers, "presentation": presentation, "status": display_status,
         "status_label": readable(display_status), "status_tone": tone(display_status),
         "back_query": query, "attempt_links": attempt_links, "more_attempts": more_attempts, "revisions": revisions,
-        "retry_allowed": not history and retry and not _active_claim(inspection), "claim_active": _active_claim(inspection),
+        "retry_allowed": can_review and not history and retry and not _active_claim(inspection), "claim_active": _active_claim(inspection),
         "archived": inspection.project.is_archived,
         "history_back": folder_url(inspection.project.id, inspection.golden_reference_id, "comparisons", request.GET) if history else "",
         "export_state": comparison_export_state(inspection.golden_reference, record) if history and report and record else "",

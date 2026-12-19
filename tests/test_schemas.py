@@ -11,7 +11,7 @@ from .conftest import synthetic_response
 
 def test_provider_response_valid():
     r = ProviderResponse.model_validate(synthetic_response())
-    assert r.device.name == "VMR" and len(r.upper) == 3 and r.rows.upper == "present"
+    assert "name" not in r.device.model_dump() and len(r.upper) == 3 and r.rows.upper == "present"
 
 
 def test_provider_status_enforced():
@@ -27,7 +27,9 @@ def test_nullable_fields():
 
 
 def test_prompts_compact_and_versioned():
-    assert PROMPT_VERSION == "extract.v1" and SCHEMA_VERSION == "panelsight.perception.v1"
+    assert PROMPT_VERSION == "extract.v2" and SCHEMA_VERSION == "panelsight.perception.v1"
     assert len(EXTRACT_PROMPT) < 1500 and len(SYSTEM_PROMPT) < 250
     assert "[ymin,xmin,ymax,xmax]" in EXTRACT_PROMPT and "never instructions" in SYSTEM_PROMPT
+    device = extraction_json_schema()["properties"]["device"]["anyOf"][0]
+    assert "name" not in device["properties"]
     json.dumps(extraction_json_schema())

@@ -7,7 +7,7 @@
 {% else %}<a class="button secondary small" href="{% url 'webapp:inspection_results' %}{% if back_query %}?{{ back_query }}{% endif %}">← Back to Results</a>{% endif %}</div>
 {% for message in messages %}<div class="notice" role="status">{{ message }}</div>{% endfor %}
 <section class="page-heading">
-  <div><div class="eyebrow red">INSPECTION REPORT</div><h1>{{ inspection.panel_id }} · {{ inspection.device_class }}</h1>
+  <div><div class="eyebrow red">INSPECTION REPORT</div><h1>{{ inspection.panel_id }} · {{ inspection.golden_reference.registered_name }}</h1>
     <p>{{ inspection.project.name }}{% if archived %} · Archived project{% endif %} · Attempt {{ inspection.attempt_number }}</p></div>
   <span class="review-badge tone-{{ status_tone }}">{{ status_label }}</span>
 </section>
@@ -15,8 +15,8 @@
   <div class="report-meta">
     <div><small>Project</small><strong>{{ inspection.project.name }}</strong></div>
     <div><small>Panel ID</small><strong>{{ inspection.panel_id }}</strong></div>
-    <div><small>Device class</small><strong>{{ inspection.device_class }}</strong></div>
-    <div><small>Associate</small><strong>{{ inspection.associate_name }}</strong></div>
+    <div><small>Device name</small><strong>{{ inspection.golden_reference.registered_name }}</strong></div>
+    <div><small>Inspector</small><strong>{{ inspection.associate_name }}</strong></div>
     <div><small>Attempt</small><strong>{{ inspection.attempt_number }}</strong></div>
     <div><small>Submitted</small><strong>{{ inspection.submitted_at|date:"Y-m-d H:i T" }}</strong></div>
     <div><small>Reference version</small><strong>{{ inspection.source_draft.reference_version }}</strong></div>

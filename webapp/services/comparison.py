@@ -60,6 +60,11 @@ def _engine() -> ComparisonEngine:
     return ComparisonEngine(load_config(path) if path else ComparisonConfig())
 
 
+def _device_name_options(inspection: Inspection) -> dict:
+    # Historical inspections retain their original comparison behavior.
+    return {"registered_device_name": inspection.golden_reference.registered_name} if inspection.panel_batch_id else {}
+
+
 def _contained(root: Path, relative: str) -> Path:
     if not isinstance(relative, str) or not relative or Path(relative).is_absolute():
         raise EvidenceError("MISSING_EVIDENCE", "A stored evidence path is invalid.")
@@ -190,7 +195,8 @@ def run_comparison(inspection: Inspection, *, options: ComparisonOptions | None 
     except EvidenceError as exc:
         return engine.error_result(exc.code, exc.message, inspection.golden_reference.metadata,
                                    inspection.metadata, options, exc.details), folder if folder.is_dir() else None
-    result = engine.compare(ref.metadata_bytes, evidence.metadata_bytes, ref.image_bytes, evidence.image_bytes, options)
+    result = engine.compare(ref.metadata_bytes, evidence.metadata_bytes, ref.image_bytes, evidence.image_bytes, options,
+                            **_device_name_options(inspection))
     return result, ref.class_folder
 
 
@@ -333,7 +339,8 @@ def compare_inspection(inspection_id, *, new_revision: bool = False, options: Co
                         return ResultModel.model_validate(existing.result)
                 else:
                     try:
-                        result = engine.compare(ref.metadata_bytes, evidence.metadata_bytes, ref.image_bytes, evidence.image_bytes, options)
+                        result = engine.compare(ref.metadata_bytes, evidence.metadata_bytes, ref.image_bytes, evidence.image_bytes,
+                                                options, **_device_name_options(inspection))
                     except Exception:
                         logger.exception("Comparison engine failed for inspection %s", inspection.id)
                         result = engine.error_result("COMPARISON_INTERNAL_ERROR", "Comparison execution failed.",

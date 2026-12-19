@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 from django.conf import settings
 from django.core.management.base import BaseCommand
+from django.db.models import Q
 from django.utils import timezone
 from webapp.models import GenerationDraft, InspectionDraft
 from webapp.services.storage import draft_path
@@ -34,7 +35,8 @@ class Command(BaseCommand):
             draft.delete()
             removed += 1
         inspections_removed = 0
-        inspection_drafts = InspectionDraft.objects.filter(updated_at__lt=cutoff).exclude(
+        inspection_drafts = InspectionDraft.objects.filter(updated_at__lt=cutoff).filter(
+            Q(panel_preparation=False) | Q(state=InspectionDraft.State.DISCARDED)).exclude(
             state__in=[InspectionDraft.State.SUBMITTED, InspectionDraft.State.SUBMITTING]
         ).exclude(inspection__isnull=False)
         for draft in inspection_drafts.iterator():

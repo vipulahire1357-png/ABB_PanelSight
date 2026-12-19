@@ -1,0 +1,33 @@
+<div class="inspect-result-layout">
+  <div class="inspect-result-images">
+    <figure><a href="{% url 'webapp:inspection_draft_image' draft.id 'crop' %}" target="_blank" rel="noopener"><img loading="lazy" src="{% url 'webapp:inspection_draft_image' draft.id 'crop' %}" alt="Original cropped inspection image"></a><figcaption>Original cropped image</figcaption></figure>
+    <figure><a href="{% url 'webapp:inspection_draft_image' draft.id 'annotated' %}?r={{ draft.revision }}" target="_blank" rel="noopener"><img loading="lazy" src="{% url 'webapp:inspection_draft_image' draft.id 'annotated' %}?r={{ draft.revision }}" alt="Annotated inspection image"></a><figcaption>OpenCV annotation · revision {{ draft.revision }}</figcaption></figure>
+  </div>
+  <div class="inspect-observations">
+    <div class="inspection-device-info"><h3>Device Information</h3>
+      <table class="observation-table"><thead><tr><th>Device Name</th><th>Device ID</th><th>Device ID Coordinates (px)</th><th>Device Coordinates (px)</th></tr></thead>
+        <tbody><tr><td>{{ draft.golden_reference.registered_name }}</td>
+          <td><span class="panel-read-label">{{ draft.perception.device_id.text|default:'Unresolved' }}</span>{% if draft.perception.device_id %}<input class="panel-edit-label" data-obs="DEVICE_ID" value="{{ draft.perception.device_id.text|default:'' }}" maxlength="200" hidden>{% endif %}</td>
+          <td>{{ draft.perception.device_id.box_px|default:'Unavailable' }}</td><td>{{ draft.perception.device.box_px|default:'Unavailable' }}</td></tr></tbody></table>
+    </div>
+    <div class="ferrule-table-wrap"><h3>Ferrule Observations</h3>
+      <table class="observation-table ferrule-observation-table"><thead><tr><th>Upper Ferrules ID</th><th>Upper Ferrules Coordinates</th><th>Lower Ferrules ID</th><th>Lower Ferrules Coordinates</th></tr></thead><tbody>
+      {% for pair in draft.ferrule_rows %}<tr>
+        <td>{% if pair.upper %}<span class="panel-read-label">{{ pair.upper.text|default:'Unreadable' }}</span><input class="panel-edit-label" data-obs="{{ pair.upper.obs_id }}" value="{{ pair.upper.text|default:'' }}" maxlength="200" hidden><code>{{ pair.upper.obs_id }} · {{ pair.upper.status }}</code>{% endif %}</td><td>{{ pair.upper.box_px|default:'' }}</td>
+        <td>{% if pair.lower %}<span class="panel-read-label">{{ pair.lower.text|default:'Unreadable' }}</span><input class="panel-edit-label" data-obs="{{ pair.lower.obs_id }}" value="{{ pair.lower.text|default:'' }}" maxlength="200" hidden><code>{{ pair.lower.obs_id }} · {{ pair.lower.status }}</code>{% endif %}</td><td>{{ pair.lower.box_px|default:'' }}</td>
+      </tr>{% empty %}<tr><td colspan="4" class="empty-cell">No assigned ferrules detected.</td></tr>{% endfor %}
+      </tbody></table><p class="table-note">Upper and lower rows are sorted independently.</p>
+    </div>
+    {% if draft.perception.unassigned %}<div class="unassigned-list"><b>Unassigned observations</b>
+      {% for obs in draft.perception.unassigned %}<div><code>{{ obs.obs_id }}</code><span class="panel-read-label">{{ obs.text|default:'Unreadable' }}</span><input class="panel-edit-label" data-obs="{{ obs.obs_id }}" value="{{ obs.text|default:'' }}" maxlength="200" hidden><small>{{ obs.status }} · {{ obs.box_px|default:'No valid coordinates' }}</small></div>{% endfor %}
+    </div>{% endif %}
+    <div class="inspection-status-notes"><b>Processing status: {{ draft.perception.status }}</b><span>Visibility and uncertainty are retained for comparison.</span></div>
+    {% if draft.perception.issues or draft.perception.model_issues or draft.perception.image_quality.warnings %}
+    <div class="issue-list"><b>Warnings and structural notes</b>
+      {% for issue in draft.perception.issues %}<div class="issue-item {{ issue.severity }}"><code>{{ issue.code }}</code> {{ issue.message }}</div>{% endfor %}
+      {% for issue in draft.perception.model_issues %}<div class="issue-item review">{{ issue }}</div>{% endfor %}
+      {% for issue in draft.perception.image_quality.warnings %}<div class="issue-item info">Image: {{ issue }}</div>{% endfor %}
+    </div>{% endif %}
+    <div class="edit-actions"><button class="button secondary panel-edit" type="button">Edit</button><button class="button primary panel-save" type="button" hidden>Save Changes</button><button class="button secondary panel-cancel" type="button" hidden>Cancel</button></div>
+  </div>
+</div>

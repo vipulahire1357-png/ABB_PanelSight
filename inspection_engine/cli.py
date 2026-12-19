@@ -160,7 +160,7 @@ def cmd_inspect(args) -> int:
         print(f"Image not found: {image}", file=sys.stderr)
         return EXIT_USAGE
     engine = _engine(settings)
-    res = engine.inspect_sync(image, InspectionOptions(verify=args.verify))
+    res = engine.inspect_sync(image, InspectionOptions(verify=args.verify, device_name=args.device_name))
     run_dir = create_run_dir(Path(args.output) if args.output else settings.output_dir)
     folder = export_inspection(res, run_dir, settings)
     if args.json:
@@ -205,7 +205,7 @@ def cmd_batch(args) -> int:
         res.original_rgb = res.annotated_bgr = res.source_bytes = None  # free memory
 
     started = time.perf_counter()
-    results = engine.inspect_batch_sync(images, InspectionOptions(verify=args.verify), on_result)
+    results = engine.inspect_batch_sync(images, InspectionOptions(verify=args.verify, device_name=args.device_name), on_result)
     summary = summarize_batch([r.perception for r in results], time.perf_counter() - started)
     summary["images"] = index
     atomic_write_json(run_dir / "batch_summary.json", summary, settings.secrets())
@@ -269,11 +269,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("check-config", help="Validate configuration (no network)")
     sub.add_parser("check-api", help="Explicit live ABBY smoke test with a synthetic image")
     p = sub.add_parser("inspect", help="Inspect one cropped device image")
+    p.add_argument("--device-name", help="Operator-provided device name")
     p.add_argument("--image", required=True)
     p.add_argument("--verify", action="store_true", help="Enable adaptive targeted verification")
     p.add_argument("--output", default=None)
     p.add_argument("--json", action="store_true", help="Print full metadata JSON")
     p = sub.add_parser("batch", help="Inspect all supported images in a folder")
+    p.add_argument("--device-name", help="Operator-provided name for these devices")
     p.add_argument("--input", required=True)
     p.add_argument("--verify", action="store_true")
     p.add_argument("--recursive", action="store_true")

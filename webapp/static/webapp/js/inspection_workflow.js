@@ -22,7 +22,7 @@
   const projectHidden = $('#submit-project'), panelHidden = $('#submit-panel'), referenceHidden = $('#submit-reference'), associateHidden = $('#submit-associate');
   const referenceMessage = $('#reference-message'), inspectForm = $('#inspect-form');
   const fillChoices = (items, selected = '') => {
-    reference.replaceChildren(new Option('Select a registered device class', ''));
+    reference.replaceChildren(new Option('Select a registered device name', ''));
     for (const item of items) reference.add(new Option(item.device_class, item.reference_id));
     if (selected) reference.value = selected;
     reference.disabled = !items.length;

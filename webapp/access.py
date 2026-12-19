@@ -3,10 +3,11 @@ from uuid import UUID
 
 from django.conf import settings
 from django.contrib.auth.views import redirect_to_login
+from django.db.models import Q
 from django.http import Http404, HttpResponseForbidden, JsonResponse
 from django.urls import reverse
 
-from .models import GenerationDraft, GoldenReference, Inspection, InspectionDraft, Project, ProjectAccess
+from .models import GenerationDraft, GoldenReference, Inspection, InspectionDraft, PanelInspectionBatch, Project, ProjectAccess
 
 ROLES = {
     "admin": (ProjectAccess.Role.ADMINISTRATOR,),
@@ -49,6 +50,11 @@ POLICIES = {
     "inspection_retry": ("review", "inspection"), "history": ("review", "query"),
     "history_references": ("review", "project"), "history_directory": ("review", "project"),
     "history_folder": ("review", "project"), "history_file": ("review", "project"),
+    "panel_references": ("inspect", "project"), "panel_prepare": ("inspect", "post"),
+    "panel_remove": ("inspect", "inspection_draft"), "panel_start": ("inspect", "project"),
+    "panel_queue": ("inspect", None), "panel_retry": ("inspect", "inspection_draft"),
+    "panel_submit": ("inspect", "batch"), "panel_resume": ("inspect", None),
+    "setup_references": ("admin", "project"),
 }
 
 
@@ -96,10 +102,20 @@ class AccessMiddleware:
             project_id = GoldenReference.objects.filter(pk=kwargs["reference_id"]).values_list("project_id", flat=True).first()
         elif target == "inspection":
             project_id = Inspection.objects.filter(pk=kwargs["inspection_id"]).values_list("golden_reference__project_id", flat=True).first()
+        elif target == "batch":
+            project_id = PanelInspectionBatch.objects.filter(pk=kwargs["batch_id"], session_key=request.session.session_key,
+                created_by=request.user).values_list("project_id", flat=True).first()
         else:
-            model = GenerationDraft if target == "generation" else InspectionDraft
-            project_id = model.objects.filter(pk=kwargs["draft_id"], session_key=request.session.session_key,
-                                              created_by=request.user).values_list("project_id", flat=True).first()
+            key = request.session.session_key
+            if target == "generation":
+                query = GenerationDraft.objects.filter(session_key=key)
+            else:
+                query = InspectionDraft.objects.filter(Q(batch__isnull=True, session_key=key) | Q(batch__session_key=key))
+            project_id = query.filter(pk=kwargs["draft_id"], created_by=request.user).values_list("project_id", flat=True).first()
         if not project_id or not projects_for(request, action).filter(pk=project_id).exists():
+            if match.url_name in {"inspection_review", "inspection_review_image"} and project_id:
+                own = Inspection.objects.filter(pk=kwargs["inspection_id"], panel_batch__created_by=request.user).exists()
+                if own and projects_for(request, "inspect").filter(pk=project_id).exists():
+                    return None
             raise Http404
         return None

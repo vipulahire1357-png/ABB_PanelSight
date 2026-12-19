@@ -80,12 +80,42 @@ class GoldenReference(models.Model):
         constraints = [models.UniqueConstraint(models.F("project"), models.functions.Lower("device_class"), name="reference_device_class_ci_unique")]
 
     def __str__(self):
-        return f"{self.project.name} / {self.device_class} / {self.device_name}"
+        return f"{self.project.name} / {self.registered_name}"
+
+    @property
+    def registered_name(self):
+        # The class was entered by the operator. Older device_name values may be AI-extracted.
+        return self.device_class or self.device_name
+
+class PanelInspectionBatch(models.Model):
+    """Persistent panel submission, with device evidence retained separately."""
+    class State(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        PROCESSING = "processing", "Processing"
+        READY = "ready", "Ready"
+        ERROR = "error", "Needs retry"
+        SUBMITTING = "submitting", "Submitting"
+        SUBMITTED = "submitted", "Submitted"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    request_key = models.UUIDField(unique=True, editable=False)
+    session_key = models.CharField(max_length=64, db_index=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="panel_batches")
+    panel_id = models.CharField(max_length=120)
+    inspector_name = models.CharField(max_length=120)
+    state = models.CharField(max_length=20, choices=State.choices, default=State.QUEUED, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
 
 class InspectionDraft(models.Model):
     """Session-owned source evidence and reviewed perception before submission."""
     class State(models.TextChoices):
         UPLOADED = "uploaded", "Uploaded"
+        QUEUED = "queued", "Queued"
         PROCESSING = "processing", "Processing"
         READY = "ready", "Ready"
         ERROR = "error", "Error"
@@ -97,6 +127,12 @@ class InspectionDraft(models.Model):
     generation_key = models.UUIDField(unique=True, default=uuid.uuid4, editable=False)
     session_key = models.CharField(max_length=64, db_index=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    panel_preparation = models.BooleanField(default=False)
+    batch = models.ForeignKey(PanelInspectionBatch, null=True, blank=True, on_delete=models.PROTECT, related_name="devices")
+    claim_token = models.UUIDField(null=True, blank=True, editable=False)
+    claim_until = models.DateTimeField(null=True, blank=True, editable=False)
+    source_sha256 = models.CharField(max_length=64, blank=True)
+    crop_sha256 = models.CharField(max_length=64, blank=True)
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="inspection_drafts")
     golden_reference = models.ForeignKey(GoldenReference, on_delete=models.PROTECT, related_name="inspection_drafts")
     panel_id = models.CharField(max_length=120)
@@ -122,8 +158,12 @@ class InspectionDraft(models.Model):
         indexes = [models.Index(fields=["session_key", "state"])]
         constraints = [models.UniqueConstraint(
             fields=["session_key"],
-            condition=models.Q(state__in=["uploaded", "processing", "ready", "error", "submitting"]),
+            condition=models.Q(panel_preparation=False, state__in=["uploaded", "processing", "ready", "error", "submitting"]),
             name="one_active_inspection_draft_per_session",
+        ), models.UniqueConstraint(
+            fields=["session_key", "project", "panel_id", "golden_reference"],
+            condition=models.Q(panel_preparation=True, batch__isnull=True, state="uploaded"),
+            name="unique_pending_panel_device",
         )]
 
     @property
@@ -150,6 +190,7 @@ class Inspection(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     source_draft = models.OneToOneField(InspectionDraft, on_delete=models.PROTECT, related_name="inspection")
+    panel_batch = models.ForeignKey(PanelInspectionBatch, null=True, blank=True, on_delete=models.PROTECT, related_name="inspections")
     submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     golden_reference = models.ForeignKey(GoldenReference, on_delete=models.PROTECT, related_name="inspections")
     panel_id = models.CharField(max_length=120)

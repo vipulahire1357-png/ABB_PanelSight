@@ -18,24 +18,24 @@
       controller?.abort();
       const current = new AbortController();
       controller = current;
-      reference.replaceChildren(new Option('Select device class', ''));
+      reference.replaceChildren(new Option('Select device name', ''));
       reference.disabled = true;
       const content = document.querySelector('[data-history-content]');
       if (content) content.hidden = true;
       note.textContent = '';
       update();
       if (!project.value) return;
-      note.textContent = 'Loading device classes…';
+      note.textContent = 'Loading device names…';
       try {
         const url = form.dataset.referenceUrl.replace('00000000-0000-0000-0000-000000000000', project.value);
         const response = await fetch(url, {signal: current.signal, cache: 'no-store'});
-        if (!response.ok) throw new Error('Unable to load device classes.');
+        if (!response.ok) throw new Error('Unable to load device names.');
         const data = await response.json();
         if (current !== controller || current.signal.aborted) return;
         for (const item of data.references) reference.add(new Option(item.name, item.id));
         note.textContent = data.references.length ? '' : 'No Golden References have been submitted for this project.';
       } catch (error) {
-        if (error.name !== 'AbortError' && current === controller) note.textContent = 'Unable to load device classes. Select the project again to retry.';
+        if (error.name !== 'AbortError' && current === controller) note.textContent = 'Unable to load device names. Select the project again to retry.';
       } finally {
         if (current === controller) { reference.disabled = false; update(); }
       }

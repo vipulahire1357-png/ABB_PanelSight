@@ -148,3 +148,18 @@ button:focus-visible,a:focus-visible,svg:focus-visible,input:focus-visible,selec
 .phase6-history .viewer-dialog .history-image-scroll{max-height:70vh}.phase6-history .viewer-dialog{width:min(1200px,95vw)}
 @media(max-width:850px){.history-folders{grid-template-columns:1fr}.history-controls form{grid-template-columns:1fr 1fr auto}}
 @media(max-width:620px){.history-controls form{grid-template-columns:1fr}.history-controls .button{justify-self:start}.history-search{align-items:flex-start;flex-direction:column}}
+
+/* Panel inspection records use the existing workspace controls. */
+.panel-queue-record{border:1px solid var(--line);border-radius:5px;padding:15px;margin:12px 0;background:#fff}
+.panel-queue-heading,.panel-queue-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.panel-queue-heading small{display:block;color:#626d76;font-size:12px;margin-top:4px}
+.panel-queue-record>.action-note{margin:9px 0}
+.panel-details-row,.panel-device-details{margin-top:12px}
+.panel-details-row>summary,.panel-device-details>summary{display:inline-flex;cursor:pointer;list-style:none}
+.panel-details-row>summary::-webkit-details-marker,.panel-device-details>summary::-webkit-details-marker{display:none}
+details:not([open])>summary .when-open,details[open]>summary .when-closed{display:none}
+.panel-device-list{display:grid;gap:10px;margin-top:12px}
+.panel-device-record{border:1px solid var(--line);border-radius:4px;padding:12px;background:#fafbfc}
+.panel-device-details .inspect-result-layout{margin-top:12px;background:#fff}
+.panel-edit-label{width:100%;min-width:80px}
+.panel-device-record .error-banner{margin-top:8px}

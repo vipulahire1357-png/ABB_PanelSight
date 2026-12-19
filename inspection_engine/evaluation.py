@@ -109,7 +109,7 @@ def evaluate(pairs: list[tuple[dict[str, Any], PerceptionResult]], iou_threshold
                 confident_wrong += int(p.text != truth)
             whole = whole and bool(p and p.row == row and p.text == truth)
         complete_correct += int(whole and bool(gdev is None or (pred.device and pred.device_id and
-                               pred.device.name == gdev.get("name") and pred.device_id.text == gdev.get("id"))))
+                               pred.device_id.text == gdev.get("id"))))
         for row in ("upper", "lower"):
             indices = sorted((i for i, (_, r) in enumerate(gfer) if r == row), key=lambda i: gfer[i][0]["box"][0])
             for a, b in zip(indices, indices[1:]):

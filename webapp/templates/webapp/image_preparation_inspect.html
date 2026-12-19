@@ -2,23 +2,23 @@
 {% load static %}
 {% block title %}Image Preparation and Inspect | ABB PanelSight{% endblock %}
 {% block content %}
-<section class="page-heading"><div><div class="eyebrow red">ASSOCIATE WORKFLOW</div><h1>Image Preparation and Inspect</h1><p>Capture what is present in the image. Submission compares the saved inspection with its Golden Reference.</p></div><div class="step-chip"><b>PHASE 3</b><span>Independent observation</span></div></section>
+<section class="page-heading"><div><div class="eyebrow red">INSPECTOR WORKFLOW</div><h1>Image Preparation and Inspect</h1><p>Capture what is present in the image. Submission compares the saved inspection with its Golden Reference.</p></div><div class="step-chip"><b>PHASE 3</b><span>Independent observation</span></div></section>
 <div id="notice" class="notice" role="status" {% if not success_message %}hidden{% endif %}>{{ success_message }}</div>
 
 <section class="panel inspect-details-panel">
-  <div class="section-heading"><div class="section-index">01</div><div><h2>Inspection Details</h2><p>Select the project and Golden Reference, then identify the panel and associate.</p></div></div>
+  <div class="section-heading"><div class="section-index">01</div><div><h2>Inspection Details</h2><p>Select the project and Golden Reference, then identify the panel and inspector.</p></div></div>
   <fieldset class="inspection-detail-grid" {% if draft %}disabled{% endif %}>
     <label>Select Project <span class="required">*</span><select id="inspection-project" required {% if not projects %}disabled{% endif %}>
       <option value="">Select an active project</option>{% for project in projects %}<option value="{{ project.id }}" {% if selected_project == project.id|stringformat:'s' %}selected{% endif %}>{{ project.name }}</option>{% endfor %}
     </select></label>
     <label>Panel ID <span class="required">*</span><input id="panel-id" maxlength="120" required value="{{ panel_id }}" placeholder="e.g. PNL-001" autocomplete="off"></label>
-    <label>Device Class <span class="required">*</span><select id="reference-id" required {% if not has_references %}disabled{% endif %}>
-      <option value="">Select a registered device class</option>{% for item in references %}<option value="{{ item.reference_id }}" {% if selected_reference == item.reference_id %}selected{% endif %}>{{ item.device_class }}</option>{% endfor %}
+    <label>Device Name <span class="required">*</span><select id="reference-id" required {% if not has_references %}disabled{% endif %}>
+      <option value="">Select a registered device name</option>{% for item in references %}<option value="{{ item.reference_id }}" {% if selected_reference == item.reference_id %}selected{% endif %}>{{ item.device_class }}</option>{% endfor %}
     </select></label>
-    <label>Associate Name <span class="required">*</span><input id="associate-name" maxlength="120" required value="{{ associate_name }}" placeholder="Associate name" autocomplete="name"></label>
+    <label>Inspector Name <span class="required">*</span><input id="associate-name" maxlength="120" required value="{{ associate_name }}" placeholder="Inspector name" autocomplete="name"></label>
   </fieldset>
   <div id="reference-message" class="reference-empty" {% if has_references %}hidden{% endif %}>No Golden References have been submitted for this project. Create a Golden Reference in Inspection Setup before inspecting devices.</div>
-  {% if draft %}<div class="locked-context"><span class="lock-icon">●</span> Inspection details are bound to this draft. Discard it before changing the project, panel, Device Class or associate.</div>{% endif %}
+  {% if draft %}<div class="locked-context"><span class="lock-icon">●</span> Inspection details are bound to this draft. Discard it before changing the project, panel, Device Name or inspector.</div>{% endif %}
 </section>
 
 <section class="panel image-preparation-panel">
@@ -57,10 +57,10 @@
       {% if draft.perception.status != 'ERROR' %}<figure><a href="{% url 'webapp:inspection_draft_image' draft.id 'annotated' %}?r={{ draft.revision }}" target="_blank" rel="noopener"><img src="{% url 'webapp:inspection_draft_image' draft.id 'annotated' %}?r={{ draft.revision }}" alt="OpenCV annotated inspection image"></a><figcaption>OpenCV annotation · revision {{ draft.revision }}</figcaption></figure>{% endif %}
     </div>
     <div class="inspect-observations">
-      <div class="metadata-strip"><span><small>PROJECT</small>{{ draft.project.name }}</span><span><small>PANEL ID</small>{{ draft.panel_id }}</span><span><small>DEVICE CLASS</small>{{ draft.golden_reference.device_class }}</span><span><small>ASSOCIATE</small>{{ draft.associate_name }}</span></div>
+      <div class="metadata-strip"><span><small>PROJECT</small>{{ draft.project.name }}</span><span><small>PANEL ID</small>{{ draft.panel_id }}</span><span><small>DEVICE NAME</small>{{ draft.golden_reference.registered_name }}</span><span><small>INSPECTOR</small>{{ draft.associate_name }}</span></div>
       <div class="inspection-device-info">
         <h3>Device Information</h3><table class="observation-table"><thead><tr><th>Device Name</th><th>Device ID</th><th>Device ID Coordinates (px)</th><th>Device Coordinates (px)</th></tr></thead><tbody><tr>
-          <td>{% if draft.perception.device %}<span class="read-label">{{ draft.perception.device.name|default:'Unresolved' }}</span><input class="inspect-edit-label" data-obs="DEVICE" value="{{ draft.perception.device.name|default:'' }}" maxlength="200" hidden>{% else %}<span class="unresolved">Device observation unavailable</span>{% endif %}</td>
+          <td>{{ draft.golden_reference.registered_name }}</td>
           <td>{% if draft.perception.device_id %}<span class="read-label">{{ draft.perception.device_id.text|default:'Unresolved' }}</span><input class="inspect-edit-label" data-obs="DEVICE_ID" value="{{ draft.perception.device_id.text|default:'' }}" maxlength="200" hidden>{% else %}<span class="unresolved">Unresolved</span>{% endif %}</td>
           <td>{{ draft.perception.device_id.box_px|default:'Unavailable' }}</td><td>{{ draft.perception.device.box_px|default:'Unavailable' }}</td>
         </tr></tbody></table>

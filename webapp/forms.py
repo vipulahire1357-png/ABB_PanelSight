@@ -13,17 +13,19 @@ class ProjectForm(forms.Form):
 
 class GoldenReferenceForm(forms.Form):
     project_id = forms.UUIDField()
-    device_class = forms.CharField(max_length=120, strip=True)
+    device_name = forms.CharField(max_length=120, strip=True)
     admin_name = forms.CharField(max_length=120, strip=True)
     description = forms.CharField(required=False, widget=forms.Textarea)
     image = forms.FileField(required=False)
     crop = forms.CharField(max_length=128)
     generation_key = forms.UUIDField()
 
-    def clean_device_class(self):
-        value = self.cleaned_data["device_class"].strip()
+    def clean_device_name(self):
+        value = self.cleaned_data["device_name"].strip()
         if not value:
-            raise forms.ValidationError("Device Class is required.")
+            raise forms.ValidationError("Device Name is required.")
+        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise forms.ValidationError("Device Name cannot contain control characters.")
         return value
 
     def clean_admin_name(self):

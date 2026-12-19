@@ -39,6 +39,7 @@ class InspectionOptions:
     color_space: str | None = None  # required for NumPy input: RGB, BGR, RGBA, BGRA or GRAY
     name: str | None = None
     annotate: bool = True
+    device_name: str | None = None  # supplied by the operator or registered reference
 
 
 @dataclass
@@ -234,6 +235,8 @@ class InspectionEngine:
             with Stopwatch() as sw:
                 extraction = build_extraction(data, w, h, s)
                 apply_extraction(result, extraction)
+                if result.device is not None:
+                    result.device.name = options.device_name
                 result.response_flags = parse_flags + [f for f in result.response_flags if f not in parse_flags]
                 sort_and_number(result)
             rec.set("coordinates_s", sw.elapsed)

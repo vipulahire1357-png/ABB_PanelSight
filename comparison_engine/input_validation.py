@@ -182,6 +182,27 @@ class Evidence:
     review_notes: list[tuple[str, str]] = field(default_factory=list)  # (code, message)
 
 
+def use_registered_device_name(evidence: Evidence, name: str) -> None:
+    """Project the operator's name onto verified evidence for comparison."""
+    if (not name or _get(evidence.reference, "device_class", "name") != name or
+            _get(evidence.inspection, "device_class", "name") != name):
+        raise EvidenceError("REFERENCE_IDENTITY_MISMATCH", "The registered device name is inconsistent.")
+    for perception in (evidence.insp_original, evidence.insp_perception):
+        if perception.device is None or perception.device.name != name:
+            raise EvidenceError("INVALID_INSPECTION_METADATA", "The inspection device name is inconsistent.")
+    # Legacy references may contain an extracted name. Keep the verified stored
+    # evidence and digest intact while projecting the registered name for comparison.
+    for perception in (evidence.ref_original, evidence.ref_perception):
+        if perception.device is not None:
+            perception.device = perception.device.model_copy(update={"name": name})
+    evidence.reference = {
+        **evidence.reference,
+        "corrections": [entry for entry in evidence.reference.get("corrections", [])
+                        if not (isinstance(entry, dict) and entry.get("obs_id") == "DEVICE"
+                                and entry.get("field") == "name")],
+    }
+
+
 def _get(d: dict, *keys, default=None):
     cur: Any = d
     for key in keys:

@@ -6,8 +6,8 @@ import uuid
 from pathlib import Path
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import F
-from django.http import FileResponse, Http404, JsonResponse
+from django.db.models import F, Q
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
@@ -21,7 +21,7 @@ from .services.corrections import apply_inspection_label_edits, persist_inspecti
 from .services.comparison import compare_inspection_safely
 from .services.inspections import (ReferenceUnavailable, eligible_references, get_reference_binding,
                                    publish_inspection, run_inspection)
-from .services.perception import crop_png, decode_upload
+from .services.perception import crop_png, decode_upload, regenerate_overlay
 from .services.projects import active_projects
 from .services.storage import draft_dir, draft_file, draft_path, write_bytes
 
@@ -31,7 +31,9 @@ def _error(message, status=400):
 def _draft(request, draft_id):
     if not request.session.session_key:
         raise Http404
-    return get_object_or_404(InspectionDraft, id=draft_id, session_key=request.session.session_key)
+    key = request.session.session_key
+    scope = Q(batch__isnull=True, session_key=key) | Q(batch__session_key=key)
+    return get_object_or_404(InspectionDraft.objects.filter(scope), id=draft_id, created_by=actor(request))
 
 def _set_common_session(request, project_id, panel_id, associate_name):
     request.session["panelsight_inspection_project"] = str(project_id)
@@ -58,7 +60,8 @@ def inspect_page(request):
         "panel_id": draft.panel_id if draft else request.session.get("panelsight_inspection_panel", ""),
         "associate_name": draft.associate_name if draft else request.session.get("panelsight_associate", ""),
         "selected_reference": str(draft.golden_reference_id) if draft else "",
-        "references": [{"reference_id": item["reference_id"], "device_class": item["device_class"]} for item in references],
+        "references": [{"reference_id": item["reference_id"], "device_class": item["binding"].reference.registered_name}
+                       for item in references],
         "has_references": bool(references), "draft": draft, "generation_key": uuid.uuid4(),
         "success_message": request.session.pop("panelsight_inspection_success", ""),
     }
@@ -150,6 +153,8 @@ def generate_inspection(request):
         draft.save(update_fields=["source_image_path", "crop_image_path", "updated_at"])
         metadata, annotated = run_inspection(crop_bytes, f"inspection{extension}")
         metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
+        if metadata.get("device"):
+            metadata["device"]["name"] = binding.reference.registered_name
         draft.original_perception = metadata
         draft.perception = json.loads(json.dumps(metadata))
         draft.state = (InspectionDraft.State.ERROR if metadata.get("status") == ProcessingStatus.ERROR.value
@@ -188,7 +193,9 @@ def correct_inspection(request, draft_id):
         written = False
         try:
             with transaction.atomic():
-                claimed = InspectionDraft.objects.filter(id=draft.id, session_key=request.session.session_key,
+                claimed = InspectionDraft.objects.filter(id=draft.id,
+                    **({"batch__session_key": request.session.session_key} if draft.batch_id else
+                       {"session_key": request.session.session_key, "batch__isnull": True}),
                     state=InspectionDraft.State.READY, revision=revision).update(revision=revision + 1)
                 if not claimed:
                     return _error("This inspection changed. Reload it before editing.", 409)
@@ -207,6 +214,8 @@ def correct_inspection(request, draft_id):
 @require_POST
 def reanalyse_inspection(request, draft_id):
     draft = _draft(request, draft_id)
+    if draft.panel_preparation:
+        return _error("Retry failed panel devices from the panel record.", 409)
     if draft.state not in {InspectionDraft.State.READY, InspectionDraft.State.ERROR}:
         return _error("This inspection cannot be reanalysed in its current state.", 409)
     try:
@@ -232,6 +241,8 @@ def reanalyse_inspection(request, draft_id):
         crop_bytes = draft_path(draft.crop_image_path).read_bytes()
         metadata, annotated = run_inspection(crop_bytes, "inspection.png")
         metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
+        if metadata.get("device"):
+            metadata["device"]["name"] = draft.golden_reference.registered_name
         folder = draft_path(draft.crop_image_path).parent
         if annotated:
             write_bytes(folder / f"annotated-r{draft.revision}.jpg", annotated)
@@ -252,6 +263,8 @@ def reanalyse_inspection(request, draft_id):
 @require_POST
 def discard_inspection(request, draft_id):
     draft = _draft(request, draft_id)
+    if draft.panel_preparation:
+        return _error("Manage panel images in the panel preparation card.", 409)
     if draft.state in {InspectionDraft.State.PROCESSING, InspectionDraft.State.SUBMITTING, InspectionDraft.State.SUBMITTED}:
         return _error("A submitted or submitting inspection cannot be discarded.", 409)
     _set_common_session(request, draft.project_id, draft.panel_id, draft.associate_name)
@@ -272,6 +285,8 @@ def discard_inspection(request, draft_id):
 @require_POST
 def submit_inspection(request, draft_id):
     draft = _draft(request, draft_id)
+    if draft.panel_preparation:
+        return _error("Submit this device through its panel.", 409)
     try:
         payload = json.loads(request.body or b"{}")
         if not isinstance(payload, dict) or set(payload) != {"revision", "confirmed"}:
@@ -298,6 +313,18 @@ def submit_inspection(request, draft_id):
 @require_GET
 def inspection_draft_image(request, draft_id, kind):
     draft = _draft(request, draft_id)
+    if kind == "annotated" and draft.panel_preparation:
+        if not draft.perception or not draft.crop_image_path:
+            raise Http404
+        try:
+            from .services.panels import _image_bytes
+            _image_bytes(draft)
+            image = regenerate_overlay(draft_file(draft, draft.crop_image_path), draft.perception)
+        except (ValueError, OSError):
+            raise Http404 from None
+        response = HttpResponse(image, content_type="image/jpeg")
+        response["Cache-Control"] = "private, no-store"
+        return response
     paths = {"source": draft.source_image_path, "crop": draft.crop_image_path}
     if kind == "annotated":
         parent = Path(draft.crop_image_path).parent.as_posix()

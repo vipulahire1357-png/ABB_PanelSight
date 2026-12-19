@@ -1,0 +1,59 @@
+{% extends 'webapp/base.html' %}
+{% load static %}
+{% block title %}Image Preparation and Inspect | ABB PanelSight{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow red">INSPECTION WORKFLOW</div><h1>Image Preparation and Inspect</h1><p>Prepare device images for a panel, then inspect them together.</p></div><div class="step-chip"><b>PHASE 3</b><span>Panel inspection</span></div></section>
+<div id="notice" class="notice" role="status" hidden></div>
+<section class="panel inspect-details-panel">
+  <div class="section-heading"><div class="section-index">01</div><div><h2>Inspection Details</h2><p>Identify the project, panel and inspector.</p></div></div>
+  <fieldset class="inspection-detail-grid" id="panel-details" {% if pending_devices %}disabled{% endif %}>
+    <label>Select Project <span class="required">*</span><select id="inspection-project" required>
+      <option value="">Select an active project</option>{% for project in projects %}<option value="{{ project.id }}" {% if selected_project == project.id|stringformat:'s' %}selected{% endif %}>{{ project.name }}</option>{% endfor %}
+    </select></label>
+    <label>Panel ID <span class="required">*</span><input id="panel-id" maxlength="120" required value="{{ panel_id }}" placeholder="e.g. PNL-001" autocomplete="off"></label>
+    <label>Inspector Name <span class="required">*</span><input id="inspector-name" maxlength="120" required value="{{ inspector_name }}" placeholder="Inspector name" autocomplete="name"></label>
+  </fieldset>
+  {% if pending_devices %}<div class="locked-context">Panel details are bound to the pending images. Remove them to change the details.</div>{% endif %}
+</section>
+<section class="panel image-preparation-panel">
+  <div class="section-heading"><div class="section-index">02</div><div><h2>Image Preparation</h2><p>Prepare each available device image for this panel.</p></div></div>
+  <form id="panel-prepare-form" action="{% url 'webapp:panel_prepare' %}" method="post" enctype="multipart/form-data">{% csrf_token %}
+    <div class="form-grid"><label>Device Name <span class="required">*</span><select id="reference-id" required>
+      <option value="">Select a registered device</option>{% for ref in references %}<option value="{{ ref.reference_id }}">{{ ref.device_name }}</option>{% endfor %}
+    </select></label></div>
+    <div id="reference-message" class="reference-empty" {% if references %}hidden{% endif %}>Select an active project with submitted Golden References.</div>
+    <input type="hidden" name="crop" id="crop-value"><input type="hidden" name="replace_id" id="replace-id">
+    <div class="upload-row"><label class="button secondary upload-button">Upload Image<input id="image-input" name="image" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden></label><button id="open-camera" class="button secondary" type="button">Take Photo</button><span id="file-name" class="file-hint">JPG, PNG or WEBP · validated against engine limits</span></div>
+    <div id="crop-area" class="crop-area" hidden>
+      <div class="crop-toolbar"><div><b>Manual Crop</b><span>Drag the crosshair to select, then move or resize the crop.</span></div><div class="crop-tools"><button id="reset-crop" type="button" class="text-button">Reset Crop</button><button id="replace-image" type="button" class="text-button">Replace Image</button><button id="clear-image" type="button" class="text-button muted">Clear Image</button></div></div>
+      <div class="canvas-wrap"><canvas id="crop-canvas" aria-label="Image crop selection canvas"></canvas></div>
+      <div class="crop-footer"><span id="crop-size">Full image selected</span><button id="confirm-crop" class="button small secondary" type="button">Confirm Crop</button><span id="crop-confirmed" class="confirmed" hidden>✓ Crop confirmed</span></div>
+      <div id="crop-preview-wrap" class="crop-preview" hidden><span>Confirmed crop preview</span><img id="crop-preview" alt="Preview of confirmed device crop"></div>
+    </div>
+    <div class="form-actions"><button class="button primary" type="submit" id="prepare-device">Submit</button><button class="button secondary" id="cancel-replace" type="button" hidden>Cancel replacement</button><span class="action-note">Images are saved for the panel. ABBY starts after Inspect.</span></div>
+  </form>
+  <div class="divider"></div>
+  <div id="pending-devices">
+    <h3>Pending device images</h3>
+    {% for draft in pending_devices %}<article class="reference-row">
+      <a href="{% url 'webapp:inspection_draft_image' draft.id 'crop' %}" target="_blank" rel="noopener"><img src="{% url 'webapp:inspection_draft_image' draft.id 'crop' %}" alt="Pending crop"></a>
+      <div class="reference-main"><b>{{ draft.golden_reference.registered_name }}</b><small>Confirmed crop</small></div>
+      <button class="button small secondary replace-pending" type="button" data-id="{{ draft.id }}" data-reference="{{ draft.golden_reference_id }}">Replace</button>
+      <button class="button small danger-outline remove-pending" type="button" data-url="{% url 'webapp:panel_remove' draft.id %}">Remove</button>
+    </article>{% empty %}<div class="empty-state"><span>No device images prepared for this panel.</span></div>{% endfor %}
+  </div>
+  <div class="form-actions"><button id="start-panel" class="button primary" type="button" {% if not pending_devices %}disabled{% endif %} data-ids="{% for draft in pending_devices %}{{ draft.id }}{% if not forloop.last %},{% endif %}{% endfor %}">Inspect <span>→</span></button></div>
+</section>
+<section class="panel inspection-output-panel" id="inspection-output" data-queue-url="{% url 'webapp:panel_queue' %}" data-start-template="{% url 'webapp:panel_start' '00000000-0000-0000-0000-000000000000' %}" data-references-template="{% url 'webapp:panel_references' '00000000-0000-0000-0000-000000000000' %}" data-correct-template="{% url 'webapp:inspection_correct' '00000000-0000-0000-0000-000000000000' %}" data-retry-template="{% url 'webapp:panel_retry' '00000000-0000-0000-0000-000000000000' %}" data-submit-template="{% url 'webapp:panel_submit' '00000000-0000-0000-0000-000000000000' %}">
+  <div class="section-heading"><div class="section-index">03</div><div><h2>Inspection Output</h2><p>Track panel processing and optionally review device observations.</p></div></div>
+  {% if recoverable_batches %}<div class="panel-device-list"><h3>Resume previous panels</h3>
+    {% for batch in recoverable_batches %}<form class="reference-row" method="post" action="{% url 'webapp:panel_resume' batch.id %}">{% csrf_token %}
+      <div class="reference-main"><b>{{ batch.panel_id }}</b><small>{{ batch.project.name }} · {{ batch.get_state_display }}</small></div>
+      <button class="button secondary small" type="submit">Resume</button>
+    </form>{% endfor %}
+  </div>{% endif %}
+  <div id="panel-queue" data-signature="{{ queue_signature }}">{% include 'webapp/_panel_queue.html' %}</div>
+</section>
+<dialog id="camera-dialog" class="camera-dialog"><div class="dialog-head"><div><h2>Take Photo</h2><p>Frame the device and capture a clear image.</p></div><button id="close-camera" class="close-button" type="button" aria-label="Close camera">×</button></div><label class="camera-select-label">Camera<select id="camera-select"></select></label><video id="camera-video" autoplay playsinline></video><canvas id="capture-canvas" hidden></canvas><div class="dialog-actions"><button id="retake-photo" class="button secondary" type="button" hidden>Retake</button><button id="capture-photo" class="button primary" type="button">Capture Photo</button><button id="use-photo" class="button primary" type="button" hidden>Use Photo</button></div><div id="camera-error" class="inline-error" role="alert"></div></dialog>
+{% endblock %}
+{% block scripts %}<script src="{% static 'webapp/js/panel_workflow.js' %}" defer></script>{% endblock %}

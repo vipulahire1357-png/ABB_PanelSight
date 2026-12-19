@@ -125,9 +125,14 @@ def allocate_attempt(reference: GoldenReference, panel_id: str) -> int:
         return counter.values_list("next_attempt", flat=True).get() - 1
 
 @measured("inspection_publish")
-def publish_inspection(draft: InspectionDraft, *, confirmed: bool, expected_revision: int) -> Inspection:
+def publish_inspection(draft: InspectionDraft, *, confirmed: bool = False, expected_revision: int,
+                       panel_batch=None, publication_files=None) -> Inspection:
     """Write immutable files into the reference's class folder and publish one database record."""
-    if confirmed is not True:
+    if draft.panel_preparation:
+        if (panel_batch is None or draft.batch_id != panel_batch.id or
+                panel_batch.state != panel_batch.State.SUBMITTING):
+            raise ValueError("Submit this device through its panel batch.")
+    elif confirmed is not True:
         raise ValueError("Confirm that the reviewed observations represent the image.")
     if draft.revision != expected_revision:
         raise ValueError("This inspection draft changed. Reload before submitting.")
@@ -157,6 +162,10 @@ def publish_inspection(draft: InspectionDraft, *, confirmed: bool, expected_revi
         raise ValueError("Inspection source or canonical crop is missing.") from exc
     if hashlib.sha256(crop_bytes).hexdigest() != reviewed.image.sha256:
         raise ValueError("Canonical crop does not match the inspected image hash.")
+    if draft.panel_preparation and (
+            hashlib.sha256(source_bytes).hexdigest() != draft.source_sha256 or
+            hashlib.sha256(crop_bytes).hexdigest() != draft.crop_sha256):
+        raise ValueError("The stored panel image failed its integrity check.")
     annotation = _overlay_for_draft(draft, reviewed.model_dump(mode="json"))
     with transaction.atomic():
         claimed = InspectionDraft.objects.filter(id=draft.id, session_key=draft.session_key,
@@ -191,11 +200,15 @@ def publish_inspection(draft: InspectionDraft, *, confirmed: bool, expected_revi
                              "annotated_sha256": hashlib.sha256(annotation).hexdigest()},
             "crop_box": draft.crop_box, "original_perception": draft.original_perception,
             "perception": reviewed.model_dump(mode="json"), "corrections": draft.corrections,
-            "review_information": {"associate_confirmed": True, "revision": draft.revision},
+            "review_information": {"associate_confirmed": confirmed is True and panel_batch is None,
+                                   "corrections_saved": bool(draft.corrections), "revision": draft.revision},
             "processing_warnings": [issue.model_dump(mode="json") for issue in reviewed.issues],
             "coordinate_conventions": reviewed.coordinates.model_dump(mode="json"),
             "provider": reviewed.provider.model_dump(mode="json"), "metrics": reviewed.metrics.model_dump(mode="json"),
         }
+        if panel_batch is not None:
+            metadata["panel_batch_id"] = str(panel_batch.id)
+            metadata["inspector_name"] = draft.associate_name
         metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
         # Phase 2 already created this exact reference class folder; no parallel folder is created.
         if not folder.is_dir() or not (class_folder / "Metadata").is_dir():
@@ -218,6 +231,7 @@ def publish_inspection(draft: InspectionDraft, *, confirmed: bool, expected_revi
                 raise ValueError("The project was archived before submission.")
             record = Inspection.objects.create(
                 id=inspection_id, source_draft=current, golden_reference=draft.golden_reference, submitted_by=current.created_by,
+                panel_batch=panel_batch,
                 panel_id=draft.panel_id, associate_name=draft.associate_name, attempt_number=attempt,
                 device_name=reviewed.device.name if reviewed.device else "",
                 device_id=reviewed.device_id.text if reviewed.device_id and reviewed.device_id.text else "",
@@ -231,14 +245,21 @@ def publish_inspection(draft: InspectionDraft, *, confirmed: bool, expected_revi
             current.source_image_path = ""
             current.crop_image_path = ""
             current.save(update_fields=["state", "source_image_path", "crop_image_path", "updated_at"])
-        # The submitted evidence now lives in the class folder. Remove only this draft's temp folder.
-        try:
-            draft_folder = source_path.parent.resolve()
-            media_root = Path(settings.MEDIA_ROOT).resolve()
-            if draft_folder.name == str(draft.id) and media_root in draft_folder.parents:
-                shutil.rmtree(draft_folder)
-        except OSError:
-            pass
+        if publication_files is not None:
+            publication_files.extend(stored)
+        # A panel may publish several devices inside one transaction.
+        def remove_draft_files():
+            try:
+                draft_folder = source_path.parent.resolve()
+                media_root = Path(settings.MEDIA_ROOT).resolve()
+                if draft_folder.name == str(draft.id) and media_root in draft_folder.parents:
+                    shutil.rmtree(draft_folder)
+            except OSError:
+                pass
+        if panel_batch is None:
+            remove_draft_files()
+        else:
+            transaction.on_commit(remove_draft_files)
         return record
     except Exception:
         for path in stored:
