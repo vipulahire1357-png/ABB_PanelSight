@@ -5,13 +5,14 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <title>{% block title %}ABB PanelSight{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'webapp/images/abb-logo.svg' %}">
   <link rel="stylesheet" href="{% static 'webapp/css/app.css' %}">
   {% block head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
   <div class="shell">
     <aside class="sidebar" aria-label="Main navigation">
-      <a class="brand" href="{% url 'webapp:setup' %}"><span class="brand-mark">ABB</span><span>PanelSight</span></a>
+      <a class="brand" href="{% url 'webapp:setup' %}"><img class="abb-logo" src="{% static 'webapp/images/abb-logo.svg' %}" alt="ABB"><span>PanelSight</span></a>
       <div class="nav-caption">WORKSPACE</div>
       <nav>
         <a class="nav-item {% if active_page == 'setup' %}active{% endif %}" href="{% url 'webapp:setup' %}" aria-label="Inspection Setup" title="Inspection Setup" {% if active_page == 'setup' %}aria-current="page"{% endif %}><span class="nav-icon">01</span>Inspection Setup</a>
@@ -24,9 +25,9 @@
       </div>
     </aside>
     <main class="main">
-      <header class="topbar"><div><div class="eyebrow">INDUSTRIAL INSPECTION</div><div class="top-title">ABB PanelSight</div></div><div class="top-right"><span class="status-pill"><i></i> {% if active_page == 'inspect' %}Image Preparation and Inspect{% elif active_page == 'results' %}Inspection Result and Review{% elif active_page == 'history' %}Inspection History{% else %}Inspection Setup{% endif %}</span></div></header>
+      <header class="topbar"><div><div class="eyebrow">INDUSTRIAL INSPECTION</div><div class="top-title"><img class="abb-logo" src="{% static 'webapp/images/abb-logo.svg' %}" alt="ABB"><span>PanelSight</span></div></div><div class="top-right"><span class="status-pill"><i></i> {% if active_page == 'inspect' %}Image Preparation and Inspect{% elif active_page == 'results' %}Inspection Result and Review{% elif active_page == 'history' %}Inspection History{% else %}Inspection Setup{% endif %}</span></div></header>
       <div class="content">{% block content %}{% endblock %}</div>
-      <footer>ABB PanelSight <span>•</span> Common Inspection Engine</footer>
+      <footer><img class="abb-logo" src="{% static 'webapp/images/abb-logo.svg' %}" alt="ABB"> PanelSight <span>•</span> Common Inspection Engine</footer>
     </main>
   </div>
   <script src="{% static 'webapp/js/workflow.js' %}" defer></script>
