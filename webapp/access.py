@@ -53,6 +53,7 @@ POLICIES = {
     "panel_references": ("inspect", "project"), "panel_prepare": ("inspect", "post"),
     "panel_remove": ("inspect", "inspection_draft"), "panel_start": ("inspect", "project"),
     "panel_queue": ("inspect", None), "panel_retry": ("inspect", "inspection_draft"),
+    "panel_device_output": ("inspect", "inspection_draft"), "panel_thumbnail": ("inspect", "inspection_draft"),
     "panel_submit": ("inspect", "batch"), "panel_resume": ("inspect", None),
     "setup_references": ("admin", "project"),
 }

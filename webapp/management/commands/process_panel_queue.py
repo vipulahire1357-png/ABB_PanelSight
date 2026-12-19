@@ -17,6 +17,7 @@ class Command(BaseCommand):
                 panels.dispatch()
                 panels.wait_for_workers()
                 panels.resume_comparisons()
+                panels.wait_for_workers()
                 if not options["watch"]:
                     self.stdout.write("Panel queue check complete.")
                     return

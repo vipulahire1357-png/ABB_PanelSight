@@ -31,6 +31,8 @@ B = PanelInspectionBatch.State
 _lock = threading.Lock()
 _executor = None
 _running = set()
+_comparison_executor = None
+_comparing = set()
 
 
 def digest(data):
@@ -300,7 +302,7 @@ def retry_device(draft):
 
 
 def submit_batch(batch):
-    """Publish every device atomically, then run existing device comparisons."""
+    """Publish every device atomically; persisted comparisons can then be dispatched."""
     batch.refresh_from_db()
     if batch.state == B.SUBMITTED:
         return list(batch.inspections.order_by("source_draft__created_at", "id"))
@@ -324,6 +326,9 @@ def submit_batch(batch):
         with transaction.atomic():
             claimed = PanelInspectionBatch.objects.filter(pk=batch.id, state=B.READY).update(state=B.SUBMITTING)
             if not claimed:
+                batch.refresh_from_db()
+                if batch.state == B.SUBMITTED:
+                    return list(batch.inspections.order_by("source_draft__created_at", "id"))
                 raise ValueError("The panel is not ready or is already being submitted.")
             batch.state = B.SUBMITTING
             devices = list(batch.devices.select_related("golden_reference", "project").order_by("created_at"))
@@ -340,8 +345,6 @@ def submit_batch(batch):
         for path in files:
             path.unlink(missing_ok=True)
         raise
-    for record in records:
-        compare_inspection_safely(record.id)
     return records
 
 
@@ -361,6 +364,13 @@ def dispatch(batch_id=None):
     """Start bounded workers for durable jobs. Polling or the worker command resumes them."""
     global _executor
     now = timezone.now()
+    # A worker can stop after saving the last device and before updating its batch.
+    stale = PanelInspectionBatch.objects.filter(state__in=[B.QUEUED, B.PROCESSING]).exclude(
+        devices__state__in=[S.QUEUED, S.PROCESSING])
+    if batch_id:
+        stale = stale.filter(pk=batch_id)
+    for stale_id in stale.values_list("id", flat=True):
+        refresh_state(stale_id)
     query = InspectionDraft.objects.filter(panel_preparation=True, batch__isnull=False).filter(
         Q(state=S.QUEUED) | Q(state=S.PROCESSING, claim_until__lt=now))
     if batch_id:
@@ -380,14 +390,36 @@ def dispatch(batch_id=None):
 def wait_for_workers():
     while True:
         with _lock:
-            if not _running:
+            if not _running and not _comparing:
                 return
         time.sleep(0.1)
 
 
 def resume_comparisons(batch_id=None):
-    query = Inspection.objects.filter(panel_batch__state=B.SUBMITTED, comparison_status=Inspection.ComparisonStatus.PENDING)
+    """Dispatch persisted comparisons without blocking the request thread."""
+    global _comparison_executor
+    query = Inspection.objects.filter(panel_batch__state=B.SUBMITTED, comparison_status=Inspection.ComparisonStatus.PENDING).filter(
+        Q(comparison_claim_until__isnull=True) | Q(comparison_claim_until__lt=timezone.now()))
     if batch_id:
         query = query.filter(panel_batch_id=batch_id)
-    for inspection_id in query.values_list("id", flat=True):
+    ids = list(query.order_by("submitted_at", "id").values_list("id", flat=True)[:100])
+    if not ids:
+        return
+    with _lock:
+        if _comparison_executor is None:
+            _comparison_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="panel-compare")
+        for inspection_id in ids:
+            key = str(inspection_id)
+            if key not in _comparing:
+                _comparing.add(key)
+                _comparison_executor.submit(_compare_job, inspection_id)
+
+
+def _compare_job(inspection_id):
+    close_old_connections()
+    try:
         compare_inspection_safely(inspection_id)
+    finally:
+        close_old_connections()
+        with _lock:
+            _comparing.discard(str(inspection_id))

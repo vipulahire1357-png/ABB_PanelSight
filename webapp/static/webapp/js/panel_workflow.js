@@ -24,7 +24,7 @@
     const h = [...b].map(n => n.toString(16).padStart(2, '0')).join('');
     return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-');
   };
-  let prepareKey = null, referenceRequest = 0, editing = null, initialValues = new Map(), refreshing = false;
+  let prepareKey = null, referenceRequest = 0;
   const resetKey = () => { prepareKey = null; };
   for (const field of [project, panel, inspector, reference, $('#image-input'), $('#confirm-crop')]) {
     field?.addEventListener('change', resetKey);
@@ -96,52 +96,4 @@
     } catch (err) { message(err.message, true); button.disabled = false; }
   });
 
-  const refresh = async () => {
-    if (refreshing || editing) return;
-    refreshing = true;
-    try {
-      const response = await fetch(workspace.dataset.queueUrl);
-      const data = await response.json();
-      if (!response.ok || !data.ok || data.signature === queue.dataset.signature || editing) return;
-      const open = new Set($$('details[open][data-open-key]', queue).map(el => el.dataset.openKey));
-      queue.innerHTML = data.html; queue.dataset.signature = data.signature;
-      $$('details[data-open-key]', queue).forEach(el => { el.open = open.has(el.dataset.openKey); });
-    } catch (_) { /* A later poll can recover the queue. */ }
-    finally { refreshing = false; }
-  };
-  queue.addEventListener('click', async event => {
-    const button = event.target.closest('button');
-    if (!button) return;
-    const device = button.closest('[data-device]'), record = button.closest('[data-panel]');
-    if (button.matches('.panel-edit') && device) {
-      if (editing) return message('Save or cancel the current device edits first.', true);
-      editing = device; initialValues = new Map();
-      $$('.panel-edit-label', device).forEach(input => {
-        initialValues.set(input, input.value); input.hidden = false; input.previousElementSibling.hidden = true;
-      });
-      button.hidden = true; $('.panel-save', device).hidden = false; $('.panel-cancel', device).hidden = false;
-    } else if (button.matches('.panel-cancel') && device) {
-      for (const [input, value] of initialValues) { input.value = value; input.hidden = true; input.previousElementSibling.hidden = false; }
-      $('.panel-edit', device).hidden = false; button.hidden = true; $('.panel-save', device).hidden = true;
-      editing = null; refresh();
-    } else if (button.matches('.panel-save') && device) {
-      const edits = {};
-      for (const [input, value] of initialValues) if (input.value !== value) edits[input.dataset.obs] = input.value;
-      button.disabled = true;
-      try {
-        await json(urlFor('correctTemplate', device.dataset.device), {revision: Number(device.dataset.revision), edits});
-        editing = null; await refresh(); message('Device corrections saved.');
-      } catch (err) { message(err.message, true); button.disabled = false; }
-    } else if (button.matches('.panel-retry') && device) {
-      button.disabled = true;
-      try { await json(urlFor('retryTemplate', device.dataset.device), {}); await refresh(); }
-      catch (err) { message(err.message, true); button.disabled = false; }
-    } else if (button.matches('.panel-submit') && record) {
-      if (editing) return message('Save or cancel device edits before submitting the panel.', true);
-      button.disabled = true; button.textContent = 'Submitting…';
-      try { await json(urlFor('submitTemplate', record.dataset.panel), {}); await refresh(); message('Panel submitted for comparison.'); }
-      catch (err) { message(err.message, true); button.disabled = false; button.textContent = 'Submit for Comparison'; }
-    }
-  });
-  setInterval(refresh, 5000);
 })();

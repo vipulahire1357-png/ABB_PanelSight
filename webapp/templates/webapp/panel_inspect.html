@@ -52,8 +52,28 @@
       <button class="button secondary small" type="submit">Resume</button>
     </form>{% endfor %}
   </div>{% endif %}
-  <div id="panel-queue" data-signature="{{ queue_signature }}">{% include 'webapp/_panel_queue.html' %}</div>
+  <div id="panel-queue-summary">{% include 'webapp/_panel_queue_summary.html' %}</div>
+  <div class="panel-queue-filters">
+    <label>Status <select id="panel-status-filter">
+      <option value="all" {% if queue_status == 'all' %}selected{% endif %}>All</option>
+      <option value="processing" {% if queue_status == 'processing' %}selected{% endif %}>Processing</option>
+      <option value="ready" {% if queue_status == 'ready' %}selected{% endif %}>Ready for Comparison</option>
+      <option value="attention" {% if queue_status == 'attention' %}selected{% endif %}>Attention Required</option>
+      <option value="submitted" {% if queue_status == 'submitted' %}selected{% endif %}>Submitted</option>
+    </select></label>
+    <label>Panel ID search <input id="panel-search" type="search" maxlength="120" value="{{ queue_search }}" placeholder="Search panel ID"></label>
+  </div>
+  <div class="panel-queue-status" data-queue-status role="status" hidden></div>
+  <button type="button" class="button secondary small" data-return-edits hidden>Return to unsaved edits</button>
+  <div id="panel-queue" data-signature="{{ queue_signature }}" data-page="{{ queue_page.number }}">{% include 'webapp/_panel_queue.html' %}</div>
+  <div id="panel-queue-pages">{% include 'webapp/_panel_queue_pages.html' %}</div>
 </section>
+<dialog class="viewer-dialog" id="panel-viewer-dialog">
+  <div class="dialog-head"><h2>Enlarged evidence</h2><button type="button" class="button secondary" data-close-panel-viewer>Close</button></div>
+  <div data-panel-dialog-content></div>
+</dialog>
 <dialog id="camera-dialog" class="camera-dialog"><div class="dialog-head"><div><h2>Take Photo</h2><p>Frame the device and capture a clear image.</p></div><button id="close-camera" class="close-button" type="button" aria-label="Close camera">×</button></div><label class="camera-select-label">Camera<select id="camera-select"></select></label><video id="camera-video" autoplay playsinline></video><canvas id="capture-canvas" hidden></canvas><div class="dialog-actions"><button id="retake-photo" class="button secondary" type="button" hidden>Retake</button><button id="capture-photo" class="button primary" type="button">Capture Photo</button><button id="use-photo" class="button primary" type="button" hidden>Use Photo</button></div><div id="camera-error" class="inline-error" role="alert"></div></dialog>
 {% endblock %}
-{% block scripts %}<script src="{% static 'webapp/js/panel_workflow.js' %}" defer></script>{% endblock %}
+{% block scripts %}<script src="{% static 'webapp/js/panel_workflow.js' %}" defer></script>
+<script src="{% static 'webapp/js/panel_queue.js' %}" defer></script>
+<script src="{% static 'webapp/js/panel_viewer.js' %}" defer></script>{% endblock %}

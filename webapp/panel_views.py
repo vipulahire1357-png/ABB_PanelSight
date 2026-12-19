@@ -1,11 +1,14 @@
 """Panel preparation and queue endpoints."""
 import hashlib
+import io
 import json
 import uuid
 
+from PIL import Image
+
 from django.db import IntegrityError
 from django.db.models import Q
-from django.http import Http404, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.template.loader import render_to_string
 from django.views.decorators.http import require_GET, require_POST
@@ -13,7 +16,9 @@ from django.views.decorators.http import require_GET, require_POST
 from .access import actor, projects_for
 from .models import InspectionDraft, PanelInspectionBatch
 from .services import panels
+from .services import panel_output
 from .services.inspections import eligible_references
+from .services.storage import draft_file
 
 
 def error(exc, status=400):
@@ -54,27 +59,7 @@ def owned_batch(request, batch_id):
 
 
 def queue_context(request):
-    batches = PanelInspectionBatch.objects.filter(session_key=request.session.session_key,
-        created_by=actor(request), project__in=projects_for(request, "inspect")).select_related("project")
-    rows = []
-    signature = []
-    for batch in batches:
-        state = panels.refresh_state(batch.id)
-        batch.state = state
-        devices = list(batch.devices.select_related("golden_reference").order_by("created_at"))
-        inspections = {i.source_draft_id: i for i in batch.inspections.all()}
-        for draft in devices:
-            upper, lower = (draft.perception or {}).get("upper", []), (draft.perception or {}).get("lower", [])
-            draft.ferrule_rows = [{"upper": upper[i] if i < len(upper) else None,
-                                   "lower": lower[i] if i < len(lower) else None}
-                                  for i in range(max(len(upper), len(lower)))]
-            draft.result_record = inspections.get(draft.id)
-        rows.append({"batch": batch, "devices": devices,
-                     "terminal": state in {panels.B.READY, panels.B.ERROR, panels.B.SUBMITTED}})
-        signature.append((str(batch.id), state, [(str(d.id), d.state, d.revision, d.last_error,
-            d.result_record.comparison_status if d.result_record else "") for d in devices]))
-    return {"panel_rows": rows, "queue_signature": hashlib.sha256(
-        json.dumps(signature, default=str).encode()).hexdigest()}
+    return panel_output.build_queue(request, projects_for(request, "inspect"))
 
 
 @require_GET
@@ -207,8 +192,48 @@ def queue(request):
     panels.dispatch()
     panels.resume_comparisons()
     context = queue_context(request)
-    return JsonResponse({"ok": True, "signature": context["queue_signature"],
-                         "html": render_to_string("webapp/_panel_queue.html", context, request=request)})
+    response = {"ok": True, "signature": context["queue_signature"]}
+    if request.GET.get("signature") != context["queue_signature"]:
+        response["page"] = context["queue_page"].number
+        for key, template in (("html", "_panel_queue.html"), ("summary", "_panel_queue_summary.html"),
+                              ("pages", "_panel_queue_pages.html")):
+            response[key] = render_to_string("webapp/" + template, context, request=request)
+    return JsonResponse(response)
+
+
+@require_GET
+def device_output(request, draft_id):
+    draft = owned_draft(request, draft_id)
+    if draft.state != panels.S.READY or not draft.batch_id:
+        return error("Device observations are unavailable.", 409)
+    context = panel_output.review_data(draft)
+    return JsonResponse({"ok": True, "revision": draft.revision,
+                         "html": render_to_string("webapp/_panel_device_output.html", context, request=request)})
+
+
+@require_GET
+def thumbnail(request, draft_id):
+    draft = owned_draft(request, draft_id)
+    if not draft.crop_image_path or not draft.crop_sha256:
+        raise Http404
+    etag = '"thumb-v1-' + draft.crop_sha256 + '"'
+    if request.headers.get("If-None-Match") == etag:
+        response = HttpResponse(status=304)
+    else:
+        try:
+            data = draft_file(draft, draft.crop_image_path).read_bytes()
+            if hashlib.sha256(data).hexdigest() != draft.crop_sha256:
+                raise ValueError("Image integrity check failed.")
+            with Image.open(io.BytesIO(data)) as image:
+                image.thumbnail((160, 110))
+                output = io.BytesIO()
+                image.convert("RGB").save(output, format="JPEG", quality=85)
+        except (OSError, ValueError):
+            raise Http404 from None
+        response = HttpResponse(output.getvalue(), content_type="image/jpeg")
+    response["ETag"] = etag
+    response["Cache-Control"] = "private, max-age=3600"
+    return response
 
 
 @require_POST
@@ -229,4 +254,5 @@ def submit(request, batch_id):
         records = panels.submit_batch(batch)
     except (ValueError, OSError, IntegrityError) as exc:
         return error(exc, 409)
+    panels.resume_comparisons(batch.id)
     return JsonResponse({"ok": True, "inspection_ids": [str(r.id) for r in records]})

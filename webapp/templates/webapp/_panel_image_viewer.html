@@ -1,0 +1,23 @@
+<section class="review-viewer panel-image-viewer" data-panel-viewer data-width="{{ image_width }}" data-height="{{ image_height }}">
+  <div class="viewer-heading"><h3>{% if annotated %}Annotated image{% else %}Original crop{% endif %}</h3>
+    <a class="button secondary small" href="{% if annotated %}{% url 'webapp:inspection_draft_image' draft.id 'annotated' %}?r={{ draft.revision }}{% else %}{% url 'webapp:inspection_draft_image' draft.id 'crop' %}{% endif %}" target="_blank" rel="noopener">View image</a>
+  </div>
+  <svg class="evidence-svg" data-panel-svg viewBox="0 0 {{ image_width }} {{ image_height }}" tabindex="0"
+       aria-label="{% if annotated %}Annotated{% else %}Original{% endif %} crop. Use arrow keys to pan when zoomed.">
+    <image href="{% if annotated %}{% url 'webapp:inspection_draft_image' draft.id 'annotated' %}?r={{ draft.revision }}{% else %}{% url 'webapp:inspection_draft_image' draft.id 'crop' %}{% endif %}"
+           x="0" y="0" width="{{ image_width }}" height="{{ image_height }}"></image>
+    {% if annotated %}{% for box in boxes %}
+    <rect class="panel-box status-{{ box.status }}{% if box.group == 'Unassigned' %} unassigned-box{% endif %}" data-box="{{ box.id }}" x="{{ box.x }}" y="{{ box.y }}"
+          width="{{ box.width }}" height="{{ box.height }}" vector-effect="non-scaling-stroke"
+          tabindex="0" role="button" aria-label="Select {{ box.group }} {{ box.id }}">
+      <title>{{ box.group }} · {{ box.id }}</title>
+    </rect>{% endfor %}{% endif %}
+  </svg>
+  <div class="viewer-controls">
+    <button type="button" class="button secondary small" data-panel-zoom="out" aria-label="Zoom out">−</button>
+    <span data-panel-zoom-label>100%</span>
+    <button type="button" class="button secondary small" data-panel-zoom="in" aria-label="Zoom in">+</button>
+    <button type="button" class="button secondary small" data-panel-reset>Reset zoom</button>
+    <button type="button" class="button secondary small" data-panel-enlarge>Enlarge</button>
+  </div>
+</section>

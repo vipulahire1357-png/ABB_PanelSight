@@ -3,11 +3,13 @@ import copy
 import hashlib
 import io
 import json
+import threading
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
+from PIL import Image
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, override_settings
@@ -26,7 +28,10 @@ NAMES = ["VMR", "Fuse", "MCB", "Terminal Block"]
 
 
 def post_json(client, name, args, data):
-    return client.post(reverse("webapp:" + name, args=args), json.dumps(data), content_type="application/json")
+    response = client.post(reverse("webapp:" + name, args=args), json.dumps(data), content_type="application/json")
+    if name == "panel_submit" and response.status_code == 200:
+        panels.wait_for_workers()
+    return response
 
 
 @pytest.fixture
@@ -260,7 +265,7 @@ def test_invalid_reference_and_malformed_perception_retry(workspace):
     with patch("webapp.panel_views.panels.dispatch"):
         batch_id = start(client, project, [draft_id]).json()["batch_id"]
         queue = client.get(reverse("webapp:panel_queue")).json()["html"]
-    assert "Processing" in queue
+    assert "Queued" in queue and "0 of 1 devices processed" in queue
     with patch("webapp.services.panels.run_inspection", return_value=({"invalid": True}, None)):
         panels.process_device(draft_id)
     draft = InspectionDraft.objects.get(pk=draft_id)
@@ -313,6 +318,9 @@ def test_authenticated_owner_can_resume_in_new_session(workspace):
         assert resumed.get(reverse("webapp:inspection_draft_image", args=[draft_id, "crop"])).status_code == 200
         with patch("webapp.services.panels.run_inspection", side_effect=perception):
             panels.process_device(draft_id)
+        for route in ("panel_device_output", "panel_thumbnail"):
+            assert stranger.get(reverse("webapp:" + route, args=[draft_id])).status_code == 404
+            assert resumed.get(reverse("webapp:" + route, args=[draft_id])).status_code == 200
         draft = InspectionDraft.objects.get(pk=draft_id)
         with patch("webapp.services.corrections.regenerate_overlay", return_value=b"overlay"):
             response = post_json(resumed, "inspection_correct", [draft.id],
@@ -320,3 +328,144 @@ def test_authenticated_owner_can_resume_in_new_session(workspace):
         assert response.status_code == 200, response.content
         assert post_json(resumed, "panel_submit", [batch_id], {}).status_code == 200
         assert post_json(original, "panel_submit", [batch_id], {}).status_code == 404
+
+
+def test_queue_progress_attention_order_and_authorized_lazy_evidence(workspace):
+    client, project, refs, case, perception, _ = workspace
+    ids = [prepare(client, project, ref, case).json()["draft_id"] for ref in refs]
+    queue_url = reverse("webapp:panel_queue")
+    with patch("webapp.panel_views.panels.dispatch"), patch("webapp.panel_views.panels.resume_comparisons"):
+        batch_id = start(client, project, ids).json()["batch_id"]
+        initial = client.get(queue_url).json()
+        assert "0 of 4 devices processed" in initial["html"]
+        assert "Queued" in initial["html"]
+        assert client.get(queue_url, {"signature": initial["signature"]}).json().keys() == {"ok", "signature"}
+
+        with patch("webapp.services.panels.run_inspection", side_effect=perception):
+            for draft_id in ids[:3]:
+                panels.process_device(draft_id)
+        for draft_id, observation in ((ids[1], {"status": "ambiguous", "needs_review": True}),
+                                      (ids[2], {"status": "occluded", "needs_review": True})):
+            draft = InspectionDraft.objects.get(pk=draft_id)
+            draft.perception["status"] = "NEEDS_REVIEW"
+            draft.perception["upper"][0].update(observation)
+            draft.save(update_fields=["perception"])
+        partial = client.get(queue_url, {"status": "processing"}).json()
+        assert "3 of 4 devices processed" in partial["html"]
+        assert partial["signature"] != initial["signature"]
+        with patch("webapp.services.panels.run_inspection", side_effect=TimeoutError()):
+            panels.process_device(ids[3])
+        data = client.get(queue_url, {"status": "attention", "q": "pnl-001"}).json()
+        assert "Attention Required" in data["html"]
+        assert "Processing Error" in data["html"] and "Retry device" in data["html"]
+        positions = [data["html"].index('data-device="' + ids[i] + '"') for i in (3, 1, 2, 0)]
+        assert positions == sorted(positions)
+        assert "data-panel-svg" not in data["html"]
+        assert "No matching panels" in client.get(queue_url, {"q": "missing"}).json()["html"]
+        assert "No matching panels" in client.get(queue_url, {"status": "ready"}).json()["html"]
+        assert "Total Panels</small><strong>1</strong>" in data["summary"]
+        assert post_json(client, "panel_submit", [batch_id], {}).status_code == 409
+
+    draft = InspectionDraft.objects.get(pk=ids[0])
+    before = draft.original_perception.copy()
+    detail_url = reverse("webapp:panel_device_output", args=[draft.id])
+    thumb_url = reverse("webapp:panel_thumbnail", args=[draft.id])
+    detail = client.get(detail_url).json()
+    assert detail["revision"] == draft.revision
+    assert 'data-box="U01"' in detail["html"] and 'data-select-observation="U01"' in detail["html"]
+    assert 'x="276"' in detail["html"] and "Coordinates" in detail["html"]
+    assert "/image/annotated/" in detail["html"]
+    annotated = client.get(reverse("webapp:inspection_draft_image", args=[draft.id, "annotated"]))
+    assert annotated.status_code == 200 and annotated["Content-Type"] == "image/jpeg"
+    with Image.open(io.BytesIO(annotated.content)) as image:
+        assert image.size == (900, 600)
+    thumb = client.get(thumb_url)
+    assert thumb["Content-Type"] == "image/jpeg"
+    with Image.open(io.BytesIO(thumb.content)) as image:
+        assert image.width <= 160 and image.height <= 110
+    assert client.get(thumb_url, HTTP_IF_NONE_MATCH=thumb["ETag"]).status_code == 304
+    stranger = Client()
+    stranger.get(reverse("webapp:inspect"))
+    assert stranger.get(detail_url).status_code == 404
+    assert stranger.get(thumb_url).status_code == 404
+    draft.refresh_from_db()
+    assert draft.original_perception == before
+
+
+def test_queue_is_bounded_and_search_distinguishes_attempts(workspace):
+    client, project, _, _, _, _ = workspace
+    key = client.session.session_key
+    PanelInspectionBatch.objects.bulk_create([
+        PanelInspectionBatch(request_key=uuid4(), session_key=key, project=project,
+                             panel_id="REPEATED" if i < 2 else f"PANEL-{i:03}", inspector_name="Inspector")
+        for i in range(25)
+    ])
+    queue_url = reverse("webapp:panel_queue")
+    with patch("webapp.panel_views.panels.dispatch"), patch("webapp.panel_views.panels.resume_comparisons"):
+        first = client.get(queue_url).json()
+        second = client.get(queue_url, {"page": 2}).json()
+        filtered = client.get(queue_url, {"q": "repeated"}).json()
+    assert first["html"].count("data-panel=") == 20
+    assert second["html"].count("data-panel=") == 5 and second["page"] == 2
+    assert filtered["html"].count("data-panel=") == 2
+    assert "Next" in first["pages"] and "Previous" in second["pages"]
+    assert PanelInspectionBatch.objects.filter(project=project, session_key=key).count() == 25
+
+
+def test_dispatch_recovers_batch_after_last_device_was_saved(workspace):
+    client, project, refs, case, perception, _ = workspace
+    draft_id = prepare(client, project, refs[0], case).json()["draft_id"]
+    with patch("webapp.panel_views.panels.dispatch"):
+        batch_id = start(client, project, [draft_id]).json()["batch_id"]
+    with patch("webapp.services.panels.run_inspection", side_effect=perception):
+        panels.process_device(draft_id)
+    PanelInspectionBatch.objects.filter(pk=batch_id).update(state=panels.B.PROCESSING)
+    panels.dispatch(batch_id)
+    assert PanelInspectionBatch.objects.get(pk=batch_id).state == panels.B.READY
+
+
+def test_submission_compares_asynchronously_and_results_remain_linked(workspace):
+    client, project, refs, case, perception, _ = workspace
+    ids = [prepare(client, project, ref, case).json()["draft_id"] for ref in refs]
+    with patch("webapp.panel_views.panels.dispatch"):
+        batch_id = start(client, project, ids).json()["batch_id"]
+    with patch("webapp.services.panels.run_inspection", side_effect=perception):
+        for draft_id in ids:
+            panels.process_device(draft_id)
+    entered, release = threading.Event(), threading.Event()
+    compare = panels.compare_inspection_safely
+
+    def blocked_compare(inspection_id):
+        entered.set()
+        if not release.wait(10):
+            raise TimeoutError("Test comparison was not released")
+        return compare(inspection_id)
+
+    submit_url = reverse("webapp:panel_submit", args=[batch_id])
+    queue_url = reverse("webapp:panel_queue")
+    with patch("webapp.services.panels.compare_inspection_safely", side_effect=blocked_compare):
+        try:
+            response = client.post(submit_url, "{}", content_type="application/json")
+            assert response.status_code == 200, response.content
+            assert entered.wait(5)
+            with patch("webapp.panel_views.panels.dispatch"), patch("webapp.panel_views.panels.resume_comparisons"):
+                queue = client.get(queue_url).json()
+                comparing = queue["html"]
+                assert "Processing</small><strong>1</strong>" in queue["summary"]
+                assert "Submitted</small><strong>0</strong>" in queue["summary"]
+                assert "No matching panels" in client.get(queue_url, {"status": "submitted"}).json()["html"]
+            assert "Comparing" in comparing and "View Results" not in comparing
+            again = client.post(submit_url, "{}", content_type="application/json")
+            assert again.json() == response.json()
+            assert Inspection.objects.filter(panel_batch_id=batch_id).count() == 4
+        finally:
+            release.set()
+            panels.wait_for_workers()
+    with patch("webapp.panel_views.panels.dispatch"), patch("webapp.panel_views.panels.resume_comparisons"):
+        completed = client.get(queue_url, {"status": "submitted"}).json()["html"]
+    assert "View Results" in completed and "project=" in completed and "panel=PNL-001" in completed
+    assert ComparisonResult.objects.filter(inspection__panel_batch_id=batch_id).count() == 4
+    Inspection.objects.filter(panel_batch_id=batch_id).update(comparison_status=Inspection.ComparisonStatus.ERROR)
+    with patch("webapp.panel_views.panels.dispatch"), patch("webapp.panel_views.panels.resume_comparisons"):
+        error = client.get(queue_url, {"status": "attention"}).json()["html"]
+    assert "Comparison Attention Required" in error

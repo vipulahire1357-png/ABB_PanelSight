@@ -1,38 +1,44 @@
 {% for row in panel_rows %}
 <article class="panel-queue-record" data-panel="{{ row.batch.id }}">
-  <div class="panel-queue-heading">
-    <div><b>{{ row.batch.panel_id }}</b><small>{{ row.batch.project.name }} · {{ row.batch.inspector_name }} · {{ row.devices|length }} device{{ row.devices|length|pluralize }}</small></div>
-    <div class="panel-queue-actions">
-      {% if not row.terminal %}<span class="processing-banner"><span class="spinner" aria-hidden="true"></span> Processing</span>
-      {% else %}<span class="result-badge {% if row.batch.state == 'submitted' %}complete{% else %}review{% endif %}">{{ row.batch.get_state_display }}</span>{% endif %}
-      {% if row.batch.state == 'ready' %}<button class="button primary panel-submit" type="button">Submit for Comparison</button>{% endif %}
+  <div data-panel-head>
+    <div class="panel-queue-heading">
+      <div><b>{{ row.batch.panel_id }}</b> <span class="panel-state">{{ row.label }}</span>
+        <small>{{ row.batch.project.name }} · {{ row.batch.inspector_name }} · {{ row.batch.created_at|date:"Y-m-d H:i" }} · {{ row.attempt_id }}</small>
+      </div>
+      <div class="panel-queue-actions">
+        {% if row.batch.state == 'ready' %}<button class="button primary panel-submit" type="button">Submit for Comparison</button>{% endif %}
+        {% if row.batch.state == 'submitted' and row.label != 'Comparing' %}<a class="button secondary small" href="{{ row.results_url }}">View Results</a>{% endif %}
+      </div>
     </div>
+    <div class="panel-progress">
+      <progress value="{{ row.counts.processed }}" max="{{ row.counts.total|default:1 }}" aria-label="Devices processed"></progress>
+      <span>{{ row.counts.processed }} of {{ row.counts.total }} devices processed</span>
+      <span>{{ row.counts.complete }} complete · {{ row.counts.review }} need review{% if row.counts.failed %} · {{ row.counts.failed }} failed{% endif %}</span>
+      {% if row.batch.state == 'submitted' %}<span>{{ row.counts.pending_comparisons }} comparisons pending{% if row.counts.comparison_errors %} · {{ row.counts.comparison_errors }} comparison errors{% endif %}</span>{% endif %}
+    </div>
+    {% if row.batch.state == 'ready' %}<p class="action-note">Submit all inspected images to the existing Comparison Engine without reviewing or confirming individual devices.</p>{% endif %}
   </div>
-  {% if row.batch.state == 'ready' %}<p class="action-note">Submit all inspected images to the existing Comparison Engine without reviewing or confirming individual devices.</p>{% endif %}
-  {% if row.terminal %}
-  <details class="panel-details-row" data-open-key="panel-{{ row.batch.id }}">
-    <summary class="button secondary"><span class="when-closed">Open</span><span class="when-open">Close</span></summary>
-    <div class="panel-device-list">
-    {% for draft in row.devices %}
-      <div class="panel-device-record" data-device="{{ draft.id }}" data-revision="{{ draft.revision }}">
-        <div class="panel-queue-heading"><div><b>{{ draft.golden_reference.registered_name }}</b><small>{{ draft.get_state_display }}{% if draft.perception.status %} · {{ draft.perception.status }}{% endif %}</small></div>
-          {% if draft.result_record %}
-            <a class="button small secondary" href="{% url 'webapp:inspection_review' draft.result_record.id %}">View result</a>
-          {% elif draft.state == 'error' %}
-            <button class="button small secondary panel-retry" type="button">Retry device</button>
-          {% endif %}
+  <details class="panel-details-row" data-panel-details>
+    <summary class="button secondary small"><span class="when-closed">Open</span><span class="when-open">Close</span></summary>
+    <div class="panel-device-list" data-device-list>
+      {% for device in row.devices %}
+      <div class="panel-device-record" data-device="{{ device.id }}" data-revision="{{ device.revision }}" data-head-version="{{ device.head_version }}">
+        <div data-device-head class="panel-device-heading">
+          <img class="panel-thumb" data-thumb="{% url 'webapp:panel_thumbnail' device.id %}" alt="" hidden>
+          <div class="panel-device-title"><b>{{ device.name }}</b><small>{{ device.label }}{% if device.warning_count %} · {{ device.warning_count }} warning{{ device.warning_count|pluralize }}{% endif %}{% if device.reason %} · {{ device.reason }}{% endif %}</small></div>
+          {% if device.result_id %}<a class="button secondary small" href="{% url 'webapp:inspection_review' device.result_id %}">View result</a>
+          {% elif device.state == 'error' %}<button type="button" class="button secondary small panel-retry">Retry device</button>{% endif %}
         </div>
-        {% if draft.last_error %}<div class="error-banner">{{ draft.last_error }}</div>{% endif %}
-        {% if draft.state == 'ready' and not draft.result_record %}
-        <details class="panel-device-details" data-open-key="device-{{ draft.id }}">
-          <summary class="button small secondary"><span class="when-closed">Expand</span><span class="when-open">Collapse</span></summary>
-          {% include 'webapp/_panel_device_output.html' %}
+        <div data-device-note>{% if device.error %}<div class="error-banner" role="status">{{ device.error }}</div>{% endif %}</div>
+        {% if device.has_details %}
+        <details class="panel-device-details" data-device-details data-url="{% url 'webapp:panel_device_output' device.id %}">
+          <summary class="button secondary small"><span class="when-closed">Expand</span><span class="when-open">Collapse</span></summary>
+          <div data-device-content></div>
         </details>
         {% endif %}
       </div>
-    {% endfor %}
+      {% endfor %}
     </div>
   </details>
-  {% endif %}
 </article>
-{% empty %}<div class="empty-state"><span class="empty-icon">◇</span><b>No panel inspections yet</b><span>Prepare device images and click Inspect to create a panel record.</span></div>{% endfor %}
+{% empty %}<div class="empty-state"><span class="empty-icon">◇</span><b>No matching panels</b><span>Change the filters or prepare a panel and click Inspect.</span></div>{% endfor %}

@@ -1,0 +1,7 @@
+{% if queue_page.paginator.num_pages > 1 %}
+<div class="panel-pagination">
+  {% if queue_page.has_previous %}<button class="button secondary small" type="button" data-page="{{ queue_page.previous_page_number }}">Previous</button>{% endif %}
+  <span>Page {{ queue_page.number }} of {{ queue_page.paginator.num_pages }}</span>
+  {% if queue_page.has_next %}<button class="button secondary small" type="button" data-page="{{ queue_page.next_page_number }}">Next</button>{% endif %}
+</div>
+{% endif %}
