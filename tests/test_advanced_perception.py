@@ -14,9 +14,11 @@ from inspection_engine import (
 from inspection_engine.annotation import annotate_v2
 from inspection_engine.abby_client import AbbyClient
 from inspection_engine.exceptions import AbbyAuthError
-from inspection_engine.prompts import HIERARCHICAL_PROMPT_VERSION, hierarchical_json_schema, hierarchical_prompt
+from inspection_engine.prompts import (
+    EXTRACT_PROMPT, HIERARCHICAL_PROMPT_VERSION, SYSTEM_PROMPT, hierarchical_json_schema, hierarchical_prompt,
+)
 from inspection_engine.v2_schemas import IssueCode as C
-from .conftest import FakeClient, make_response, make_synthetic_image, synthetic_response
+from .conftest import TEST_KEY, FakeClient, make_response, make_synthetic_image, synthetic_response
 
 
 def label(text="X1", box=None, **updates):
@@ -69,6 +71,45 @@ def run(data, options=None, settings=None):
 
 def codes(result):
     return {i.code for i in result.perception.issues}
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_advanced_http_payload_uses_versioned_hierarchical_prompt(strict):
+    requests = []
+    def handler(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={"model": "gemini-3.8-flash", "choices": [{
+            "message": {"content": json.dumps(response(device("F201", type="fuse"),
+                                                       device("F202", 400, type="fuse")))},
+            "finish_reason": "stop"}]})
+
+    async def inspect():
+        settings = Settings(api_key=TEST_KEY, strict_schema=strict)
+        async with AbbyClient(settings, transport=httpx.MockTransport(handler)) as client:
+            engine = AdvancedInspectionEngine(settings, client=client)
+            return await engine.inspect(make_synthetic_image(), AdvancedInspectionOptions(
+                profile="fuse", visibility_threshold=.83, color_space="RGB"))
+
+    result = asyncio.run(inspect())
+    assert result.perception.device_count == 2 and len(requests) == 1
+    body = requests[0]
+    assert body["model"] == "gemini-3.8-flash"
+    assert body["messages"][0] == {"role": "system", "content": SYSTEM_PROMPT}
+    content = body["messages"][1]["content"]
+    assert content[0]["text"] == hierarchical_prompt("fuse", .83) != EXTRACT_PROMPT
+    assert "Device visibility threshold: 83%" in content[0]["text"] and content[1]["type"] == "file"
+    assert result.perception.provider.prompt_version == HIERARCHICAL_PROMPT_VERSION == "hierarchical.v2"
+    if strict:
+        schema = body["response_format"]["json_schema"]["schema"]
+        assert schema == hierarchical_json_schema() and schema["required"] == ["devices", "unassigned", "issues"]
+    else:
+        assert body["response_format"] == {"type": "json_object"}
+
+
+@pytest.mark.parametrize("threshold", [-.1, 1.1, float("nan"), True])
+def test_hierarchical_prompt_rejects_invalid_visibility_threshold(threshold):
+    with pytest.raises(ValueError):
+        hierarchical_prompt(visibility_threshold=threshold)
 
 
 def test_single_mcb_one_primary_request_and_no_verification():

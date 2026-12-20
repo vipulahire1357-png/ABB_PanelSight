@@ -156,13 +156,19 @@ def diagnose(perception, spatial=None, verification=None, *, annotation_ok=False
         "schema_version": "panelsight.validation_findings.v1",
         "inspection_id": perception.inspection_id,
         "status": perception.status.value,
+        "execution": {"engine": "AdvancedInspectionEngine", "primary_engine": "AdvancedInspectionEngine",
+                      "schema_version": perception.schema_version, "prompt_version": perception.provider.prompt_version,
+                      "model": perception.provider.model, "response_model": perception.provider.response_model},
         "stages": {
             "primary_inference": {"response_available": bool(raw.text), "truncated": raw.truncated,
+                                  "devices_array_present": isinstance(data.get("devices"), list) if raw.parsed else None,
                                   "raw_devices": len(raw_devices) if raw.parsed else None,
                                   "raw_ferrules": len(raw_ferrules) if raw.parsed else None},
             "parsing": {"parsed": raw.parsed},
             "schema_validation": {"canonical_devices": len(devices), "valid_device_boxes":
                                   sum(d.device.box_valid for d in devices),
+                                  "eligible_devices": len(perception.devices),
+                                  "partial_devices": len(perception.partial_devices),
                                   "canonical_ferrules": len(ferrules),
                                   "raw_ferrule_paths_not_retained": [p for p, _ in raw_ferrules
                                                                     if p not in canonical_paths],
@@ -173,8 +179,9 @@ def diagnose(perception, spatial=None, verification=None, *, annotation_ok=False
                                                if "DUPLICATE" in i.code.value]},
             "spatial_association": association_counts if spatial else None,
             "verification_reconciliation": decisions if verification else None,
-            "annotation": {"rendered": annotation_ok, "device_boxes": sum(d.device.box_valid for d in devices),
-                           "observation_boxes": sum(o.box_valid for o in evaluated.observations())},
+            "annotation": {"rendered": annotation_ok,
+                           "device_boxes": sum(d.device.box_valid for d in devices) if annotation_ok else 0,
+                           "observation_boxes": sum(o.box_valid for o in evaluated.observations()) if annotation_ok else 0},
         },
         "summary": ({"sha256": summary.summary_sha256, "devices": len(summary.devices),
                      "partial_devices": len(summary.partial_devices),
@@ -240,8 +247,7 @@ def run_validation(image, *, profile="auto", name=None, settings=None, client=No
         annotation = summary_png(original, summary)
     findings = diagnose(perception, result.spatial, result.verification,
                         annotation_ok=annotation is not None, truth=truth, summary=summary)
-    findings["execution"] = {"engine": "AdaptiveInspectionEngine", "primary_engine": "AdvancedInspectionEngine",
-                              "schema_version": perception.schema_version, "mode": "validation"}
+    findings["execution"].update(engine="AdaptiveInspectionEngine", mode="validation")
     findings["completeness_review_regions"] = (
         plan_review_regions(result.primary.original_rgb, perception)
         if result.primary.original_rgb is not None else [])

@@ -131,7 +131,7 @@ class AdvancedInspectionEngine(InspectionEngine):
                 raise RuntimeError("Engine client not initialized")
             try:
                 response = await self._client.complete(
-                    system=SYSTEM_PROMPT, text=hierarchical_prompt(options.profile),
+                    system=SYSTEM_PROMPT, text=hierarchical_prompt(options.profile, result.visibility_threshold),
                     images=[ImagePart(prepared.data, prepared.mime_type, prepared.filename)],
                     json_schema=hierarchical_json_schema(), deadline=deadline)
             except AbbyError as exc:

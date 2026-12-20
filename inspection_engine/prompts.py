@@ -8,7 +8,7 @@ from typing import Any
 
 PROMPT_VERSION = "extract.v2"
 VERIFY_PROMPT_VERSION = "verify.v1"
-HIERARCHICAL_PROMPT_VERSION = "hierarchical.v1"
+HIERARCHICAL_PROMPT_VERSION = "hierarchical.v2"
 
 SYSTEM_PROMPT = (
     "You extract visual observations from industrial electrical device images. "
@@ -95,20 +95,22 @@ def verification_json_schema() -> dict[str, Any]:
 
 
 HIERARCHICAL_PROMPT = (
-    "Detect every logical terminal block, MCB and fuse holder. Ignore unrelated components. "
-    "Use unknown for possible target devices with uncertain type. Group terminal blocks by visible physical "
-    "assembly and integrated MCB poles as one; separate independently installed fuse holders. "
-    "Use visible separators and structure. Preserve ambiguous boundaries. The profile is guidance "
-    "only; follow visual evidence. Include unlabeled and partial devices. Estimate visible fraction "
-    "only when possible, otherwise null. Read device ID and physically connected ferrule labels "
-    "exactly, preserving case and punctuation. Never infer text, objects or connections. "
-    "Branding, ratings, model numbers and printed terminal numbers are not ID labels. "
-    "Associate ferrules only by visible physical connection, regardless of text. Keep repeated "
-    "labels and unreadable ferrules. Put uncertain parents in global unassigned and uncertain "
-    "rows with a supported parent in that device's unassigned. Mark a label absent "
-    "only with a visible expected area and evidence of absence. Distinguish empty rows from "
-    "occluded or out-of-crop rows. Use null for unavailable text or boxes. "
-    "Boxes are [ymin,xmin,ymax,xmax], normalized 0–1000. Return only JSON. "
+    "Inspect the entire crop from left to right, including both edges. Detect ALL logical target electrical "
+    "devices: terminal blocks, MCBs and fuse holders. Return each device as a separate devices array element. "
+    "Use unknown for a possible target of uncertain type. Group terminal blocks by physical assembly, "
+    "integrated MCB poles as one device, and independent fuse holders separately. Use visible separators "
+    "and structure; preserve uncertain boundaries. The profile is guidance only. "
+    "For EACH device, return the body box, ID label box and exact visible ID text. Return every physically "
+    "connected upper and lower ferrule with its label box and exact OCR text. Associate by visible physical "
+    "connection and position, never by OCR prefixes alone. Keep repeated labels and unreadable ferrules. "
+    "Retain unlabeled devices above the supplied visibility threshold. Flag missing, unreadable or "
+    "concealed labels. Estimate body visibility only when possible, otherwise null. Mark a label absent "
+    "only with a visible expected area and evidence of absence. Distinguish empty rows from occluded or "
+    "out-of-crop rows. Preserve exact characters, case and punctuation. Use null for unreadable text "
+    "or unavailable boxes. Never guess hidden objects, text or connections. Ignore unrelated branding, "
+    "ratings, printed terminal numbers and non-target identification strips. Put uncertain parents in "
+    "global unassigned and uncertain rows with a supported parent in that device's unassigned. "
+    "Boxes are [ymin,xmin,ymax,xmax], normalized 0–1000. Return only the required hierarchical JSON. "
     'Root: {"devices":[],"unassigned":[],"issues":[]}. '
     'Device: {"type":t,"box":b,"fraction":number|null,"visibility":v,"boundary":g,'
     '"boundary_evidence":e,"label":l,"upper":[],"lower":[],"unassigned":[],"rows":{"upper":r,"lower":r}}. '
@@ -126,10 +128,13 @@ HIERARCHICAL_PROMPT = (
 )
 
 
-def hierarchical_prompt(profile: str = "auto") -> str:
+def hierarchical_prompt(profile: str = "auto", visibility_threshold: float = .75) -> str:
     if profile not in ("auto", "terminal_block", "mcb", "fuse"):
         raise ValueError("Unsupported inspection profile")
-    return f"{HIERARCHICAL_PROMPT}\nInspection profile: {profile}."
+    if isinstance(visibility_threshold, bool) or not 0 <= visibility_threshold <= 1:
+        raise ValueError("Visibility threshold must be between 0 and 1")
+    percent = format(visibility_threshold * 100, ".6g")
+    return f"{HIERARCHICAL_PROMPT}\nInspection profile: {profile}. Device visibility threshold: {percent}%."
 
 
 def hierarchical_json_schema() -> dict[str, Any]:

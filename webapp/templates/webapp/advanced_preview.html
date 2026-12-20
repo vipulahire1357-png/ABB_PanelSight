@@ -26,7 +26,7 @@
 {% include 'webapp/_camera_dialog.html' %}
 {% if perception %}
 <section class="panel inspection-output-panel">
-  <div class="section-heading"><div class="section-index">02</div><div><h2>Validation evidence</h2><p>{{ findings.execution.engine }} · {{ perception.schema_version }} · {{ perception.status }} · {{ summary.devices|length }} eligible devices · {{ summary.partial_devices|length }} partial devices · {{ findings.operational.processing_s }} s</p></div></div>
+  <div class="section-heading"><div class="section-index">02</div><div><h2>Validation evidence</h2><p>{{ findings.execution.engine }} · {{ findings.execution.primary_engine }} · {{ findings.execution.prompt_version }} · {{ perception.schema_version }} · {{ perception.status }} · {{ summary.devices|length }} eligible devices · {{ summary.partial_devices|length }} partial devices · {{ findings.operational.processing_s }} s</p></div></div>
   <div class="inspect-result-images">
     <figure><img src="{{ original_url }}" alt="Original validation crop"><figcaption>Original crop</figcaption></figure>
     {% if annotated_url %}<figure><img src="{{ annotated_url }}" alt="Annotated validation crop"><figcaption>OpenCV annotation</figcaption></figure>{% endif %}
