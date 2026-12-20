@@ -16,7 +16,7 @@ SYSTEM_PROMPT = (
 )
 
 EXTRACT_PROMPT = (
-    "Locate the target electrical device and its device ID label, and all physical ferrules "
+    "Locate the target electrical devices and its device ID label, and all physical ferrules "
     "connected above it (upper) and below it (lower). Read IDs exactly as visible, keeping case, "
     "hyphens, prefixes and suffixes. Use null for unreadable text. Never infer characters, labels "
     "or hidden objects. The device ID label is not manufacturer branding; printed terminal markings "
