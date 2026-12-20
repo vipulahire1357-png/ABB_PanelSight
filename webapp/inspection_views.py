@@ -15,7 +15,7 @@ from inspection_engine import load_settings
 from inspection_engine.redaction import redact
 from inspection_engine.schemas import ProcessingStatus
 from .forms import InspectionForm
-from .access import actor, projects_for
+from .access import actor, advanced_preview_allowed, projects_for
 from .models import InspectionDraft
 from .services.corrections import apply_inspection_label_edits, persist_inspection_corrections
 from .services.comparison import compare_inspection_safely
@@ -56,6 +56,7 @@ def inspect_page(request):
     references = eligible_references(project) if project else []
     context = {
         "active_page": "inspect", "projects": projects, "selected_project": selected,
+        "advanced_preview_allowed": advanced_preview_allowed(request),
         "panel_id": draft.panel_id if draft else request.session.get("panelsight_inspection_panel", ""),
         "associate_name": draft.associate_name if draft else request.session.get("panelsight_associate", ""),
         "selected_reference": str(draft.golden_reference_id) if draft else "",

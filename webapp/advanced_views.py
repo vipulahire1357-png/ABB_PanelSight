@@ -9,9 +9,11 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
 
 from adaptive_verification.validation import run_validation
+from adaptive_verification.inspection_summary import SummaryConfig, summary_markdown
 from inspection_engine.config import load_settings
 from inspection_engine.exceptions import ConfigError, PanelSightError
 from inspection_engine.image_processing import load_image
+from spatial_engine import SpatialError
 
 from .access import advanced_preview_allowed
 from .services.admission import AdmissionTimeout, admit
@@ -33,10 +35,11 @@ def advanced_preview(request):
         return HttpResponseForbidden("Administrator access is required.")
     if request.method not in ("GET", "POST"):
         return HttpResponseNotAllowed(["GET", "POST"])
-    context = {"active_page": "advanced", "profile": "auto"}
+    context = {"active_page": "advanced", "profile": "auto", "exclusions_json": ""}
     if request.method == "POST":
         profile = request.POST.get("profile", "auto")
         context["profile"] = profile
+        context["exclusions_json"] = request.POST.get("exclusions", "")
         if profile not in ("auto", "terminal_block", "mcb", "fuse"):
             context["error"] = "Select a supported inspection profile."
         elif request.POST.get("authorize_live") != "yes":
@@ -53,19 +56,27 @@ def advanced_preview(request):
                 if len(data) > settings.max_file_bytes:
                     raise ValueError("Image exceeds the configured file size limit.")
                 loaded = load_image(data, settings=settings, name=Path(upload.name).name)
-                crop = crop_png(loaded, json.loads(request.POST.get("crop", "")))
+                crop_box = json.loads(request.POST.get("crop", ""))
+                crop = crop_png(loaded, crop_box)
+                config = SummaryConfig.model_validate_json(context["exclusions_json"] or "{}")
+                if any(r.box_px[2] > crop_box["width"] or r.box_px[3] > crop_box["height"]
+                       for r in config.ignore_regions):
+                    raise ValueError("Exclusion exceeds crop")
                 with admit(settings.max_concurrency):
-                    run = run_validation(crop, profile=profile, name="preview-crop.png", settings=settings)
+                    run = run_validation(crop, profile=profile, name="preview-crop.png", settings=settings,
+                                         summary_config=config)
                 perception = run.inspection.primary.perception
                 context.update({
                     "original_url": _png_url(crop), "annotated_url": _png_url(run.annotation_png),
-                    "perception": perception, "devices": [*perception.devices, *perception.partial_devices],
+                    "perception": perception, "summary": run.summary,
+                    "devices": [*run.summary.devices, *run.summary.partial_devices] if run.summary else [],
+                    "markdown": summary_markdown(run.summary) if run.summary else "",
                     "verification": run.inspection.verification, "findings": run.findings,
                     "structured_json": json.dumps(run.structured(), ensure_ascii=False, indent=2),
                 })
             except ConfigError:
                 context["error"] = "ABBY validation is not configured. Contact the system administrator."
-            except (ValueError, TypeError, PanelSightError):
+            except (ValueError, TypeError, PanelSightError, SpatialError):
                 context["error"] = "The image or crop could not be validated. Check the image and crop settings."
             except AdmissionTimeout:
                 context["error"] = "Inspection capacity is busy. Retry shortly."

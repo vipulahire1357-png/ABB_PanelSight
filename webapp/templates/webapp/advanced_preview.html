@@ -1,7 +1,7 @@
 {% extends 'webapp/base.html' %}
 {% block title %}Advanced Inspection Validation | ABB PanelSight{% endblock %}
 {% block content %}
-<section class="page-heading"><div><div class="eyebrow red">ADMINISTRATOR VALIDATION</div><h1>Advanced Inspection Preview</h1><p>Inspect a crop through Phases 1–3. Preview results remain in this response and are never submitted to inspection history.</p></div><div class="step-chip"><b>PHASE 3.5</b><span>Validation workspace</span></div></section>
+<section class="page-heading"><div><div class="eyebrow red">ADMINISTRATOR VALIDATION</div><h1>Advanced Inspection Preview</h1><p>Runs AdaptiveInspectionEngine with AdvancedInspectionEngine · panelsight.perception.v2. Results stay in this response.</p></div><div class="step-chip"><b>PHASE 3.5</b><span>Validation workspace</span></div></section>
 <div id="notice" class="notice" role="status" hidden></div>
 {% if error %}<div class="error-banner" role="alert">{{ error }}</div>{% endif %}
 <section class="panel image-preparation-panel">
@@ -16,6 +16,8 @@
         <option value="mcb" {% if profile == 'mcb' %}selected{% endif %}>MCB</option>
         <option value="fuse" {% if profile == 'fuse' %}selected{% endif %}>Fuse</option>
       </select></label>
+      <label>Exclusion configuration (optional JSON)<textarea name="exclusions" rows="4" placeholder='{"ignore_regions": []}'>{{ exclusions_json }}</textarea></label>
+      <p>Use pixel coordinates relative to the confirmed crop. Regions require a name, box_px and reason.</p>
       <label class="check-label"><input type="checkbox" name="authorize_live" value="yes" required> I authorize sending this crop to ABBY for validation.</label>
       <div class="form-actions"><button class="button primary" type="submit">Run advanced validation</button></div>
     </div>
@@ -24,7 +26,7 @@
 {% include 'webapp/_camera_dialog.html' %}
 {% if perception %}
 <section class="panel inspection-output-panel">
-  <div class="section-heading"><div class="section-index">02</div><div><h2>Validation evidence</h2><p>Processing status {{ perception.status }} · {{ perception.device_count }} eligible devices · {{ findings.operational.processing_s }} s</p></div></div>
+  <div class="section-heading"><div class="section-index">02</div><div><h2>Validation evidence</h2><p>{{ findings.execution.engine }} · {{ perception.schema_version }} · {{ perception.status }} · {{ summary.devices|length }} eligible devices · {{ summary.partial_devices|length }} partial devices · {{ findings.operational.processing_s }} s</p></div></div>
   <div class="inspect-result-images">
     <figure><img src="{{ original_url }}" alt="Original validation crop"><figcaption>Original crop</figcaption></figure>
     {% if annotated_url %}<figure><img src="{{ annotated_url }}" alt="Annotated validation crop"><figcaption>OpenCV annotation</figcaption></figure>{% endif %}
@@ -32,16 +34,18 @@
   {% if perception.error %}<div class="error-banner">{{ perception.error.message }}</div>{% endif %}
   {% for device in devices %}
   <div class="inspection-device-info">
-    <h3>{{ device.obs_id }} · {{ device.device_type }} · {{ device.device_id.text|default:'Unresolved label' }}</h3>
-    <p>Visibility {{ device.visibility.status }} · label {{ device.device_id.status }} · box {{ device.device.box_px|default:'Unavailable' }}{% if device.needs_review %} · Review required{% endif %}</p>
+    <h3>{{ device.obs_id }} · {{ device.device_type }} · {{ device.device_id_label.effective_ocr|default:'Unresolved label' }}</h3>
+    <p>Visibility {{ device.visibility }} · {{ device.detection_status }} · body {{ device.device_box_px|default:'Unavailable' }}</p>
+    {% if device.device_id_label %}<p>Label {{ device.device_id_label.obs_id }} · {{ device.device_id_label.box_px|default:'No box' }} · original {{ device.device_id_label.original_ocr|default:'Unreadable' }} · verified {{ device.device_id_label.verified_ocr|default:'Unavailable' }} · {{ device.device_id_label.status }} · {{ device.device_id_label.label_visibility }}</p>{% endif %}
     <div class="ferrule-table-wrap"><table class="observation-table"><thead><tr><th>Upper ferrules</th><th>Lower ferrules</th></tr></thead><tbody><tr>
-      <td>{% for obs in device.upper %}<div><code>{{ obs.obs_id }}</code> {{ obs.text|default:'Unreadable' }} · {{ obs.status }} · {{ obs.association }} · {{ obs.box_px|default:'No box' }}{% if obs.needs_review %} · Review{% endif %}</div>{% empty %}None observed{% endfor %}</td>
-      <td>{% for obs in device.lower %}<div><code>{{ obs.obs_id }}</code> {{ obs.text|default:'Unreadable' }} · {{ obs.status }} · {{ obs.association }} · {{ obs.box_px|default:'No box' }}{% if obs.needs_review %} · Review{% endif %}</div>{% empty %}None observed{% endfor %}</td>
+      <td>{% for obs in device.upper %}{% include 'webapp/_summary_ferrule.html' %}{% empty %}No observations · {{ device.row_visibility.upper }}{% endfor %}</td>
+      <td>{% for obs in device.lower %}{% include 'webapp/_summary_ferrule.html' %}{% empty %}No observations · {{ device.row_visibility.lower }}{% endfor %}</td>
     </tr></tbody></table></div>
-    {% if device.unassigned %}<div class="unassigned-list"><b>Unassigned for {{ device.obs_id }}</b>{% for obs in device.unassigned %}<div><code>{{ obs.obs_id }}</code> {{ obs.text|default:'Unreadable' }} · {{ obs.status }}</div>{% endfor %}</div>{% endif %}
   </div>
   {% empty %}<p>No devices were retained in the hierarchical response.</p>{% endfor %}
-  {% if perception.unassigned %}<div class="unassigned-list"><b>Unassigned observations</b>{% for obs in perception.unassigned %}<div><code>{{ obs.obs_id }}</code> {{ obs.text|default:'Unreadable' }} · {{ obs.status }} · {{ obs.box_px|default:'No box' }}</div>{% endfor %}</div>{% endif %}
+  {% if summary.unassigned_observations %}<div class="unassigned-list"><b>Unassigned observations</b>{% for obs in summary.unassigned_observations %}<div><code>{{ obs.obs_id }}</code> {{ obs.effective_ocr|default:'Unreadable' }} · {{ obs.association_status }} · {{ obs.box_px|default:'No box' }}</div>{% endfor %}</div>{% endif %}
+  {% if summary.exclusion_decisions %}<div class="unassigned-list"><b>Exclusion decisions</b>{% for d in summary.exclusion_decisions %}<div>{{ d.obs_id }} · {{ d.region }} · {{ d.disposition }} · overlap {{ d.overlap }} · {{ d.reason }}</div>{% endfor %}</div>{% endif %}
+  <details><summary>Deterministic wiring table</summary><pre style="white-space:pre-wrap">{{ markdown }}</pre></details>
   {% if findings.completeness_review_regions %}<div class="unassigned-list"><b>Suggested review regions</b>{% for region in findings.completeness_review_regions %}<div>{{ region.box_px }} · {{ region.evidence|join:', ' }}</div>{% endfor %}</div>{% endif %}
   <p>Upper and lower observations are independent. Uncertain observations retain their review status in the structured evidence.</p>
   <h3>Adaptive verification</h3>

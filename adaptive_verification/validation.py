@@ -8,10 +8,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-import cv2
-
 from inspection_engine import AdvancedInspectionOptions
-from inspection_engine.annotation import annotate_v2
 from inspection_engine.coordinates import ai_to_pixels, validate_ai_box
 from inspection_engine.v2_evaluation import evaluate_v2, operational_metrics
 from inspection_engine.validation import parse_model_json
@@ -20,6 +17,9 @@ from inspection_engine.evaluation import match_boxes
 
 from .engine import AdaptiveInspectionEngine
 from .completeness import plan_review_regions
+from .inspection_summary import (
+    build_inspection_summary, evaluation_perception, exclusion_report, summary_png,
+)
 from .schemas import AdaptiveConfig
 
 
@@ -41,7 +41,7 @@ def _raw_items(data):
     return devices, ferrules
 
 
-def _truth_stages(truth, perception, raw_devices, raw_ferrules, spatial, verification):
+def _truth_stages(truth, perception, raw_devices, raw_ferrules, spatial, verification, summary=None):
     if not perception.image:
         return []
     width, height = perception.image.original_width, perception.image.original_height
@@ -66,20 +66,48 @@ def _truth_stages(truth, perception, raw_devices, raw_ferrules, spatial, verific
     partial = {d.obs_id for d in perception.partial_devices}
     spatial_by_id = {a.obs_id: a.status.value for a in spatial.associations} if spatial else {}
     decisions = {d.obs_id: d.outcome for d in verification.decisions} if verification else {}
+    excluded = {o.obs_id for o in summary.excluded_observations} if summary else set()
+    unassigned = {o.obs_id for o in summary.unassigned_observations} if summary else set()
     result = []
     for kind, items, raw, normalized in (("device", truth.devices, raw_d, canon_d),
                                          ("ferrule", truth.ferrules, raw_f, canon_f)):
         for i, item in enumerate(items):
             obs_id = normalized.get(i)
+            loss_stage = None
+            if obs_id is None:
+                loss_stage = "primary_box_unmatched" if i not in raw else "normalization"
+            elif obs_id in partial:
+                loss_stage = "visibility_filter"
+            elif obs_id in excluded:
+                loss_stage = "exclusion"
+            elif obs_id in unassigned:
+                loss_stage = "association_review"
+            elif decisions.get(obs_id) in ("conflict", "failed", "unresolved"):
+                loss_stage = "verification_review"
             result.append({"kind": kind, "truth_index": i, "truth_key": getattr(item, "key", None),
                            "raw_box_match": raw.get(i), "canonical_match": obs_id,
                            "visibility_filtered": obs_id in partial,
                            "spatial_status": spatial_by_id.get(obs_id),
-                           "verification_outcome": decisions.get(obs_id)})
+                           "verification_outcome": decisions.get(obs_id), "possible_loss_stage": loss_stage})
     return result
 
 
-def diagnose(perception, spatial=None, verification=None, *, annotation_ok=False, truth=None):
+def _exclusion_truth(truth, summary):
+    if truth is None or summary is None:
+        return None
+    ferrules = [o for o in summary.excluded_observations if o.kind == "ferrule" and o.box_px]
+    matches = match_boxes([f.box for f in truth.ferrules], [o.box_px for o in ferrules], .5)
+    return {
+        "iou_threshold": .5,
+        "excluded_observations": len(summary.excluded_observations),
+        "excluded_ferrules_matching_truth": len(matches),
+        "matching_observation_ids": [ferrules[j].obs_id for _, j, _ in matches],
+        "device_label_exclusions_without_label_boxes_in_truth": sum(
+            o.kind == "device_label" for o in summary.excluded_observations),
+    }
+
+
+def diagnose(perception, spatial=None, verification=None, *, annotation_ok=False, truth=None, summary=None):
     """Describe stage evidence without treating an absent overlay as a missed inference."""
     raw = perception.raw_provider_evidence
     data = {}
@@ -120,7 +148,8 @@ def diagnose(perception, spatial=None, verification=None, *, annotation_ok=False
     calls = verification.calls if verification else ()
     adaptive_attempts = sum(c.attempts for c in calls) if all(c.attempts_reported for c in calls) else None
     adaptive_started = sum(c.outcome not in ("deadline", "budget") for c in calls)
-    accuracy = evaluate_v2([(truth, perception)]) if truth is not None else None
+    evaluated = evaluation_perception(perception, summary) if summary else perception
+    accuracy = evaluate_v2([(truth, evaluated)]) if truth is not None else None
     counts = accuracy["counts"] if accuracy else {}
     detected = counts.get("device_tp", 0) + counts.get("device_fp", 0)
     result = {
@@ -145,11 +174,15 @@ def diagnose(perception, spatial=None, verification=None, *, annotation_ok=False
             "spatial_association": association_counts if spatial else None,
             "verification_reconciliation": decisions if verification else None,
             "annotation": {"rendered": annotation_ok, "device_boxes": sum(d.device.box_valid for d in devices),
-                           "observation_boxes": sum(o.box_valid for o in observations)},
+                           "observation_boxes": sum(o.box_valid for o in evaluated.observations())},
         },
+        "summary": ({"sha256": summary.summary_sha256, "devices": len(summary.devices),
+                     "partial_devices": len(summary.partial_devices),
+                     "unassigned": len(summary.unassigned_observations),
+                     "excluded": len(summary.excluded_observations)} if summary else None),
         "devices": device_stages,
         "operational": {
-            **operational_metrics([perception]),
+            **operational_metrics([evaluated]),
             "primary_http_attempts": perception.metrics.api_requests,
             "adaptive_logical_calls": adaptive_started,
             "adaptive_http_attempts": adaptive_attempts,
@@ -165,8 +198,9 @@ def diagnose(perception, spatial=None, verification=None, *, annotation_ok=False
                                          if verification and verification.decisions else None),
         },
         "accuracy": accuracy,
+        "exclusion_truth": _exclusion_truth(truth, summary),
         "false_device_detection_rate": round(counts["device_fp"] / detected, 4) if detected else None,
-        "verified_truth_stages": (_truth_stages(truth, perception, raw_devices, raw_ferrules, spatial, verification)
+        "verified_truth_stages": (_truth_stages(truth, perception, raw_devices, raw_ferrules, spatial, verification, summary)
                                   if truth is not None else None),
         "limitations": ["Raw counts describe the provider response. Absent objects require verified "
                         "ground truth to establish a detection miss.",
@@ -181,34 +215,35 @@ class ValidationRun:
     inspection: object
     findings: dict
     annotation_png: bytes | None
+    summary: object | None = None
 
     def structured(self):
         r = self.inspection
         return {"perception": r.primary.perception.model_dump(mode="json"),
                 "spatial": r.spatial.model_dump(mode="json") if r.spatial else None,
                 "verification": r.verification.model_dump(mode="json") if r.verification else None,
-                "findings": self.findings}
+                "summary": self.summary.model_dump(mode="json") if self.summary else None,
+                "exclusions": exclusion_report(self.summary) if self.summary else None, "findings": self.findings}
 
 
-def run_validation(image, *, profile="auto", name=None, settings=None, client=None, truth=None):
+def run_validation(image, *, profile="auto", name=None, settings=None, client=None, truth=None, summary_config=None):
     """Run the existing engine. The caller must obtain authorization for live requests."""
     start = time.monotonic()
     engine = AdaptiveInspectionEngine(settings, config=AdaptiveConfig(enabled=True), client=client)
     result = engine.inspect_sync(image, AdvancedInspectionOptions(profile=profile, name=name, annotate=False))
     perception = result.primary.perception
-    annotation = None
-    if result.primary.original_rgb is not None:
-        try:
-            image_bgr = annotate_v2(result.primary.original_rgb, perception)
-            ok, buf = cv2.imencode(".png", image_bgr)
-            if ok:
-                annotation = buf.tobytes()
-        except (ValueError, cv2.error):
-            pass
+    annotation = summary = None
+    if result.primary.original_rgb is not None and perception.image:
+        summary = build_inspection_summary(perception, result.spatial, result.verification,
+                                           image_metadata=perception.image, config=summary_config)
+        original = result.primary.source_bytes if result.primary.source_bytes is not None else result.primary.original_rgb
+        annotation = summary_png(original, summary)
     findings = diagnose(perception, result.spatial, result.verification,
-                        annotation_ok=annotation is not None, truth=truth)
+                        annotation_ok=annotation is not None, truth=truth, summary=summary)
+    findings["execution"] = {"engine": "AdaptiveInspectionEngine", "primary_engine": "AdvancedInspectionEngine",
+                              "schema_version": perception.schema_version, "mode": "validation"}
     findings["completeness_review_regions"] = (
         plan_review_regions(result.primary.original_rgb, perception)
         if result.primary.original_rgb is not None else [])
     findings["operational"]["processing_s"] = round(time.monotonic() - start, 6)
-    return ValidationRun(result, findings, annotation)
+    return ValidationRun(result, findings, annotation, summary)

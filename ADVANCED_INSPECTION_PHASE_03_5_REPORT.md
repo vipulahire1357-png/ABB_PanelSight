@@ -2,123 +2,137 @@
 
 ## Status
 
-The Phase 1–3 validation interface is available for an authorized pilot. Production
-inspection and Golden Reference workflows remain on v1. Real ABBY accuracy remains
-unmeasured because no live requests were authorized or executed.
+The advanced preview and CLI produce a source-bound hierarchical summary, wiring table and OpenCV overlay. Production inspection and Golden Reference publication remain on their existing contracts. Real-image detection accuracy and Phase 4 readiness remain unverified.
 
-The work was performed on `Optimization` from baseline
-`f3ad52b34ae56208bc8bcd165452782651997a95`. No branch switch, commit, merge or push
-was performed.
+## Baseline and root cause
 
-## Root cause and execution paths
+Work began on `Optimization` at `993a584e4dd1a6756a85cedead6c0b7e3dfadc2d`. The working tree already contained a modified `panelsight-context.md`. It was preserved. No branch switch, commit, merge or push was performed.
 
-The production adapter in `webapp/services/perception.py` calls
-`InspectionEngine.inspect_sync` and returns `panelsight.perception.v1`.
-`webapp/services/corrections.py`, stored drafts and the production result template
-also operate on a single device. The supplied screenshots are consistent with that
-path. They do not establish how the hierarchical model would respond.
-The existing primary preprocessing limits the long side to 2,048 pixels by default
-and the output budget to 4,096 tokens. The fuse crop exceeds that default image
-limit. These settings warrant inspection alongside actual provider truncation
-evidence during a pilot.
+The production `/inspect/` page uses the panel workflow. The legacy image-preparation view also remains available. Production submission routes through the relevant Django view and `webapp/services/perception.inspect_bytes`, which calls `InspectionEngine.inspect_sync`. That path returns `panelsight.perception.v1` with a singular device. The correction and storage contracts also operate on v1. This is a confirmed limitation of the production path. The screenshots alone cannot establish which engine produced every earlier result.
 
-The validation path calls `AdaptiveInspectionEngine`, which invokes
-`AdvancedInspectionEngine` for `panelsight.perception.v2`, then
-`analyze_spatial` and `verify_existing`. The preview and CLI retain the complete
-hierarchy, spatial evidence and verification decisions. The production adapter,
-stored evidence contracts and migrations remain in place.
+The protected `/validation/advanced/` page is now linked from the inspection page for eligible administrators. It reuses the upload, camera and crop components. A CSRF-protected, explicitly authorized POST creates a crop PNG and calls `run_validation`. It runs `AdaptiveInspectionEngine`, whose primary is `AdvancedInspectionEngine` and `panelsight.perception.v2`. The path continues through `analyze_spatial`, `verify_existing`, the deterministic summary, OpenCV rendering and the preview template. The CLI uses the same validation function. There is no v1 fallback in this path. Preview responses are non-cacheable and never publish production records.
 
-## Validation interface
+## Primary detection findings
 
-The preview at `/validation/advanced/` is disabled by default. Set
-`PANELSIGHT_ADVANCED_PREVIEW=1` in the server environment and sign in as a
-superuser or an administrator of an active project. Authorization is enforced even
-when the general local authentication requirement is disabled. POST requests require
-CSRF protection and explicit authorization to send the selected crop to ABBY.
-The page reuses the existing crop and camera components. It displays the original
-crop, OpenCV overlay, every retained and partial device, independent upper and lower
-observations, unassigned observations, verification decisions, usage, latency and
-structured JSON. Responses are marked non-cacheable. No preview records are
-published to the production database or evidence storage.
+The versioned `hierarchical.v1` prompt already requests every logical device, physical grouping, independent fuse holders, visible labels, unassigned observations and uncertainty. It forbids text or connection inference. No live hierarchical provider response for the three original crops was available for scoring, so the prompt and inference settings were left unchanged.
 
-The CLI writes a new directory containing the exact input bytes, redacted primary
-response, perception, spatial and verification evidence, annotation and findings.
-Offline diagnosis checks the crop hash and evidence identities. Missing stages
-are omitted when processing fails. Each output directory contains sensitive image
-and inspection data and should be stored accordingly.
+The v2 processing path retains eligible and partial devices separately. A readable label retains a device, and an unlabeled device above the configured visibility threshold is retained. The default threshold is 0.75. Visibility estimates are uncalibrated. Duplicate warnings retain evidence. Spatial association uses geometry and provider evidence, without relying on OCR prefixes.
 
-## Commands
+Primary preprocessing defaults to a 2,048-pixel long side and 4,096 output tokens. The fuse crop is 1,790 × 2,500 pixels and is resized for inference at the default setting. These are possible factors for review. The saved response and independently verified truth are needed to determine whether truncation, resizing, extraction, filtering or display caused a particular advanced miss.
 
-Prepare crops from the original repository images using the commands in the
-[README](README.md#phase-35-advanced-validation). Coordinates are orientation-corrected,
-half-open pixel boxes. The prepared crops were checked against the original images.
+## Detection optimization and remaining diagnosis
 
-The following commands require explicit authorization to send the crops to ABBY.
-The README includes a unique output-directory setup.
+Validation records raw response availability and truncation, parsing, canonical counts, visibility filtering, duplicate warnings, spatial outcomes, verification decisions and drawable observations. With independently verified truth, one-to-one box matching reports raw and canonical matches and a possible loss stage. A missing raw box match alone does not prove a physical object was missed.
+
+The existing offline OpenCV completeness planner suggests bounded review regions using rectangular structure, label color and supporting geometry. Suggestions remain uncalibrated and review-only. No recovery inference was added because a real advanced miss has not been established. If a pilot establishes that failure mode, evaluate original-resolution localized recovery with explicit provenance and the same additional-call budget as verification.
+
+## Summary contract
+
+`build_inspection_summary` accepts v2 perception, optional spatial and verification evidence, image metadata and optional `SummaryConfig`. It validates identities, geometry and existing evidence digests. `panelsight.inspection_summary.v1` retains eligible and partial devices, their body boxes, visibility, status, labels, independent upper and lower observations, unassigned observations, exclusions, issues and metrics. Each observation retains its internal ID, original OCR, supported verified OCR, effective OCR, geometry, association status and review reasons. Internal IDs never supply OCR values.
+
+The summary digest binds the source image, perception, spatial content and full record, verification and configuration. Markdown and PNG generation check the summary digest. The image loader verifies source bytes or RGB-array identity and dimensions. Offline replay rebuilds the summary and checks it against the saved record. Source evidence remains unchanged.
+
+## Exclusions
+
+Configure `ignore_regions` with a name, reason, half-open crop-relative `box_px`, optional `kind`, `targets` and internal `device_ids`. The default targets are device labels and ferrules. The default exclusion and review overlap thresholds are 0.85 and 0.10. Overlap is intersection divided by the individual observation area. The largest qualifying overlap wins, with region name breaking ties.
+
+An unassociated observation meeting the exclusion threshold can be excluded. Physically associated ferrules and labels supported by their device body remain available for review. Other overlaps above the review threshold remain visible for review. The audit records the region, reason, observation ID, overlap, rule and disposition. The same decisions drive the summary, table, overlay and evaluation view. No universal rail-strip height is assumed. Use the illustrative configuration in the README only after reviewing the actual crop.
+
+## Annotation and output
+
+OpenCV draws evidence-backed body, device-label and ferrule boxes using the existing box and style primitives. Blue marks devices, cyan marks readable device labels, green marks readable associated ferrules, and amber marks review observations. Callouts avoid recorded label boxes and other callouts. When space is limited, callouts move to a side margin. Long callouts wrap in the margin. OpenCV's font supports ASCII, so unsupported characters use reversible Unicode escapes. The structured record preserves the original OCR. Original image evidence is preserved.
+
+CLI runs save `source.*`, `original.png`, `annotated.png`, perception, spatial and verification JSON, `summary_table.json`, `summary_table.md`, `exclusions.json`, `metrics.json` and findings. Parsed and redacted provider responses are included when available. Failed stages can be absent. Output directories can contain sensitive inspection data.
+
+## API behavior
+
+The primary path makes one logical completion per valid crop. Clear observations can require zero additional completions. The adaptive defaults allow two additional logical completions, four HTTP attempts and 3,600 total output tokens. The existing transport can retry the primary request within its own settings. Diagnostics distinguish logical calls, HTTP attempts and unknown usage. Recovery currently makes zero calls.
+
+## Files
+
+Created `adaptive_verification/inspection_summary.py`, `tests/test_inspection_summary.py` and `webapp/templates/webapp/_summary_ferrule.html`.
+
+Modified `adaptive_verification/validation.py`, `adaptive_verification/validation_cli.py`, `tests/test_advanced_validation.py`, `webapp/advanced_views.py`, `webapp/inspection_views.py`, `webapp/panel_views.py`, the advanced preview and inspection templates, `README.md` and this report. The pre-existing packed context modification was left untouched.
+
+## Automated verification
+
+All automated runs used offline clients and `PANELSIGHT_LIVE_TESTS=0`. The phase run used a unique temporary base for each suite.
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE='1'; $env:PANELSIGHT_LIVE_TESTS='0'
+$python='.\.venv\Scripts\python.exe'
+$suites=@(@{Name='Phase 1'; Files=@('tests/test_advanced_perception.py','tests/test_advanced_evaluation.py')},@{Name='Phase 2'; Files=@('tests/test_spatial_geometry.py','tests/test_spatial_association.py','tests/test_terminal_slots.py','tests/test_spatial_integration.py','tests/test_spatial_hardening.py')},@{Name='Phase 3'; Files=@('tests/test_adaptive_verification.py')},@{Name='Phase 3.5'; Files=@('tests/test_advanced_validation.py','tests/test_inspection_summary.py')},@{Name='Full regression'; Files=@('tests')})
+foreach($suite in $suites) { $base=Join-Path $env:TEMP ('panelsight-tests-' + [guid]::NewGuid().ToString()); $files=$suite.Files; Write-Output ('=== ' + $suite.Name + ' ==='); & $python -m pytest -q @files --basetemp $base; Write-Output ('Exit: ' + $LASTEXITCODE) }
+& $python manage.py check
+& $python manage.py makemigrations --check --dry-run
+```
+
+| Suite | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| Phase 1 | 31 | 0 | 0 |
+| Phase 2 | 110 | 0 | 0 |
+| Phase 3 | 34 | 0 | 0 |
+| Phase 3.5 | 28 | 0 | 0 |
+| Full regression | 560 | 0 | 3 |
+
+The full run also passed 8 subtests. Django reported no system-check issues or migration changes. An initial focused run with the default temporary directory had 26 passes, one failure and one setup error. The routing test had patched a shared base method, and the default Windows pytest directory was inaccessible. The test now patches only the legacy implementation, and the runs above use unique temporary directories.
+
+The final regression followed the addition of Unicode callout and exclusion-truth coverage.
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE='1'; $env:PANELSIGHT_LIVE_TESTS='0'; $python='.\.venv\Scripts\python.exe'
+$base=Join-Path $env:TEMP ('panelsight-tests-' + [guid]::NewGuid().ToString())
+& $python -m pytest -q tests/test_advanced_validation.py tests/test_inspection_summary.py --basetemp $base
+$base=Join-Path $env:TEMP ('panelsight-tests-' + [guid]::NewGuid().ToString())
+& $python -m pytest -q tests --basetemp $base
+& $python manage.py check
+& $python manage.py makemigrations --check --dry-run
+ruff check --no-cache --select F adaptive_verification/inspection_summary.py adaptive_verification/validation.py adaptive_verification/validation_cli.py tests/test_inspection_summary.py tests/test_advanced_validation.py webapp/advanced_views.py webapp/inspection_views.py webapp/panel_views.py
+```
+
+The final Phase 3.5 run passed **30 tests** with no failures or skips. The final full run passed **562 tests**, with **3 skipped** and **8 passing subtests**. Django, migration and Ruff checks passed.
+
+## Real-image validation
+
+Original assets and crop coordinates are listed below. The expected counts are validation targets. They are not measured detection results.
+
+| Source | Crop `x0 y0 x1 y1` | Expected devices |
+|---|---|---:|
+| `assets/n-tbF2.jpg` | `145 1300 1950 2730` | 3 |
+| `assets/mcbF11.jpg` | `740 770 1365 2850` | 1 |
+| `assets/fuseF11.jpg` | `170 520 1960 3020` | 5 |
+
+Prepare crops locally without network access.
+
+```powershell
+$root = Join-Path 'output' ('phase35-' + [guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $root
+$python = '.\.venv\Scripts\python.exe'
+& $python -m inspection_engine.v2_cli crop --image assets/n-tbF2.jpg --box 145 1300 1950 2730 --output "$root/terminal.png"
+& $python -m inspection_engine.v2_cli crop --image assets/mcbF11.jpg --box 740 770 1365 2850 --output "$root/mcb.png"
+& $python -m inspection_engine.v2_cli crop --image assets/fuseF11.jpg --box 170 520 1960 3020 --output "$root/fuse.png"
+```
+
+Run the following only after authorizing transmission to ABBY.
 
 ```powershell
 & $python -m adaptive_verification.validation_cli inspect --image "$root/terminal.png" --profile terminal_block --output "$root/terminal-run" --allow-live
 & $python -m adaptive_verification.validation_cli inspect --image "$root/mcb.png" --profile mcb --output "$root/mcb-run" --allow-live
 & $python -m adaptive_verification.validation_cli inspect --image "$root/fuse.png" --profile fuse --output "$root/fuse-run" --allow-live
+& $python -m adaptive_verification.validation_cli diagnose --run "$root/terminal-run"
 ```
 
-Use `--ground-truth PATH` with independently verified v2 evaluation JSON for
-accuracy. The image name must match the crop filename and boxes must use the
-crop's pixel coordinates. Replay without network access using
-`& $python -m adaptive_verification.validation_cli diagnose --run "$root/terminal-run"`.
-The existing `inspection_engine.v2_evaluation.VerifiedTruth` contract defines the
-ground-truth format.
+Add `--ground-truth PATH` to `inspect` or `diagnose` for independently reviewed `VerifiedTruth` JSON. Use crop-relative boxes and the exact crop filename. Evaluation reports device precision, recall, count accuracy, label exact match, ferrule precision, recall and OCR exact match, association and row accuracy. Diagnostics include unassigned and excluded observations, usage and latency. The exclusion report counts excluded ferrules matching truth at IoU 0.5. These are candidates for incorrect exclusion, including possible duplicates. The truth contract has no device-label boxes, so device-label exclusions require manual review.
 
-## Original-image review
+Live execution was not authorized or performed. No real-image accuracy, API usage or latency measurements are claimed. The expected 3, 1 and 5 counts still require authorized testing and independent truth review.
 
-The following are manual visual readings from orientation-corrected original crops.
-They are useful review notes and have not been independently verified as a scored
-ground-truth dataset.
+## Limitations and Phase 4 readiness
 
-| Original | Crop box | Visual review |
-| --- | --- | --- |
-| `assets/n-tbF2.jpg` | 145, 1300, 1950, 2730 | X1 shows `-X1-1` and `-X1-2` on both rows. X2 shows `-X2-1` and `-X2-2` on both rows. X9 shows `-X9-1` through `-X9-6` on both rows. |
-| `assets/mcbF11.jpg` | 740, 770, 1365, 2850 | One integrated FCM10 body. Upper markings read `-FCM10-1` and `-FCM10-3`. Lower markings read `-FCM10-2` and `-FCM10-4`, with adjacent repeated text visible. Physical instance counts need review. |
-| `assets/fuseF11.jpg` | 170, 520, 1960, 3020 | Five bodies read F201 through F205. Upper markings read `-F201-1` through `-F205-1`. Lower markings read `-F201-2` through `-F204-2`. The F205 lower suffix needs a closer review. |
+Detection quality depends on primary inference. Review-region suggestions cannot establish missing devices. Association and visibility thresholds need representative validation. An empty row describes available evidence and cannot establish a missing ferrule. Phase 4 readiness remains conditional on the real-image gate and any justified recovery work. No comparison, defect classification or production migration was added.
 
-No annotated screenshot was used as inference input. The original files and saved
-evidence were preserved. The screenshots demonstrate the legacy display only.
+## Historical cleanup audit from the baseline
 
-## Diagnostics and optimization
-
-Findings record provider response availability and truncation, parsing, raw and
-canonical counts, source paths, schema issues, visibility filtering, duplicate
-warnings, spatial outcomes, verification decisions and drawable box counts.
-With verified truth, one-to-one box matching also identifies which expected
-observations have raw and canonical box evidence. The original response and
-annotation remain available for review. A missing overlay box alone cannot establish
-an inference miss. Browser display defects still require visual inspection.
-
-The existing primary prompt and grouping logic were preserved. An offline
-OpenCV review-region planner suggests unexplained rectangular structures with
-label-like color and additional supporting geometry. Suggestions are uncalibrated,
-bounded and review-only. They do not create detections or invoke ABBY.
-No recovery inference was enabled because real advanced responses are unavailable
-to establish a missed-detection failure mode. Once authorized pilot evidence
-establishes such a failure, localized recovery can be evaluated against the same
-ground truth and existing budget.
-
-The existing adaptive verifier defaults to two additional logical completions,
-four HTTP attempts and 3,600 total output tokens. The primary path makes one
-logical completion, with transport retries governed by the existing client settings.
-The shared deadline, client concurrency control and web admission gate remain in
-use. A clean scripted case needed one primary call. Recovery currently consumes
-zero calls.
-
-## Evaluation
-
-Real-image recall, precision, count accuracy, device-label exact match, ferrule
-recall and OCR accuracy, association accuracy, false detection rate, unresolved
-rate, calls and latency are **unmeasured** pending authorized inference and
-independently verified truth. Scripted tests exercise contracts only. The CLI
-reports the existing v2 metrics, the fraction of predicted devices unmatched to
-truth as the false device detection rate, review rates, reported token usage,
-HTTP attempts and elapsed processing time. Missing token values remain unknown.
+The following audit describes earlier work and was not repeated in this change.
 
 ## Cleanup audit
 
@@ -145,21 +159,3 @@ Unused imports identified by Ruff were removed from selected production modules.
 The existing v1 modules and behavior remain available. Runtime and development
 dependencies were retained after reviewing imports, test use and deployment
 configuration. Ignore rules now cover Ruff, coverage and temporary handoff outputs.
-
-## Verification and readiness
-
-The new offline tests cover multi-device output, hierarchy serialization, annotation
-counts, visibility filtering, unassigned observations, malformed responses, bounded
-verification, candidate review regions, source integrity, authorization, CSRF and
-the absence of production record publication. Existing regression tests cover
-terminal grouping, independent fuse holders, multipole MCB grouping and v1 workflows.
-
-The final full regression run passed **548 tests**, with **3 skipped** and
-**8 passing subtests**. Django system checks and the migration drift check also
-passed. Live tests were disabled. The baseline was 532 passed, 3 skipped and
-8 passing subtests.
-
-**Phase 4 readiness** remains conditional on authorized real-image runs and
-independent truth review. Review the raw response, stage findings and overlays
-before deciding whether extraction or recovery changes are warranted. No
-manufacturing classification or production migration is included.

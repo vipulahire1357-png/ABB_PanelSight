@@ -4,6 +4,7 @@
 {% block content %}
 <section class="page-heading"><div><div class="eyebrow red">INSPECTOR WORKFLOW</div><h1>Image Preparation and Inspect</h1><p>Capture what is present in the image. Submission compares the saved inspection with its Golden Reference.</p></div><div class="step-chip"><b>PHASE 3</b><span>Independent observation</span></div></section>
 <div id="notice" class="notice" role="status" {% if not success_message %}hidden{% endif %}>{{ success_message }}</div>
+{% if advanced_preview_allowed %}<p><a class="button secondary" href="{% url 'webapp:advanced_preview' %}">Advanced multi-device validation</a> · Production inspection uses v1.</p>{% endif %}
 
 <section class="panel inspect-details-panel">
   <div class="section-heading"><div class="section-index">01</div><div><h2>Inspection Details</h2><p>Select the project and Golden Reference, then identify the panel and inspector.</p></div></div>

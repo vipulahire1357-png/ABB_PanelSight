@@ -1,0 +1,8 @@
+<div>
+  <code>{{ obs.obs_id }}</code> {{ obs.effective_ocr|default:'Unresolved' }}
+  · original {{ obs.original_ocr|default:'Unreadable' }}
+  · verified {{ obs.verified_ocr|default:'Unavailable' }}
+  · {{ obs.status }} · {{ obs.association_status }}
+  · {{ obs.box_px|default:'No box' }}
+  {% if obs.uncertainty_reasons %} · {{ obs.uncertainty_reasons|join:', ' }}{% endif %}
+</div>

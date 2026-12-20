@@ -13,7 +13,7 @@ from django.shortcuts import redirect, render
 from django.template.loader import render_to_string
 from django.views.decorators.http import require_GET, require_POST
 
-from .access import actor, projects_for
+from .access import actor, advanced_preview_allowed, projects_for
 from .models import InspectionDraft, PanelInspectionBatch
 from .services import panels
 from .services import panel_output
@@ -98,6 +98,7 @@ def inspect_page(request):
         ).exclude(session_key=request.session.session_key).exclude(state=panels.B.SUBMITTED).select_related("project")
     return render(request, "webapp/panel_inspect.html", {
         "active_page": "inspect", "projects": projects, "selected_project": selected if project else "",
+        "advanced_preview_allowed": advanced_preview_allowed(request),
         "panel_id": panel_id, "inspector_name": inspector, "pending_devices": drafts,
         "recoverable_batches": recoverable,
         "references": [{"reference_id": r["reference_id"], "device_name": r["binding"].reference.registered_name}

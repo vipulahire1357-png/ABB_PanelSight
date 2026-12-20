@@ -46,8 +46,12 @@ inspection continues to use v1. Preview results are never published to inspectio
 history or Golden References.
 
 Enable the preview for a local validation session, sign in as an active project
-administrator or superuser, and open **Advanced inspection validation** from
-Inspection Setup. Confirm the crop and explicitly authorize the ABBY request.
+administrator or superuser, and open **Advanced multi-device validation** from
+the `/inspect/` page. Upload an original image or use the camera, confirm the
+crop, select the profile, and explicitly authorize the ABBY request. The preview
+shows the active v2 engine, all devices, independent upper and lower rows,
+unassigned observations, exclusion decisions, usage and the wiring table.
+Production inspection continues to use v1 and preview results are not published.
 
 ```powershell
 $env:PANELSIGHT_ADVANCED_PREVIEW = "1"
@@ -78,9 +82,45 @@ independently verified v2 evaluation JSON file.
 
 Replay saved evidence offline with
 `& $python -m adaptive_verification.validation_cli diagnose --run "$root/terminal-run"`.
-The report contains stage counts, source paths, review suggestions, usage and latency.
+Each run includes `source.*` with the exact encoded input, orientation-corrected
+`original.png`, `annotated.png`, `perception.json`, `spatial.json`,
+`verification.json`, `summary_table.json`, `summary_table.md`, `exclusions.json`,
+`metrics.json` and stage findings. Failed stages may be absent. The report contains
+stage counts, source paths, review suggestions, usage and latency.
 Accuracy metrics require independently verified ground truth. See the
 [Phase 3.5 report](ADVANCED_INSPECTION_PHASE_03_5_REPORT.md) for limitations.
+
+To apply an explicitly reviewed exclusion, create a JSON file using crop-relative,
+half-open pixel coordinates. This example is illustrative and must be adjusted to
+the actual crop before use.
+
+```json
+{
+  "ignore_regions": [{
+    "name": "bottom_rail_strip",
+    "kind": "rail_strip",
+    "box_px": [100, 800, 900, 850],
+    "reason": "Non-target rail identification strip",
+    "targets": ["device_label", "ferrule"],
+    "device_ids": []
+  }],
+  "exclude_overlap": 0.85,
+  "review_overlap": 0.10
+}
+```
+
+Use `--exclusions path/to/config.json` on `inspect`, or paste the JSON into the
+preview. Overlap is measured against each observation. Associated labels and
+ferrules remain available for review; original evidence is retained. Omit the
+configuration when no verified exclusion is available. A device-specific rule
+can list internal observation IDs in `device_ids`.
+
+Run the summary and preview tests without live requests.
+
+```powershell
+$env:PANELSIGHT_LIVE_TESTS = "0"
+& $python -m pytest -q tests/test_inspection_summary.py tests/test_advanced_validation.py
+```
 
 Principle: **AI for perception. Programming for deterministic processing. Humans for ambiguity resolution.**
 

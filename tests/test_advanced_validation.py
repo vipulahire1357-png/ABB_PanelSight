@@ -165,12 +165,15 @@ def test_cli_requires_authorization_and_writes_complete_evidence(tmp_path):
     with patch("adaptive_verification.validation_cli.run_validation", side_effect=lambda image, **kw:
                real_run(image, **kw, client=OfflineClient(response(device())))):
         assert validate_cli([*args, "--allow-live"]) == 0
-    assert (dest / "original.png").read_bytes() == source.read_bytes()
+    assert (dest / "source.png").read_bytes() == source.read_bytes()
+    with Image.open(dest / "original.png") as original, Image.open(source) as expected:
+        assert original.convert("RGB").tobytes() == expected.convert("RGB").tobytes()
     assert {"perception.json", "spatial.json", "verification.json", "annotated.png",
-            "primary_response.redacted.txt", "findings.json"} <= {p.name for p in dest.iterdir()}
+            "primary_response.redacted.txt", "findings.json", "summary_table.json", "summary_table.md",
+            "exclusions.json", "metrics.json", "parsed_response.json"} <= {p.name for p in dest.iterdir()}
     assert validate_cli(["diagnose", "--run", str(dest)]) == 0
     assert validate_cli([*args, "--allow-live"]) == 2
-    (dest / "original.png").write_bytes(b"changed")
+    (dest / "source.png").write_bytes(b"changed")
     assert validate_cli(["diagnose", "--run", str(dest)]) == 2
 
 
@@ -213,6 +216,44 @@ def test_preview_requires_csrf_even_for_administrator():
     client = Client(enforce_csrf_checks=True)
     client.force_login(user)
     assert client.post("/validation/advanced/", {"authorize_live": "yes"}).status_code == 403
+
+
+@pytest.mark.django_db
+@override_settings(PANELSIGHT_ADVANCED_PREVIEW=True, PANELSIGHT_REQUIRE_AUTH=False)
+def test_inspection_page_links_to_multi_device_preview_without_legacy_fallback():
+    user = get_user_model().objects.create_superuser("routing-admin", password="test-password")
+    client = Client()
+    client.force_login(user)
+    page = client.get("/inspect/")
+    assert page.status_code == 200 and b"/validation/advanced/" in page.content
+    fields = {"image": SimpleUploadedFile("source.png", png(), content_type="image/png"),
+              "crop": json.dumps({"x": 0, "y": 0, "width": 900, "height": 600}),
+              "profile": "fuse", "authorize_live": "yes"}
+    data = response(device("F201", 20, type="fuse"), device("F202", 320, type="fuse"),
+                    device("F203", 620, type="fuse"))
+    with patch("inspection_engine.engine.InspectionEngine._inspect", side_effect=AssertionError("legacy")), \
+         patch("webapp.advanced_views.run_validation", side_effect=lambda image, **kw:
+               run_validation(image, **kw, client=OfflineClient(data))):
+        result = client.post("/validation/advanced/", fields)
+    assert result.status_code == 200
+    assert all(label in result.content for label in (b"F201", b"F202", b"F203"))
+    assert b"AdaptiveInspectionEngine" in result.content and b"panelsight.perception.v2" in result.content
+    assert len(result.context["devices"]) == 3
+
+
+@pytest.mark.django_db
+@override_settings(PANELSIGHT_ADVANCED_PREVIEW=True, PANELSIGHT_REQUIRE_AUTH=False)
+def test_invalid_exclusions_do_not_send_a_live_request():
+    user = get_user_model().objects.create_superuser("exclusion-admin", password="test-password")
+    client = Client()
+    client.force_login(user)
+    fields = {"image": SimpleUploadedFile("source.png", png(), content_type="image/png"),
+              "crop": json.dumps({"x": 0, "y": 0, "width": 900, "height": 600}),
+              "profile": "fuse", "authorize_live": "yes",
+              "exclusions": '{"ignore_regions":[{"name":"rail","box_px":[0,0,901,10],"reason":"rail"}]}' }
+    with patch("webapp.advanced_views.run_validation") as mocked:
+        assert client.post("/validation/advanced/", fields).status_code == 200
+        mocked.assert_not_called()
 
 
 def test_cleanup_preserves_packaging_and_legacy_adapter():
