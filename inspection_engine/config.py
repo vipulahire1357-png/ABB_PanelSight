@@ -49,6 +49,7 @@ ENV_MAP: dict[str, str] = {
     "low_resolution_side": "QUALITY_LOW_RES_SIDE",
     "coord_tolerance": "COORD_TOLERANCE",
     "duplicate_iou": "DUPLICATE_IOU",
+    "device_visibility_threshold": "DEVICE_VISIBILITY_THRESHOLD",
     "verify_max_calls": "VERIFY_MAX_CALLS",
     "verify_padding": "VERIFY_PADDING",
     "verify_upscale_to": "VERIFY_UPSCALE_TO",
@@ -112,6 +113,7 @@ class Settings(BaseModel):
 
     coord_tolerance: float = Field(10.0, ge=0, le=100)
     duplicate_iou: float = Field(0.6, gt=0, le=1)
+    device_visibility_threshold: float = Field(0.75, ge=0, le=1)
 
     verify_max_calls: int = Field(6, ge=0, le=50)
     verify_padding: float = Field(0.6, ge=0, le=5)

@@ -8,6 +8,7 @@ from typing import Any
 
 PROMPT_VERSION = "extract.v2"
 VERIFY_PROMPT_VERSION = "verify.v1"
+HIERARCHICAL_PROMPT_VERSION = "hierarchical.v1"
 
 SYSTEM_PROMPT = (
     "You extract visual observations from industrial electrical device images. "
@@ -91,3 +92,80 @@ def verification_json_schema() -> dict[str, Any]:
         "required": ["id", "status"],
         "additionalProperties": False,
     }
+
+
+HIERARCHICAL_PROMPT = (
+    "Detect every logical terminal block, MCB and fuse holder. Ignore unrelated components. "
+    "Use unknown for possible target devices with uncertain type. Group terminal blocks by visible physical "
+    "assembly and integrated MCB poles as one; separate independently installed fuse holders. "
+    "Use visible separators and structure. Preserve ambiguous boundaries. The profile is guidance "
+    "only; follow visual evidence. Include unlabeled and partial devices. Estimate visible fraction "
+    "only when possible, otherwise null. Read device ID and physically connected ferrule labels "
+    "exactly, preserving case and punctuation. Never infer text, objects or connections. "
+    "Branding, ratings, model numbers and printed terminal numbers are not ID labels. "
+    "Associate ferrules only by visible physical connection, regardless of text. Keep repeated "
+    "labels and unreadable ferrules. Put uncertain parents in global unassigned and uncertain "
+    "rows with a supported parent in that device's unassigned. Mark a label absent "
+    "only with a visible expected area and evidence of absence. Distinguish empty rows from "
+    "occluded or out-of-crop rows. Use null for unavailable text or boxes. "
+    "Boxes are [ymin,xmin,ymax,xmax], normalized 0–1000. Return only JSON. "
+    'Root: {"devices":[],"unassigned":[],"issues":[]}. '
+    'Device: {"type":t,"box":b,"fraction":number|null,"visibility":v,"boundary":g,'
+    '"boundary_evidence":e,"label":l,"upper":[],"lower":[],"unassigned":[],"rows":{"upper":r,"lower":r}}. '
+    'Label: {"text":string|null,"box":b,"status":s,"candidates":[],"visibility":lv,'
+    '"area":a,"absence_evidence":boolean}. '
+    'Ferrule: {"text":string|null,"box":b,"status":s,"candidates":[]}. '
+    'Global unassigned: label fields plus "kind" (device_label|ferrule) and '
+    '"row" (upper|lower|unassigned). For global ferrules use null visibility and area, '
+    'and false absence_evidence. '
+    "t=terminal_block|mcb|fuse|other|unknown; v=visible|partial|uncertain; "
+    "g=clear|ambiguous|uncertain; e=physical_structure|separator_or_marker|integrated_poles|"
+    "independent_holder|uncertain; s=ok|unreadable|ambiguous|occluded|unavailable; "
+    "lv=present|absent|not_visible|uncertain; a=visible|partial|not_visible|uncertain; "
+    "r=present|empty|not_visible|partial|uncertain. issues and candidates are string arrays."
+)
+
+
+def hierarchical_prompt(profile: str = "auto") -> str:
+    if profile not in ("auto", "terminal_block", "mcb", "fuse"):
+        raise ValueError("Unsupported inspection profile")
+    return f"{HIERARCHICAL_PROMPT}\nInspection profile: {profile}."
+
+
+def hierarchical_json_schema() -> dict[str, Any]:
+    """Optional strict schema. The existing client defaults to JSON-object mode."""
+    def obj(properties):
+        return {"type": "object", "properties": properties, "required": list(properties),
+                "additionalProperties": False}
+
+    def enum(*values):
+        return {"type": "string", "enum": list(values)}
+
+    def array(items):
+        return {"type": "array", "items": items}
+
+    strings = array({"type": "string"})
+    common = {"text": _TEXT, "box": _BOX,
+              "status": enum("ok", "unreadable", "ambiguous", "occluded", "unavailable"),
+              "candidates": strings}
+    label_fields = {**common, "visibility": enum("present", "absent", "not_visible", "uncertain"),
+                    "area": enum("visible", "partial", "not_visible", "uncertain"),
+                    "absence_evidence": {"type": "boolean"}}
+    row = enum("present", "empty", "not_visible", "partial", "uncertain")
+    ferrule = obj(common)
+    device = obj({
+        "type": enum("terminal_block", "mcb", "fuse", "other", "unknown"),
+        "box": _BOX, "fraction": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "visibility": enum("visible", "partial", "uncertain"),
+        "boundary": enum("clear", "ambiguous", "uncertain"),
+        "boundary_evidence": enum("physical_structure", "separator_or_marker", "integrated_poles",
+                                  "independent_holder", "uncertain"), "label": obj(label_fields),
+        "upper": array(ferrule), "lower": array(ferrule), "unassigned": array(ferrule),
+        "rows": obj({"upper": row, "lower": row}),
+    })
+    unassigned = obj({**common,
+                      "visibility": {"anyOf": [label_fields["visibility"], {"type": "null"}]},
+                      "area": {"anyOf": [label_fields["area"], {"type": "null"}]},
+                      "absence_evidence": {"type": "boolean"}, "kind": enum("device_label", "ferrule"),
+                      "row": enum("upper", "lower", "unassigned")})
+    return obj({"devices": array(device), "unassigned": array(unassigned), "issues": strings})

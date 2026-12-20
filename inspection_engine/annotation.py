@@ -165,3 +165,47 @@ def annotate_from_files(image_path: str | Path, metadata_path: str | Path, setti
     if result.image is not None and loaded.sha256 != result.image.sha256:
         warnings.append("image_hash_mismatch: image differs from the one recorded in metadata")
     return annotate(loaded.as_array(), result), warnings
+
+
+def annotate_v2(image_rgb: np.ndarray, result) -> np.ndarray:
+    """Draw hierarchical observations on a copy. Green indicates readable OCR only."""
+    if image_rgb.ndim != 3 or image_rgb.shape[2] != 3:
+        raise ValueError("annotate_v2() expects an RGB image array of shape HxWx3")
+    h, w = image_rgb.shape[:2]
+    if result.image and (result.image.original_width, result.image.original_height) != (w, h):
+        raise ValueError("Image size does not match perception metadata")
+    img = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR)
+    style = _Style(w, h)
+    occupied: list = []
+    observations = result.observations()
+    text_boxes = [tuple(o.box_px) for o in observations if o.box_px]
+    devices = [*result.devices, *result.partial_devices]
+    partial_ids = {d.obs_id for d in result.partial_devices}
+
+    def color(obs):
+        if obs.needs_review or obs.association != "provider_observed" or obs.status != "ok":
+            return COLOR_ATTENTION
+        return COLOR_DEVICE_ID if obs.kind == "device_label" else COLOR_OK
+
+    for device in devices:
+        if device.device.box_px:
+            draw_box(img, device.device.box_px, COLOR_DEVICE, style.thickness,
+                     dashed=device.needs_review or device.obs_id in partial_ids)
+    for obs in observations:
+        if obs.box_px:
+            draw_box(img, obs.box_px, color(obs), style.thickness, dashed=color(obs) == COLOR_ATTENTION)
+    for device in devices:
+        if device.device.box_px:
+            warning = " !" if device.needs_review or device.obs_id in partial_ids else ""
+            label_warning = " label " + str(device.device_id.label_visibility) if not device.device_id.text else ""
+            title = f"{device.obs_id} {device.device_type}{warning}{label_warning}"
+            _place_label(img, ascii_label(title), device.device.box_px, COLOR_DEVICE, style, True, occupied, text_boxes)
+    for obs in observations:
+        if not obs.box_px:
+            continue
+        label = f"{obs.obs_id} {obs.text if obs.text is not None else '?'}"
+        if obs.needs_review or obs.association != "provider_observed":
+            label += " !"
+        _place_label(img, ascii_label(label), obs.box_px, color(obs), style, obs.row != "lower", occupied,
+                     [b for b in text_boxes if b != tuple(obs.box_px)])
+    return img

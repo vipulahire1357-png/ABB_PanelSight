@@ -1,0 +1,258 @@
+{
+  "schema_version": "panelsight.perception.v2",
+  "inspection_id": "synthetic-example",
+  "timestamp": "2026-01-01T00:00:00.000+00:00",
+  "status": "COMPLETE",
+  "image": {
+    "name": "synthetic_device.png",
+    "sha256": "4e29f9c957195420787f1dcb0dcd22d9e37ac1834fb4962f370c9d94155a232e",
+    "source_format": "PNG",
+    "original_width": 900,
+    "original_height": 600,
+    "sent_width": 900,
+    "sent_height": 600,
+    "scale_x": 1.0,
+    "scale_y": 1.0,
+    "exif_orientation": null,
+    "transforms": [
+      "jpeg_encode:q88:444"
+    ]
+  },
+  "coordinates": {
+    "ai_box": "[y_min, x_min, y_max, x_max] normalized 0-1000 relative to the sent image",
+    "box_px": "[x_min, y_min, x_max, y_max] integer pixels, half-open, orientation-corrected original image",
+    "sort_order": "upper and lower rows independently left-to-right by box center x"
+  },
+  "profile": "auto",
+  "visibility_threshold": 0.75,
+  "device_count": 1,
+  "devices": [
+    {
+      "obs_id": "D01",
+      "device_type": "terminal_block",
+      "registered_device_name": null,
+      "visibility": {
+        "estimated_fraction": 1.0,
+        "status": "visible",
+        "method": "model_estimate",
+        "calibrated": false
+      },
+      "boundary": "clear",
+      "boundary_evidence": "separator_or_marker",
+      "device": {
+        "box_px": [
+          90,
+          180,
+          270,
+          420
+        ],
+        "box_ai": [
+          300.0,
+          100.0,
+          700.0,
+          300.0
+        ],
+        "raw_box": [
+          300,
+          100,
+          700,
+          300
+        ],
+        "box_valid": true
+      },
+      "device_id": {
+        "box_px": [
+          135,
+          270,
+          225,
+          300
+        ],
+        "box_ai": [
+          450.0,
+          150.0,
+          500.0,
+          250.0
+        ],
+        "raw_box": [
+          450,
+          150,
+          500,
+          250
+        ],
+        "box_valid": true,
+        "obs_id": "D01-ID",
+        "kind": "device_label",
+        "parent_device_id": "D01",
+        "candidate_parent_device_id": null,
+        "row": null,
+        "association": "provider_observed",
+        "text": "X1",
+        "status": "ok",
+        "candidates": [],
+        "label_visibility": "present",
+        "expected_area": "visible",
+        "absence_evidence": false,
+        "provenance": {
+          "source": "primary_extraction",
+          "source_path": "devices[0].label",
+          "raw_text": "X1",
+          "raw_status": "ok"
+        },
+        "issues": [],
+        "needs_review": false
+      },
+      "upper": [
+        {
+          "box_px": [
+            135,
+            60,
+            225,
+            120
+          ],
+          "box_ai": [
+            100.0,
+            150.0,
+            200.0,
+            250.0
+          ],
+          "raw_box": [
+            100,
+            150,
+            200,
+            250
+          ],
+          "box_valid": true,
+          "obs_id": "D01-U01",
+          "kind": "ferrule",
+          "parent_device_id": "D01",
+          "candidate_parent_device_id": null,
+          "row": "upper",
+          "association": "provider_observed",
+          "text": "-X1-1",
+          "status": "ok",
+          "candidates": [],
+          "label_visibility": null,
+          "expected_area": null,
+          "absence_evidence": false,
+          "provenance": {
+            "source": "primary_extraction",
+            "source_path": "devices[0].upper[0]",
+            "raw_text": "-X1-1",
+            "raw_status": "ok"
+          },
+          "issues": [],
+          "needs_review": false
+        }
+      ],
+      "lower": [
+        {
+          "box_px": [
+            135,
+            480,
+            225,
+            540
+          ],
+          "box_ai": [
+            800.0,
+            150.0,
+            900.0,
+            250.0
+          ],
+          "raw_box": [
+            800,
+            150,
+            900,
+            250
+          ],
+          "box_valid": true,
+          "obs_id": "D01-L01",
+          "kind": "ferrule",
+          "parent_device_id": "D01",
+          "candidate_parent_device_id": null,
+          "row": "lower",
+          "association": "provider_observed",
+          "text": "-X1-2",
+          "status": "ok",
+          "candidates": [],
+          "label_visibility": null,
+          "expected_area": null,
+          "absence_evidence": false,
+          "provenance": {
+            "source": "primary_extraction",
+            "source_path": "devices[0].lower[0]",
+            "raw_text": "-X1-2",
+            "raw_status": "ok"
+          },
+          "issues": [],
+          "needs_review": false
+        }
+      ],
+      "unassigned": [],
+      "rows": {
+        "upper": "present",
+        "lower": "present"
+      },
+      "issues": [],
+      "needs_review": false,
+      "source_path": "devices[0]"
+    }
+  ],
+  "partial_devices": [],
+  "unassigned": [],
+  "issues": [],
+  "raw_provider_evidence": {
+    "text": "{\"devices\": [{\"type\": \"terminal_block\", \"box\": [300, 100, 700, 300], \"fraction\": 1.0, \"visibility\": \"visible\", \"boundary\": \"clear\", \"boundary_evidence\": \"separator_or_marker\", \"label\": {\"text\": \"X1\", \"box\": [450, 150, 500, 250], \"status\": \"ok\", \"candidates\": [], \"visibility\": \"present\", \"area\": \"visible\", \"absence_evidence\": false}, \"upper\": [{\"text\": \"-X1-1\", \"box\": [100, 150, 200, 250], \"status\": \"ok\", \"candidates\": []}], \"lower\": [{\"text\": \"-X1-2\", \"box\": [800, 150, 900, 250], \"status\": \"ok\", \"candidates\": []}], \"unassigned\": [], \"rows\": {\"upper\": \"present\", \"lower\": \"present\"}}], \"unassigned\": [], \"issues\": []}",
+    "truncated": false,
+    "parsed": true
+  },
+  "provider": {
+    "name": "ABBY",
+    "model": "gemini-3.8-flash",
+    "endpoint_path": "/api/v1/chat/completions",
+    "prompt_version": "hierarchical.v1",
+    "verify_prompt_version": null,
+    "json_mode_used": true,
+    "strict_schema_used": false,
+    "reasoning_effort": null,
+    "response_model": null,
+    "finish_reason": "stop"
+  },
+  "image_quality": {
+    "blur_score": 468.17,
+    "mean_brightness": 211.93,
+    "clipped_fraction": 0.0637,
+    "dark_fraction": 0.0024,
+    "warnings": [],
+    "thresholds_provisional": true
+  },
+  "metrics": {
+    "image_load_s": 0.01228,
+    "preprocess_s": 0.018199,
+    "primary_api_s": 0.01,
+    "json_parse_s": 0.000063,
+    "coordinates_s": 0.000455,
+    "verification_api_s": null,
+    "annotation_s": null,
+    "export_s": null,
+    "total_s": 0.034163,
+    "api_requests": 1,
+    "successful_api_requests": 1,
+    "failed_api_requests": 0,
+    "retries": 0,
+    "verification_calls": 0,
+    "input_tokens": 1000,
+    "output_tokens": 200,
+    "cached_tokens": null,
+    "reasoning_tokens": null,
+    "total_tokens": 1200,
+    "token_usage_coverage": {
+      "input_tokens": 1,
+      "output_tokens": 1,
+      "cached_tokens": 0,
+      "reasoning_tokens": 0,
+      "total_tokens": 1
+    },
+    "token_usage_source": "provider_reported"
+  },
+  "error": null
+}

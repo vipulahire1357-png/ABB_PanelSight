@@ -7,6 +7,8 @@ structured metadata (`panelsight.perception.v1`) and an OpenCV-annotated image.
 
 Device names are supplied by the application or CLI operator. See the
 [panel inspection workflow](Docs/Panel_Inspection_Workflow.md) for local setup and queue recovery.
+The opt-in [hierarchical perception v2 engine](ADVANCED_INSPECTION_PHASE_01_REPORT.md)
+supports multiple devices per crop through the standalone CLI. Existing workflows continue to use v1.
 
 Principle: **AI for perception. Programming for deterministic processing. Humans for ambiguity resolution.**
 
