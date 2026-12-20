@@ -22,7 +22,8 @@ from .services.comparison import compare_inspection_safely
 from .services.inspections import (ReferenceUnavailable, eligible_references, get_reference_binding,
                                    publish_inspection, run_hierarchical_inspection, run_inspection)
 from .services.hierarchy import is_hierarchical
-from .services.perception import crop_png, decode_upload, regenerate_overlay
+from .services.perception import (adaptive_configured, crop_png, decode_upload, regenerate_overlay,
+                                  inspect_bound_hierarchical_bytes)
 from .services.storage import draft_dir, draft_file, draft_path, write_bytes
 
 def _error(message, status=400):
@@ -153,18 +154,23 @@ def generate_inspection(request):
         draft.crop_image_path = crop_path.relative_to(settings.MEDIA_ROOT).as_posix()
         draft.save(update_fields=["source_image_path", "crop_image_path", "updated_at"])
         inspect = run_hierarchical_inspection if is_hierarchical(binding.metadata.get("perception")) else run_inspection
-        metadata, annotated = inspect(crop_bytes, f"inspection{extension}")
+        verification = None
+        if adaptive_configured() and is_hierarchical(binding.metadata.get("perception")):
+            metadata, annotated, verification = inspect_bound_hierarchical_bytes(crop_bytes, f"inspection{extension}", binding.metadata)
+        else:
+            metadata, annotated = inspect(crop_bytes, f"inspection{extension}")
         metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
         if metadata.get("device"):
             metadata["device"]["name"] = binding.reference.registered_name
         draft.original_perception = metadata
+        draft.verification = verification
         draft.perception = json.loads(json.dumps(metadata))
         draft.state = (InspectionDraft.State.ERROR if metadata.get("status") == ProcessingStatus.ERROR.value
                        else InspectionDraft.State.READY)
         draft.last_error = metadata.get("error", {}).get("message", "") if draft.state == InspectionDraft.State.ERROR else ""
         if annotated:
             write_bytes(folder / "annotated.jpg", annotated)
-        draft.save(update_fields=["original_perception", "perception", "state", "last_error", "updated_at"])
+        draft.save(update_fields=["original_perception", "perception", "verification", "state", "last_error", "updated_at"])
         return JsonResponse({"ok": True, "draft_id": str(draft.id), "state": draft.state})
     except Exception:
         if folder and folder.exists():
@@ -233,7 +239,7 @@ def reanalyse_inspection(request, draft_id):
                     state=InspectionDraft.State.PROCESSING, revision=F("revision") + 1)
             if not claimed:
                 return _error("This inspection is already being processed.", 409)
-            old_run = {"revision": revision, "original_perception": draft.original_perception,
+            old_run = {"revision": revision, "original_perception": draft.original_perception, "verification": draft.verification,
                        "perception": draft.perception, "corrections": draft.corrections,
                        "recorded_at": timezone.now().isoformat()}
             draft.processing_history = [*draft.processing_history, old_run]
@@ -245,7 +251,11 @@ def reanalyse_inspection(request, draft_id):
         if binding.metadata_sha256 != draft.reference_metadata_sha256 or binding.image_sha256 != draft.reference_image_sha256:
             raise ValueError("The selected Golden Reference changed.")
         inspect = run_hierarchical_inspection if is_hierarchical(binding.metadata.get("perception")) else run_inspection
-        metadata, annotated = inspect(crop_bytes, "inspection.png")
+        verification = None
+        if adaptive_configured() and is_hierarchical(binding.metadata.get("perception")):
+            metadata, annotated, verification = inspect_bound_hierarchical_bytes(crop_bytes, "inspection.png", binding.metadata)
+        else:
+            metadata, annotated = inspect(crop_bytes, "inspection.png")
         metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
         if metadata.get("device"):
             metadata["device"]["name"] = draft.golden_reference.registered_name
@@ -253,11 +263,12 @@ def reanalyse_inspection(request, draft_id):
         if annotated:
             write_bytes(folder / f"annotated-r{draft.revision}.jpg", annotated)
         draft.original_perception = metadata
+        draft.verification = verification
         draft.perception = json.loads(json.dumps(metadata))
         draft.corrections = []
         draft.last_error = metadata.get("error", {}).get("message", "") if metadata.get("status") == ProcessingStatus.ERROR.value else ""
         draft.state = InspectionDraft.State.ERROR if metadata.get("status") == ProcessingStatus.ERROR.value else InspectionDraft.State.READY
-        draft.save(update_fields=["original_perception", "perception", "corrections", "last_error", "state", "updated_at"])
+        draft.save(update_fields=["original_perception", "perception", "verification", "corrections", "last_error", "state", "updated_at"])
         return JsonResponse({"ok": True, "draft_id": str(draft.id), "state": draft.state, "revision": draft.revision})
     except Exception:
         draft.refresh_from_db()

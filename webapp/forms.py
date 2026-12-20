@@ -18,6 +18,7 @@ class GoldenReferenceForm(forms.Form):
     image = forms.FileField(required=False)
     crop = forms.CharField(max_length=128)
     generation_key = forms.UUIDField()
+    supersedes_reference_id = forms.UUIDField(required=False)
 
     def clean_device_name(self):
         value = self.cleaned_data["device_name"].strip()

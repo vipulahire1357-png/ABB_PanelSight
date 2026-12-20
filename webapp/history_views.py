@@ -17,7 +17,7 @@ from .services.review import load_report, _current_headers
 
 PAGE_SIZE = 25
 ROLE_LABELS = {"source": "Original source", "canonical": "Canonical crop", "annotated": "Annotated image",
-               "metadata": "Submitted metadata", "json": "Comparison JSON"}
+               "metadata": "Submitted metadata", "json": "Comparison JSON", "annotation": "Comparison annotation"}
 
 
 def navigation_params(params):
@@ -178,7 +178,7 @@ def history_attempt(request, project_id, reference_id, inspection_id):
     images = [_entry(ref, inspection, "inspection", role, {}) for role in IMAGE_ROLES]
     metadata = _entry(ref, inspection, "inspection", "metadata", {})
     revisions = ComparisonResult.objects.filter(inspection=inspection, golden_reference=ref).select_related("inspection").only(
-        "id", "revision", "status", "created_at", "result_path", "result_sha256",
+        "id", "revision", "status", "created_at", "result_path", "result_sha256", "annotation_path", "annotation_sha256",
         "inspection__id", "inspection__golden_reference_id"
     ).order_by("-revision")
     revision_rows = []
@@ -188,7 +188,8 @@ def history_attempt(request, project_id, reference_id, inspection_id):
         revision_rows.append({"record": record,
             "report": reverse("webapp:inspection_review", args=[inspection.id]) +
                       "?" + urlencode({"history": "1", "device_history": "1", "revision": str(record.id)}),
-            "json": url if present else "", "database_json": url + "?database=1"})
+            "json": url if present else "", "database_json": url + "?database=1",
+            "annotation": _file_url(ref, "comparison", record.id, "annotation", "view") if record.annotation_path else ""})
     return render(request, "webapp/history_attempt.html", {**_browser_context(request, ref), "inspection": inspection,
         "images": images, "metadata": metadata, "revisions": revision_rows})
 
@@ -322,7 +323,8 @@ def history_file(request, project_id, reference_id, kind, record_id, role, actio
     view_url = _file_url(ref, kind, record.id, role, "view", request.GET, origin)
     raw_url = view_url + ("&" if "?" in view_url else "?") + "raw=1"
     json_text, json_sections = "", []
-    if role not in IMAGE_ROLES:
+    is_image = role in IMAGE_ROLES or (kind == "comparison" and role == "annotation")
+    if not is_image:
         raw = stream.read(PREVIEW_LIMIT + 1)
         if len(raw) <= PREVIEW_LIMIT:
             import json
@@ -333,7 +335,7 @@ def history_file(request, project_id, reference_id, kind, record_id, role, actio
                     json_sections.append({"name": key.replace("_", " ").title(), "text": json.dumps(data[key], ensure_ascii=False, indent=2)})
     stream.close()
     return render(request, "webapp/history_item.html", {"active_page": "history", "project": ref.project, "reference": ref,
-        "title": _safe_filename(path), "role_label": ROLE_LABELS[role], "image": role in IMAGE_ROLES,
+        "title": _safe_filename(path), "role_label": ROLE_LABELS[role], "image": is_image,
         "raw_url": raw_url, "json_text": json_text, "json_sections": json_sections, "download_url": _file_url(ref, kind, record.id, role, "download", request.GET, origin),
         "related_url": _file_url(ref, kind, record.id, "metadata" if role in IMAGE_ROLES else "canonical", "view", request.GET, origin) if kind != "comparison" else "",
         "panel": getattr(record, "panel_id", ""), "attempt": getattr(record, "attempt_number", None),

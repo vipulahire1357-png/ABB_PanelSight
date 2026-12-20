@@ -13,7 +13,10 @@
         {% if issue.has_location %}Show location{% else %}Select finding{% endif %}</button>
       {% if not issue.located %}<small class="status-note">{{ issue.location_note }}</small>{% endif %}
       {% if issue.record.related_issue_ids %}<small class="status-note">Related issues · {{ issue.record.related_issue_ids|join:", " }}</small>{% endif %}
-      <details class="issue-technical"><summary>Technical details</summary><code>{{ issue.record.code }} · {{ issue.record.issue_id }}</code></details>
+      <details class="issue-technical"><summary>Technical details</summary><code>{{ issue.record.code }} · {{ issue.record.issue_id }}</code>
+        {% if issue.record.reason_code %}<p>Reason {{ issue.record.reason_code }}</p>{% endif %}
+        {% if issue.record.evidence_json %}<pre>{{ issue.record.evidence_json }}</pre>{% endif %}
+      </details>
     </article>
     {% endif %}
   {% endfor %}

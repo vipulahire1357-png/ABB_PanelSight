@@ -14,7 +14,7 @@ from inspection_engine import load_settings
 from inspection_engine.schemas import ProcessingStatus
 from ..models import GoldenReference, Inspection, InspectionDraft, InspectionSequence, Project
 from inspection_engine.redaction import redact
-from .perception import inspect_hierarchical_bytes as inspect_bytes
+from .perception import inspect_hierarchical_bytes, inspect_bytes
 from .hierarchy import is_hierarchical, parse_perception, structural_errors, validate_reviewed
 from .storage import draft_path, reference_file, reference_path, safe_folder_name, write_bytes
 from ..observability import measured
@@ -88,7 +88,7 @@ def validate_reference(reference: GoldenReference, project: Project | None = Non
                 (original.image.original_width, original.image.original_height)):
             raise ReferenceUnavailable("Golden Reference perception is not bound to its canonical image.")
         version = int(metadata.get("version", 1))
-        if version < 1:
+        if version < 1 or version != reference.version:
             raise ReferenceUnavailable("Golden Reference version is invalid.")
         return ReferenceBinding(reference, metadata, hashlib.sha256(metadata_bytes).hexdigest(),
                                image_sha256, version, canonical_path, metadata_path)
@@ -118,11 +118,11 @@ def get_reference_binding(project_id, reference_id) -> ReferenceBinding:
     return validate_reference(reference, project)
 
 def run_inspection(crop_bytes: bytes, filename: str):
-    """Use the hierarchical perception service for every new inspection."""
+    """Use the legacy perception service for a legacy reference."""
     return inspect_bytes(crop_bytes, filename)
 
 def run_hierarchical_inspection(crop_bytes: bytes, filename: str):
-    return run_inspection(crop_bytes, filename)
+    return inspect_hierarchical_bytes(crop_bytes, filename)
 
 def allocate_attempt(reference: GoldenReference, panel_id: str) -> int:
     """Reserve a monotonically increasing attempt number in a short SQLite transaction."""
@@ -156,7 +156,7 @@ def publish_inspection(draft: InspectionDraft, *, confirmed: bool = False, expec
             binding.image_sha256 != draft.reference_image_sha256 or binding.version != draft.reference_version):
         raise ValueError("The selected Golden Reference changed after inspection generation.")
     hierarchical = is_hierarchical(draft.perception)
-    if ((is_hierarchical(binding.metadata.get("perception")) and not hierarchical) or
+    if (is_hierarchical(binding.metadata.get("perception")) != hierarchical or
             hierarchical != is_hierarchical(draft.original_perception)):
         raise ValueError("Inspection perception schema does not match the selected reference.")
     original = parse_perception(draft.original_perception)
@@ -224,6 +224,15 @@ def publish_inspection(draft: InspectionDraft, *, confirmed: bool = False, expec
             "coordinate_conventions": reviewed.coordinates.model_dump(mode="json"),
             "provider": reviewed.provider.model_dump(mode="json"), "metrics": reviewed.metrics.model_dump(mode="json"),
         }
+        if hierarchical:
+            from .phase4 import inspection_evidence
+            from spatial_engine.exceptions import SpatialError
+            try:
+                metadata["phase4"] = inspection_evidence(original if draft.verification else reviewed, crop_bytes,
+                                                         binding.metadata, draft.verification)
+            except SpatialError as exc:
+                raise ValueError("The reference spatial evidence is invalid. Create a new reference version.") from exc
+            metadata["golden_reference"]["slot_model_sha256"] = binding.metadata["phase4"]["slot_model"]["model_sha256"]
         if panel_batch is not None:
             metadata["panel_batch_id"] = str(panel_batch.id)
             metadata["inspector_name"] = draft.associate_name

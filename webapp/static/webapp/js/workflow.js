@@ -310,6 +310,21 @@
     try { await saveCorrections(); } catch (err) { showNotice(err.message, true); correctionButton.disabled = false; }
   });
   $('#cancel-edits')?.addEventListener('click', () => location.reload());
+  document.addEventListener('click', event => {
+    const add = event.target.closest('[data-add-terminal]');
+    const remove = event.target.closest('[data-remove-terminal]');
+    const review = (add || remove)?.closest('.terminal-review');
+    if (!review) return;
+    if (add) $('[data-terminal-list]', review).append($('#terminal-input-template').content.cloneNode(true));
+    if (remove) remove.closest('[data-terminal]').remove();
+    $('[data-terminal-confirm]', review).checked = false;
+  });
+  document.addEventListener('input', event => {
+    if (event.target.closest('[data-terminal-row]')) {
+      const review = event.target.closest('.terminal-review');
+      $('[data-terminal-confirm]', review).checked = false;
+    }
+  });
   $('#submit-reference')?.addEventListener('click', async event => {
     const button = event.currentTarget;
     if (!$('#review-confirm')?.checked) return showNotice('Confirm that you reviewed the observations and row visibility.', true);
@@ -325,6 +340,18 @@
         payload.reviewed_unassigned = $('#v2-unassigned-review')?.checked === true;
       }
       if ($('#unassigned-confirm')?.checked) payload.review_rows.unassigned_confirmed = true;
+      payload.terminal_reviews = $$('.terminal-review').filter(row => row.querySelector('[data-terminal-confirm]')?.checked).map(row => {
+        const field = row.querySelector('[data-terminal-row]');
+        const terminals = $$('[data-terminal]', field).map(terminal => {
+          const values = ['start', 'end', 'capacity', 'count'].map(key => {
+            const input = $('[data-' + key + ']', terminal);
+            if (!input.value || !input.checkValidity()) throw new Error('Enter every position, capacity and expected count before confirming.');
+            return Number(input.value);
+          });
+          return {start: values[0], end: values[1], capacity: values[2], expected_ferrule_count: values[3]};
+        });
+        return {reference_device_obs_id: field.dataset.device, row: field.dataset.row, terminals, confirmed: true};
+      });
       const data = await postJSON(button.dataset.url, payload);
       const admin = $('input[name="admin_name"]')?.value || '';
       sessionStorage.setItem('panelsight-admin', admin);

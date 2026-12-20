@@ -19,6 +19,7 @@ urlpatterns = [
     path("drafts/<uuid:draft_id>/image/<str:kind>/", views.draft_image, name="draft_image"),
     path("references/<uuid:reference_id>/", views.reference_detail, name="reference_detail"),
     path("references/<uuid:reference_id>/image/<str:kind>/", views.reference_image, name="reference_image"),
+    path("results/<uuid:inspection_id>/attest-absence/", review_views.attest_absence, name="attest_absence"),
     path("inspect/", panel_views.inspect_page, name="inspect"),
     path("projects/<uuid:project_id>/panel-references/", panel_views.panel_references, name="panel_references"),
     path("panels/prepare/", panel_views.prepare, name="panel_prepare"),

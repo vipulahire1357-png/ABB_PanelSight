@@ -39,6 +39,7 @@ class GenerationDraft(models.Model):
     session_key = models.CharField(max_length=64, db_index=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="drafts")
+    supersedes_reference = models.ForeignKey("GoldenReference", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     device_class = models.CharField(max_length=120)
     admin_name = models.CharField(max_length=120)
     description = models.TextField(blank=True)
@@ -47,6 +48,7 @@ class GenerationDraft(models.Model):
     crop_box = models.JSONField(default=dict, blank=True)
     perception = models.JSONField(null=True, blank=True)
     original_perception = models.JSONField(null=True, blank=True)
+    verification = models.JSONField(null=True, blank=True)
     corrections = models.JSONField(default=list, blank=True)
     row_dispositions = models.JSONField(default=dict, blank=True)
     revision = models.PositiveIntegerField(default=1)
@@ -60,6 +62,8 @@ class GenerationDraft(models.Model):
 class GoldenReference(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="golden_references")
+    version = models.PositiveIntegerField(default=1)
+    supersedes = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT, related_name="successors")
     submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     device_class = models.CharField(max_length=120)
     device_name = models.CharField(max_length=200, blank=True)
@@ -77,7 +81,8 @@ class GoldenReference(models.Model):
 
     class Meta:
         ordering = ["-submitted_at"]
-        constraints = [models.UniqueConstraint(models.F("project"), models.functions.Lower("device_class"), name="reference_device_class_ci_unique")]
+        constraints = [models.UniqueConstraint(models.F("project"), models.functions.Lower("device_class"), "version",
+                                               name="reference_class_version_ci_unique")]
 
     def __str__(self):
         return f"{self.project.name} / {self.registered_name}"
@@ -86,6 +91,10 @@ class GoldenReference(models.Model):
     def registered_name(self):
         # The class was entered by the operator. Older device_name values may be AI-extracted.
         return self.device_class or self.device_name
+
+    @property
+    def selection_name(self):
+        return self.registered_name if self.version == 1 else f"{self.registered_name} · v{self.version}"
 
 class PanelInspectionBatch(models.Model):
     """Persistent panel submission, with device evidence retained separately."""
@@ -141,6 +150,7 @@ class InspectionDraft(models.Model):
     crop_image_path = models.CharField(max_length=500, blank=True)
     crop_box = models.JSONField(default=dict, blank=True)
     original_perception = models.JSONField(null=True, blank=True)
+    verification = models.JSONField(null=True, blank=True)
     perception = models.JSONField(null=True, blank=True)
     processing_history = models.JSONField(default=list, blank=True)
     corrections = models.JSONField(default=list, blank=True)
@@ -246,6 +256,8 @@ class ComparisonResult(models.Model):
     result = models.JSONField()
     result_path = models.CharField(max_length=500, blank=True)
     result_sha256 = models.CharField(max_length=64, blank=True)
+    annotation_path = models.CharField(max_length=500, blank=True)
+    annotation_sha256 = models.CharField(max_length=64, blank=True)
     duration_ms = models.FloatField(default=0.0)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -256,3 +268,18 @@ class ComparisonResult(models.Model):
             models.UniqueConstraint(fields=["inspection", "revision"], name="comparison_inspection_revision_unique"),
         ]
         indexes = [models.Index(fields=["inspection", "created_at"])]
+
+
+class AbsenceAttestationRecord(models.Model):
+    """Administrator statements bound to one immutable inspection and reference."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    inspection = models.ForeignKey(Inspection, on_delete=models.PROTECT, related_name="absence_attestations")
+    verified_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    kind = models.CharField(max_length=20)
+    target_id = models.CharField(max_length=200)
+    payload = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["inspection", "kind", "target_id"],
+                                                name="absence_inspection_target_unique")]

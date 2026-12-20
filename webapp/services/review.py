@@ -14,6 +14,8 @@ from django.db.models.functions import Cast
 from pydantic import ValidationError
 
 from comparison_engine.schemas import COMPARISON_SCHEMA_VERSION, ComparisonResult as Report
+from hierarchical_comparison import SCHEMA_VERSION as HIERARCHICAL_SCHEMA_VERSION
+from .reporting import parse_report, report_header
 from comparison_engine.exceptions import EvidenceError
 from comparison_engine.input_validation import load_image
 from .comparison import MAX_METADATA_BYTES, load_inspection_evidence, validate_reference_integrity
@@ -73,7 +75,7 @@ def _parse_report(raw: str, expected_hash: str):
     try:
         if len(raw.encode("utf-8")) > MAX_METADATA_BYTES:
             return None
-        report = Report.model_validate_json(raw)
+        report = parse_report(raw)
         if _digest((report.to_json() + "\n").encode("utf-8")) != expected_hash:
             return None
         return report
@@ -100,21 +102,7 @@ def _cached_header(raw: str, expected_hash: str):
 def _header(report):
     if report is None:
         return None
-    return {
-        "comparison_id": report.comparison_id, "inspection_id": report.inspection_id,
-        "reference_id": report.golden_reference_id, "project_id": report.project_id,
-        "panel_id": report.panel_id, "device_class": report.device_class, "attempt": report.attempt_number,
-        "status": report.status.value, "schema": report.schema_version, "fingerprint": report.fingerprint,
-        "revision": report.revision, "algorithm": report.algorithm_version, "config": report.config_digest,
-        "config_version": report.config_version, "reference_version": report.reference_version,
-        "reference_metadata": report.evidence.reference_metadata_sha256,
-        "reference_image": report.evidence.reference_image_sha256,
-        "reference_evidence": report.evidence.reference_evidence_sha256,
-        "inspection_evidence": report.evidence.inspection_evidence_sha256,
-        "verified": (report.evidence.reference_metadata_digest_verified and report.evidence.reference_image_verified
-                     and report.evidence.inspection_image_verified),
-        "defects": report.summary.defects, "reviews": report.summary.review_issues,
-    }
+    return report_header(report)
 
 
 def _file_digest(path: Path):
@@ -153,7 +141,8 @@ def _matches(header, *, inspection_id, reference_id, project_id, panel_id, devic
                 header["reference_id"] == str(reference_id) == str(record_reference) and
                 header["project_id"] == str(project_id) and header["panel_id"] == panel_id and
                 header["device_class"] == device_class and header["attempt"] == attempt and
-                header["status"] == status and header["schema"] == schema == COMPARISON_SCHEMA_VERSION and
+                header["status"] == status and header["schema"] == schema and
+                schema in (COMPARISON_SCHEMA_VERSION, HIERARCHICAL_SCHEMA_VERSION) and
                 header["fingerprint"] == fingerprint and header["revision"] == revision and
                 header["algorithm"] == algorithm and header["config"] == config and
                 header["config_version"] == config_version and

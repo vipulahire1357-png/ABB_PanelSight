@@ -18,6 +18,10 @@ from comparison_engine import ComparisonConfig, ComparisonEngine, ComparisonOpti
 from comparison_engine.engine import fingerprint
 from comparison_engine.exceptions import EvidenceError
 from comparison_engine.schemas import EvidenceInfo
+from hierarchical_comparison import (HierarchicalComparisonEngine, ComparisonInputs, is_hierarchical_evidence,
+                                     HierarchicalComparisonResult)
+from hierarchical_comparison.schemas import IdentityInfo
+from .reporting import parse_report, report_columns
 from ..models import ComparisonResult, GoldenReference, Inspection, Project
 from .storage import reference_path, write_bytes
 from ..observability import measured
@@ -63,6 +67,74 @@ def _engine() -> ComparisonEngine:
 def _device_name_options(inspection: Inspection) -> dict:
     # Historical inspections retain their original comparison behavior.
     return {"registered_device_name": inspection.golden_reference.registered_name} if inspection.panel_batch_id else {}
+
+
+def _hierarchical_result(inspection, ref, evidence, options, revision=1, force=False):
+    """Route exact bytes and bound evidence into the deterministic Phase 4 engine."""
+    from .phase4 import reference_label_errors
+    from ..models import AbsenceAttestationRecord
+    from hierarchical_comparison import ConfigurationError
+    try:
+        engine = HierarchicalComparisonEngine(getattr(settings, "PANELSIGHT_HIERARCHICAL_COMPARISON_CONFIG", None))
+    except ConfigurationError:
+        engine = HierarchicalComparisonEngine()
+        return _bind_hierarchical(engine.error_result("CONFIGURATION_MISMATCH", "Comparison configuration could not be loaded."),
+                                  inspection, ref, evidence, options, revision, force)
+    rp, ip = ref.metadata.get("phase4") or {}, json.loads(evidence.metadata_bytes).get("phase4") or {}
+    binding = (json.loads(evidence.metadata_bytes).get("golden_reference") or {})
+    errors = reference_label_errors(ref.metadata["perception"])
+    if errors:
+        result = engine.error_result("INVALID_REFERENCE_METADATA", "Golden Reference device labels require approval.")
+    elif not all(rp.get(k) for k in ("spatial", "slot_model", "spatial_config")) or not ip.get("spatial"):
+        result = engine.error_result("MISSING_EVIDENCE", "Phase 4 evidence is missing. Create a new approved reference.")
+    elif (binding.get("slot_model_sha256") != rp["slot_model"].get("model_sha256") or
+          ip.get("spatial_config_sha256") != (rp["spatial"].get("config_sha256"))):
+        result = engine.error_result("EVIDENCE_BINDING_MISMATCH", "Inspection spatial or slot binding differs from its reference.")
+    else:
+        attestations = list(AbsenceAttestationRecord.objects.filter(inspection=inspection)
+                            .order_by("kind", "target_id").values_list("payload", flat=True))
+        result = engine.compare(ComparisonInputs(ref.metadata_bytes, evidence.metadata_bytes, ref.image_bytes,
+            evidence.image_bytes, rp["spatial"], ip["spatial"], rp["slot_model"], rp.get("verification"),
+            ip.get("verification"), attestations, ref.metadata_sha256, rp["spatial_config"]))
+    return _bind_hierarchical(result, inspection, ref, evidence, options, revision, force)
+
+
+def _bind_hierarchical(result, inspection, ref, evidence, options, revision, force):
+    # Include the algorithm and all exact evidence, including invalid inputs, in the application identity.
+    base = {"algorithm": result.algorithm_version, "config": result.config_sha256,
+            "reference": ref.metadata_sha256, "inspection": _sha(evidence.metadata_bytes),
+            "reference_image": _sha(ref.image_bytes), "inspection_image": _sha(evidence.image_bytes),
+            "engine": result.fingerprint, "options": options.model_dump(mode="json", exclude={"revision"}),
+            "inspection_id": str(inspection.id), "revision": revision if force else None}
+    def digest(value):
+        return _sha(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
+    selected_revision = revision if force else 1
+    key = digest(base)
+    if not force and inspection.current_comparison_id:
+        current = ComparisonResult.objects.filter(pk=inspection.current_comparison_id, inspection=inspection).values(
+            "fingerprint", "revision").first()
+        if current and current["fingerprint"] == digest({**base, "revision": current["revision"]}):
+            key, selected_revision = current["fingerprint"], current["revision"]
+    identity = IdentityInfo(golden_reference_id=str(inspection.golden_reference_id),
+        golden_reference_version=ref.metadata.get("version", 1), project_id=str(inspection.project.id),
+        device_class=inspection.device_class, inspection_id=str(inspection.id),
+        panel_id=inspection.panel_id, attempt_number=inspection.attempt_number)
+    data = result.to_dict()
+    data.update(comparison_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"panelsight:hierarchical:{key}")),
+                fingerprint=key, identity=identity.model_dump(mode="json"), revision=selected_revision)
+    return HierarchicalComparisonResult.model_validate(data)
+
+
+def _routed_compare(inspection, ref, evidence, engine, options, *, revision=1, force=False):
+    if is_hierarchical_evidence(ref.metadata_bytes, evidence.metadata_bytes):
+        im = json.loads(evidence.metadata_bytes)
+        if (ref.metadata.get("metadata_schema_version") != "panelsight.golden_reference.v2" or
+                im.get("metadata_schema_version") != "panelsight.inspection.v2"):
+            return engine.error_result("UNSUPPORTED_SCHEMA", "Reference and inspection schemas are incompatible.",
+                                       ref.metadata_bytes, evidence.metadata_bytes, options)
+        return _hierarchical_result(inspection, ref, evidence, options, revision, force)
+    return engine.compare(ref.metadata_bytes, evidence.metadata_bytes, ref.image_bytes, evidence.image_bytes, options,
+                          **_device_name_options(inspection))
 
 
 def _contained(root: Path, relative: str) -> Path:
@@ -124,6 +196,7 @@ def validate_reference_integrity(reference: GoldenReference) -> ReferenceEvidenc
     if metadata != reference.metadata or metadata.get("original_perception") != reference.original_metadata:
         raise EvidenceError("INVALID_REFERENCE_METADATA", "Golden Reference file and database records differ.")
     if (metadata.get("golden_reference_id") != str(reference.id) or
+            metadata.get("version", 1) != reference.version or
             (metadata.get("project") or {}).get("id") != str(reference.project_id) or
             (metadata.get("device_class") or {}).get("name") != reference.device_class):
         raise EvidenceError("REFERENCE_IDENTITY_MISMATCH", "Golden Reference identity is inconsistent.")
@@ -195,8 +268,12 @@ def run_comparison(inspection: Inspection, *, options: ComparisonOptions | None 
     except EvidenceError as exc:
         return engine.error_result(exc.code, exc.message, inspection.golden_reference.metadata,
                                    inspection.metadata, options, exc.details), folder if folder.is_dir() else None
-    result = engine.compare(ref.metadata_bytes, evidence.metadata_bytes, ref.image_bytes, evidence.image_bytes, options,
-                            **_device_name_options(inspection))
+    try:
+        result = _routed_compare(inspection, ref, evidence, engine, options)
+    except Exception:
+        logger.exception("Comparison failed for inspection %s", inspection.id)
+        result = engine.error_result("COMPARISON_INTERNAL_ERROR", "Comparison execution failed.",
+                                     ref.metadata_bytes, evidence.metadata_bytes, options)
     return result, ref.class_folder
 
 
@@ -220,10 +297,48 @@ def _select_current(inspection_id, record, token):
         raise ComparisonBusy("The comparison claim expired before publication.")
 
 
+def _annotation_bytes(report, inspection, folder):
+    import cv2
+    from hierarchical_comparison import render_comparison
+    image = _read(_contained(folder, inspection.image_path), "Inspection canonical image")
+    if _sha(image) != report.evidence.inspection_image_sha256:
+        raise ComparisonPersistenceError("The annotation source failed its integrity check.")
+    ok, encoded = cv2.imencode(".png", render_comparison(report, image))
+    if not ok:
+        raise ComparisonPersistenceError("The comparison annotation could not be encoded.")
+    return encoded.tobytes()
+
+
+def _ensure_annotation(record, folder, token, export):
+    report = parse_report(record.result)
+    if not isinstance(report, HierarchicalComparisonResult) or report.status.value == "ERROR":
+        return
+    try:
+        if record.annotation_path and _sha(_read(_contained(folder, record.annotation_path), "Comparison annotation")) == record.annotation_sha256:
+            return
+    except EvidenceError:
+        pass
+    if not export:
+        raise ComparisonPersistenceError("The stored comparison annotation cannot be verified.")
+    data = _annotation_bytes(report, record.inspection, folder)
+    path = _contained(folder, f"Comparisons/{record.inspection_id}/{record.fingerprint}_{uuid.uuid4().hex}.png")
+    write_bytes(path, data)
+    try:
+        with transaction.atomic():
+            if not Inspection.objects.filter(pk=record.inspection_id, comparison_claim=token).update(comparison_claim=token):
+                raise ComparisonBusy("The comparison claim expired before annotation recovery.")
+            record.annotation_path = path.relative_to(folder.resolve()).as_posix()
+            record.annotation_sha256 = _sha(data)
+            record.save(update_fields=["annotation_path", "annotation_sha256"])
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def _verify_report(record, folder, token, *, export):
     """Restore a lost report from its hash-verified database copy without overwriting files."""
     try:
-        payload = (ResultModel.model_validate(record.result).to_json() + "\n").encode("utf-8")
+        payload = (parse_report(record.result).to_json() + "\n").encode("utf-8")
     except ValueError as exc:
         raise ComparisonPersistenceError("The stored comparison record is invalid.") from exc
     if _sha(payload) != record.result_sha256:
@@ -234,6 +349,7 @@ def _verify_report(record, folder, token, *, export):
         raise ComparisonPersistenceError("The stored comparison report has no registered file.")
     try:
         if _sha(_read(_contained(folder, record.result_path), "Comparison report", MAX_METADATA_BYTES)) == record.result_sha256:
+            _ensure_annotation(record, folder, token, export)
             return
     except EvidenceError:
         pass
@@ -249,6 +365,7 @@ def _verify_report(record, folder, token, *, export):
                 raise ComparisonBusy("The comparison claim expired before report recovery.")
             record.result_path = path.relative_to(folder).as_posix()
             record.save(update_fields=["result_path"])
+        _ensure_annotation(record, folder, token, export)
     except Exception as exc:
         if created:
             path.unlink(missing_ok=True)
@@ -257,19 +374,28 @@ def _verify_report(record, folder, token, *, export):
 
 def _persist(inspection, result, folder, token, revision, *, export=True):
     """Publish a unique file and its database record, compensating on failed commits."""
-    result = ResultModel.model_validate({**result.to_dict(), "revision": revision})
+    result = parse_report({**result.to_dict(), "revision": revision})
+    cols = report_columns(result)
     payload = (result.to_json() + "\n").encode("utf-8")
     path = None
-    created_file = False
+    created_files = []
     rel = ""
+    annotation_rel = annotation_hash = ""
     try:
         if export and folder is not None:
             if not folder.is_dir():
                 raise OSError("Comparison class folder is unavailable.")
             path = _contained(folder, f"Comparisons/{inspection.id}/{result.fingerprint}_{uuid.uuid4().hex}.json")
             write_bytes(path, payload)
-            created_file = True
+            created_files.append(path)
             rel = path.relative_to(folder.resolve()).as_posix()
+            if isinstance(result, HierarchicalComparisonResult) and result.status.value != "ERROR":
+                annotation = _annotation_bytes(result, inspection, folder)
+                annotation_path = path.with_suffix(".png")
+                write_bytes(annotation_path, annotation)
+                created_files.append(annotation_path)
+                annotation_rel = annotation_path.relative_to(folder.resolve()).as_posix()
+                annotation_hash = _sha(annotation)
         with transaction.atomic():
             # A write first also serializes publication on SQLite.
             if not Inspection.objects.filter(pk=inspection.pk, comparison_claim=token).update(comparison_claim=token):
@@ -277,19 +403,36 @@ def _persist(inspection, result, folder, token, revision, *, export=True):
             record = ComparisonResult.objects.create(
                 id=result.comparison_id, inspection=inspection, golden_reference_id=inspection.golden_reference_id,
                 status=result.status.value, schema_version=result.schema_version, algorithm_version=result.algorithm_version,
-                config_version=result.config_version, config_digest=result.config_digest,
-                reference_evidence_sha256=result.evidence.reference_evidence_sha256 or "",
-                inspection_evidence_sha256=result.evidence.inspection_evidence_sha256 or "",
+                config_version=result.config_version, config_digest=cols["config"],
+                reference_evidence_sha256=cols["reference_evidence"],
+                inspection_evidence_sha256=cols["inspection_evidence"],
                 fingerprint=result.fingerprint, revision=revision, result=result.to_dict(), result_path=rel,
-                result_sha256=_sha(payload), duration_ms=result.metrics.total_comparison_ms)
+                annotation_path=annotation_rel, annotation_sha256=annotation_hash,
+                result_sha256=_sha(payload), duration_ms=cols["duration"])
             _select_current(inspection.pk, record, token)
         return record
     except Exception as exc:
-        if created_file and path is not None:
-            path.unlink(missing_ok=True)
+        for created in created_files:
+            created.unlink(missing_ok=True)
         if isinstance(exc, ComparisonBusy):
             raise
         raise ComparisonPersistenceError("Comparison publication failed.") from exc
+
+
+def _publish_routed(inspection, ref, evidence, engine, options, revision, force, token, export):
+    try:
+        result = _routed_compare(inspection, ref, evidence, engine, options, revision=revision, force=force)
+    except Exception:
+        logger.exception("Comparison failed for inspection %s", inspection.id)
+        result = engine.error_result("COMPARISON_INTERNAL_ERROR", "Comparison execution failed.",
+                                     ref.metadata_bytes, evidence.metadata_bytes, options)
+    existing = ComparisonResult.objects.filter(inspection=inspection, fingerprint=result.fingerprint).first()
+    if existing:
+        _verify_report(existing, ref.class_folder, token, export=export)
+        _select_current(inspection.pk, existing, token)
+        return parse_report(existing.result)
+    record = _persist(inspection, result, ref.class_folder, token, revision, export=export)
+    return parse_report(record.result)
 
 
 @measured("comparison")
@@ -321,6 +464,8 @@ def compare_inspection(inspection_id, *, new_revision: bool = False, options: Co
                                              inspection.metadata, options, exc.details)
                 folder = folder if folder.is_dir() else None
             else:
+                if is_hierarchical_evidence(ref.metadata_bytes, evidence.metadata_bytes):
+                    return _publish_routed(inspection, ref, evidence, engine, options, revision, new_revision, token, export)
                 info = EvidenceInfo(reference_metadata_sha256=ref.metadata_sha256,
                                     reference_image_sha256=_sha(ref.image_bytes),
                                     inspection_metadata_sha256=_sha(evidence.metadata_bytes),
@@ -336,7 +481,7 @@ def compare_inspection(inspection_id, *, new_revision: bool = False, options: Co
                         folder = None
                     else:
                         _select_current(inspection.pk, existing, token)
-                        return ResultModel.model_validate(existing.result)
+                        return parse_report(existing.result)
                 else:
                     try:
                         result = engine.compare(ref.metadata_bytes, evidence.metadata_bytes, ref.image_bytes, evidence.image_bytes,
@@ -349,7 +494,7 @@ def compare_inspection(inspection_id, *, new_revision: bool = False, options: Co
         existing = ComparisonResult.objects.filter(inspection=inspection, fingerprint=result.fingerprint).first()
         if existing:
             _select_current(inspection.pk, existing, token)
-            return ResultModel.model_validate(existing.result)
+            return parse_report(existing.result)
         try:
             record = _persist(inspection, result, folder, token, revision, export=export)
         except ComparisonBusy:
@@ -365,7 +510,7 @@ def compare_inspection(inspection_id, *, new_revision: bool = False, options: Co
                 _select_current(inspection.pk, record, token)
             else:
                 record = _persist(inspection, error, None, token, revision, export=False)
-        return ResultModel.model_validate(record.result)
+        return parse_report(record.result)
     finally:
         Inspection.objects.filter(pk=inspection_id, comparison_claim=token).update(
             comparison_claim=None, comparison_claim_until=None)

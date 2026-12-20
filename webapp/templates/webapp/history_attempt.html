@@ -20,6 +20,7 @@
     <small>{{ item.record.created_at|date:"Y-m-d H:i T" }}</small></div>
     <div class="history-actions"><a href="{{ item.report }}">View Report</a>
       {% if item.json %}<a href="{{ item.json }}">View JSON</a>{% endif %}
+      {% if item.annotation %}<a href="{{ item.annotation }}">View annotation</a>{% endif %}
       <a href="{{ item.database_json }}">Database JSON</a></div></article>
   {% empty %}<p class="review-caption">No comparison revisions recorded.</p>{% endfor %}
 </section>

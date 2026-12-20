@@ -65,6 +65,37 @@ def inspect_hierarchical_bytes(data: bytes, filename: str):
         annotated = buffer.tobytes()
     return result.perception.model_dump(mode="json"), annotated
 
+
+def adaptive_configured():
+    from django.conf import settings
+    return bool(getattr(settings, "PANELSIGHT_ADAPTIVE_VERIFICATION_CONFIG", None))
+
+
+def inspect_adaptive_bytes(data: bytes, filename: str, spatial_config=None):
+    """Opt-in Phase 3 inference with one primary run and bounded targeted verification."""
+    from django.conf import settings as django_settings
+    from adaptive_verification import AdaptiveConfig, AdaptiveInspectionEngine
+    config = AdaptiveConfig.model_validate_json(Path(django_settings.PANELSIGHT_ADAPTIVE_VERIFICATION_CONFIG).read_bytes())
+    settings = _settings()
+    with admit(settings.max_concurrency), measure("perception"):
+        result = AdaptiveInspectionEngine(settings, config=config, spatial_config=spatial_config).inspect_sync(
+            data, AdvancedInspectionOptions(name=Path(filename).name, annotate=True))
+    annotated = None
+    if result.primary.annotated_bgr is not None:
+        ok, buffer = cv2.imencode(".jpg", result.primary.annotated_bgr, [cv2.IMWRITE_JPEG_QUALITY, 94])
+        if not ok:
+            raise ValueError("Could not encode the generated annotation.")
+        annotated = buffer.tobytes()
+    verification = result.verification.model_dump(mode="json") if result.verification else None
+    return result.primary.perception.model_dump(mode="json"), annotated, verification
+
+
+def inspect_bound_hierarchical_bytes(data, filename, reference_metadata):
+    if adaptive_configured():
+        return inspect_adaptive_bytes(data, filename, (reference_metadata.get("phase4") or {}).get("spatial_config"))
+    perception, overlay = inspect_hierarchical_bytes(data, filename)
+    return perception, overlay, None
+
 def regenerate_overlay(crop_path: Path, metadata: dict) -> bytes:
     if is_hierarchical(metadata):
         from inspection_engine.v2_schemas import PerceptionV2

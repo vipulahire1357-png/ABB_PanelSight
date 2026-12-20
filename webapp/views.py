@@ -14,11 +14,13 @@ from django.views.decorators.http import require_GET, require_POST
 from inspection_engine import load_settings
 from inspection_engine.schemas import PerceptionResult, ProcessingStatus
 from inspection_engine.redaction import redact
+from spatial_engine.exceptions import SpatialError
 from .forms import GoldenReferenceForm, ProjectForm
 from .access import actor, projects_for
 from .models import GenerationDraft, GoldenReference, Project
 from .services.projects import archive_project, create_project
-from .services.perception import crop_png, decode_upload, inspect_hierarchical_bytes as inspect_bytes, regenerate_overlay
+from .services.perception import (adaptive_configured, crop_png, decode_upload, inspect_adaptive_bytes,
+                                  inspect_hierarchical_bytes as inspect_bytes, regenerate_overlay)
 from .services.hierarchy import edit_hierarchy, is_hierarchical, parse_perception, reference_errors, validate_reviewed
 from .services.storage import draft_dir, draft_file, draft_path, reference_path, write_bytes
 from .services.history import HistoryError, file_spec, open_verified
@@ -44,9 +46,30 @@ def setup(request):
         selected = str(projects[0].id) if projects else ""
     draft = GenerationDraft.objects.filter(session_key=request.session.session_key, project__in=projects).exclude(state="submitted").first()
     refs = GoldenReference.objects.filter(project_id=selected).select_related("project") if selected else []
+    refs = list(refs)
+    latest = {}
+    for ref in refs:
+        key = ref.device_class.casefold()
+        latest[key] = max(latest.get(key, 0), ref.version)
+    for ref in refs:
+        ref.can_supersede = ref.version == latest[ref.device_class.casefold()]
+    supersedes = None
+    if request.GET.get("supersedes"):
+        try:
+            supersedes = GoldenReference.objects.filter(pk=uuid.UUID(request.GET["supersedes"]), project_id=selected).first()
+        except (ValueError, TypeError):
+            pass
     context = {"active_page": "setup", "projects": projects, "selected_project": selected, "draft": draft,
                "references": refs, "generation_key": uuid.uuid4(),
-               "advanced_preview_allowed": advanced_preview_allowed(request)}
+               "advanced_preview_allowed": advanced_preview_allowed(request), "supersedes": supersedes}
+    if draft and is_hierarchical(draft.perception) and draft.state == "ready":
+        from .services.phase4 import project_admin, terminal_review_proposals
+        context["terminal_admin"] = project_admin(request.user, draft.project)
+        try:
+            rows = terminal_review_proposals(draft.perception, draft_path(draft.crop_image_path).read_bytes())
+            context["terminal_proposals"] = rows
+        except (OSError, ValueError, SpatialError):
+            context["terminal_proposals"] = []
     return render(request, "webapp/inspection_setup.html", context)
 
 @require_GET
@@ -56,7 +79,7 @@ def setup_references(request, project_id):
         return _json_error("Select an active project.", 404)
     refs = GoldenReference.objects.filter(project=project).select_related("project")
     return JsonResponse({"ok": True, "references": [{
-        "id": str(ref.id), "name": ref.registered_name, "project": ref.project.name,
+        "id": str(ref.id), "name": ref.selection_name, "project": ref.project.name,
         "admin": ref.admin_name, "submitted_at": ref.submitted_at.strftime("%Y-%m-%d %H:%M"),
         "thumbnail": reverse("webapp:reference_image", args=[ref.id, "annotated"]),
         "detail": reverse("webapp:reference_detail", args=[ref.id]),
@@ -92,13 +115,20 @@ def generate_reference(request):
     if project is None:
         return _json_error("Select an active project.")
     device_name = form.cleaned_data["device_name"]
-    if GoldenReference.objects.filter(project=project, device_class__iexact=device_name).exists():
-        return _json_error("A Golden Reference already exists for this Device Name in the selected project.", 409)
+    previous = None
+    previous_id = form.cleaned_data.get("supersedes_reference_id")
+    if previous_id:
+        previous = GoldenReference.objects.filter(pk=previous_id, project=project, device_class__iexact=device_name).first()
+        if not previous or GoldenReference.objects.filter(project=project, device_class__iexact=device_name,
+                                                          version__gt=previous.version).exists():
+            return _json_error("Select the latest version of this Device Class.", 409)
+    elif GoldenReference.objects.filter(project=project, device_class__iexact=device_name).exists():
+        return _json_error("A Golden Reference already exists. Create a new version from its reference row.", 409)
     key = form.cleaned_data["generation_key"]
     existing = GenerationDraft.objects.filter(generation_key=key, session_key=request.session.session_key).first()
     if existing:
         if (existing.project_id != project.id or existing.device_class != device_name or
-                existing.admin_name != form.cleaned_data["admin_name"]):
+                existing.admin_name != form.cleaned_data["admin_name"] or existing.supersedes_reference_id != previous_id):
             return _json_error("This request key is already bound to a different reference.", 409)
         return JsonResponse({"ok": True, "draft_id": str(existing.id), "reused": True})
     upload = form.cleaned_data.get("image")
@@ -120,7 +150,7 @@ def generate_reference(request):
     try:
         draft = GenerationDraft.objects.create(
             id=draft_id, generation_key=key, session_key=request.session.session_key, created_by=actor(request),
-            project=project, device_class=device_name,
+            project=project, device_class=device_name, supersedes_reference=previous,
             admin_name=form.cleaned_data["admin_name"], description=form.cleaned_data["description"],
             crop_box=json.loads(form.cleaned_data["crop"]), state="processing")
     except IntegrityError:
@@ -143,7 +173,11 @@ def generate_reference(request):
         rel_crop = crop_file.relative_to(settings.MEDIA_ROOT).as_posix()
         draft.source_image_path, draft.crop_image_path = rel_src, rel_crop
         draft.save(update_fields=["source_image_path", "crop_image_path", "updated_at"])
-        metadata, overlay = inspect_bytes(crop_bytes, "reference.png")
+        verification = None
+        if adaptive_configured():
+            metadata, overlay, verification = inspect_adaptive_bytes(crop_bytes, "reference.png")
+        else:
+            metadata, overlay = inspect_bytes(crop_bytes, "reference.png")
         metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
         if metadata.get("device"):
             metadata["device"]["name"] = draft.device_class
@@ -151,11 +185,12 @@ def generate_reference(request):
             overlay = regenerate_overlay(crop_file, metadata)
         draft.perception = metadata
         draft.original_perception = json.loads(json.dumps(metadata))
+        draft.verification = verification
         draft.state = "ready"
         draft.revision = 1
         if overlay:
             write_bytes(folder / "annotated.jpg", overlay)
-        draft.save(update_fields=["source_image_path", "crop_image_path", "perception", "original_perception", "state", "revision", "updated_at"])
+        draft.save(update_fields=["source_image_path", "crop_image_path", "perception", "original_perception", "verification", "state", "revision", "updated_at"])
     except Exception as exc:
         if folder and folder.exists():
             shutil.rmtree(folder)
@@ -337,9 +372,21 @@ def submit_reference(request, draft_id):
         return _json_error("This draft is not ready for submission.", 409)
     if not Project.objects.filter(id=draft.project_id, is_archived=False).exists():
         return _json_error("Archived projects cannot receive new Golden References.", 409)
-    if GoldenReference.objects.filter(project=draft.project, device_class__iexact=draft.device_class).exists():
-        return _json_error("A Golden Reference already exists for this Device Class in the selected project.", 409)
+    previous = draft.supersedes_reference
+    version = previous.version + 1 if previous else 1
+    if (previous and (previous.project_id != draft.project_id or
+            previous.device_class.casefold() != draft.device_class.casefold())):
+        return _json_error("The previous reference belongs to another Device Class.", 409)
+    if GoldenReference.objects.filter(project=draft.project, device_class__iexact=draft.device_class,
+                                      version__gte=version).exists():
+        return _json_error("A Golden Reference version already exists for this Device Class.", 409)
     errors = _submission_errors(draft, payload)
+    if is_hierarchical(draft.perception):
+        from .services.phase4 import reference_label_errors
+        try:
+            errors.extend(reference_label_errors(draft.perception))
+        except ValueError:
+            errors.append("Generated hierarchical perception is invalid.")
     if errors:
         return JsonResponse({"ok": False, "errors": errors}, status=422)
     ref_id = uuid.uuid4()
@@ -365,9 +412,20 @@ def submit_reference(request, draft_id):
     except Exception:
         return _json_error("Could not rebuild the canonical annotation from this draft.", 409)
     from django.utils import timezone
+    phase4 = None
+    if is_hierarchical(draft.perception):
+        from .services.phase4 import reference_evidence, review_definitions
+        try:
+            definitions = review_definitions(payload, request.user, draft.project, draft.perception)
+            phase4 = reference_evidence(draft.original_perception if draft.verification else draft.perception,
+                cropped, ref_id, version, definitions, verification=draft.verification)
+        except PermissionError as exc:
+            return _json_error(exc, 403)
+        except (ValueError, SpatialError) as exc:
+            return _json_error(exc, 422)
     metadata = {"metadata_schema_version": ("panelsight.golden_reference.v2" if is_hierarchical(draft.perception)
                                              else "panelsight.golden_reference.v1"),
-                "golden_reference_id": str(ref_id), "version": 1,
+                "golden_reference_id": str(ref_id), "version": version,
                 "project": {"id": str(draft.project_id), "folder_id": str(draft.project.folder_id), "name": draft.project.name},
                 "device_class": {"id": str(ref_id), "name": draft.device_class},
                 "device_name": draft.device_class, "admin_name": draft.admin_name,
@@ -382,6 +440,8 @@ def submit_reference(request, draft_id):
                 "coordinate_conventions": draft.perception.get("coordinates", {}),
                 "processing_warnings": draft.perception.get("issues", []),
                 "provider": draft.perception.get("provider", {}), "metrics": draft.perception.get("metrics", {})}
+    if phase4 is not None:
+        metadata["phase4"] = phase4
     metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
     claimed = GenerationDraft.objects.filter(id=draft.id, session_key=request.session.session_key,
         state="ready", revision=draft.revision).update(state="submitting")
@@ -409,6 +469,7 @@ def submit_reference(request, draft_id):
                 raise ValueError("Project was archived before the reference could be submitted.")
             reference = GoldenReference.objects.create(
                 id=ref_id, project=draft.project, device_class=draft.device_class, submitted_by=draft.created_by,
+                version=version, supersedes=previous,
                 device_name=metadata["device_name"], admin_name=draft.admin_name,
                 description=draft.description, image_path=relative(images_dir / source_name),
                 cropped_image_path=relative(images_dir / crop_name), annotated_image_path=relative(images_dir / annotation_name),

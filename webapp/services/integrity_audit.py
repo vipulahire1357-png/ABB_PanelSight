@@ -89,6 +89,8 @@ def audit_evidence():
             issue("invalid_report", "comparison", record.id)
         if record.result_path:
             check_file(ref, record, "comparison", "json")
+        if record.annotation_path:
+            check_file(ref, record, "comparison", "annotation")
 
     root = Path(settings.REFERENCE_ROOT).resolve()
     if root.is_dir():

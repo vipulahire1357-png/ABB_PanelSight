@@ -81,6 +81,7 @@
 .overlay-legend{display:flex;align-items:center;gap:5px;font-size:11px;color:#59646d;flex-wrap:wrap}
 .overlay-legend i{width:10px;height:10px;border:2px solid;display:inline-block;margin-left:5px}
 .legend-defect{border-color:#db222c!important}.legend-review{border-color:#c18a00!important}.legend-context{border-color:#347bc3!important}
+.legend-pass{border-color:#28a044!important}
 .selection-notice,.evidence-unavailable{padding:11px 13px;background:#fff7de;border:1px solid #ead69a;color:#705210;font-size:12px;border-radius:4px;margin-bottom:10px}
 .evidence-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
 .review-viewer{border:1px solid var(--line);border-radius:5px;overflow:hidden;min-width:0;background:#fff}
@@ -88,6 +89,7 @@
 .viewer-heading h3,.dialog-head h2{font-size:14px;margin:0}.evidence-svg{display:block;width:100%;height:clamp(230px,29vw,430px);background:#e9ecee;overflow:hidden;touch-action:pan-y}
 .evidence-svg.zoomed{cursor:grab;touch-action:none}.evidence-svg.zoomed:active{cursor:grabbing}
 .review-box rect{fill:transparent;stroke-width:2.5;cursor:pointer}.box-defect rect{stroke:#e3262e}.box-review rect{stroke:#e4a600}
+.box-pass rect{stroke:#28a044}
 .box-context rect{stroke:#3884d1}.projected-box rect{stroke-dasharray:8 5}
 .mixed-marker{fill:#e4a600;stroke:#fff;stroke-width:1;pointer-events:none}
 .review-box.selected-box rect{stroke-width:4;fill:rgba(255,255,255,.18)}.selected-row td{box-shadow:inset 0 2px #4c83b5,inset 0 -2px #4c83b5}

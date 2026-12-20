@@ -110,18 +110,18 @@ def test_inspection_reports_only_confirmed_missing_label_and_preserves_rows(tmp_
         assert len(record.perception["devices"]) == 5
         assert record.perception["devices"][1]["upper"][0]["text"] == "-F202-1"
         report = ComparisonResult.objects.get(inspection=record).result
-        assert [i["code"] for i in report["defects"]] == ["MISSING_DEVICE_LABEL"]
-        assert report["defects"][0]["observed_obs_id"] == "D02"
-        assert report["defects"][0]["observed_box_px"] == record.perception["devices"][1]["device"]["box_px"]
-        assert {i["code"] for i in report["review_issues"]} == {"UNREADABLE_DEVICE_ID", "AMBIGUOUS_DEVICE_ID"}
-        assert report["status"] == "ERROR" and report["errors"][0]["code"] == "UNSUPPORTED_SCHEMA"
-        assert any(loc["color_role"] == "defect" and loc["obs_id"] == "D02" for loc in report["localization"])
+        assert report["schema_version"] == "panelsight.hierarchical_comparison.v1"
+        assert report["summary"]["inspection_devices"] == 5
+        assert report["status"] != "ERROR"
+        assert any(f["code"] == "MISSING_DEVICE_LABEL" and f["inspection_device_obs_id"] == "D02"
+                   for f in report["findings"])
+        assert any(f["category"] == "review" for f in report["findings"])
         page = client.get(reverse("webapp:inspection_review", args=[record.id]))
-        assert page.status_code == 200 and b"Missing device label on D02" in page.content
+        assert page.status_code == 200 and b"Expected device label" in page.content
         assert len(fake.calls) == 2
 
 
-def test_legacy_reference_uses_hierarchical_engine_for_new_inspection(tmp_path):
+def test_legacy_reference_uses_legacy_engine_for_new_inspection(tmp_path):
     project = Project.objects.create(name="Legacy reference")
     client = Client()
     client.get(reverse("webapp:inspect"))
@@ -129,10 +129,13 @@ def test_legacy_reference_uses_hierarchical_engine_for_new_inspection(tmp_path):
     small = io.BytesIO()
     with Image.open(io.BytesIO(image)) as source:
         source.resize((400, 300)).save(small, format="PNG")
-    fake = FakeClient(response(*groups(["X1", "X2", "X9"], "terminal_block")))
+    from .test_inspections import perception_for
+    def legacy(content, name):
+        data = perception_for(content)
+        data["image"].update(original_width=900, original_height=600, sent_width=900, sent_height=600)
+        return data, b"overlay"
     with override_settings(MEDIA_ROOT=tmp_path / "drafts", REFERENCE_ROOT=tmp_path / "references"), \
-            patch("webapp.services.perception.AdvancedInspectionEngine",
-                  side_effect=lambda settings: AdvancedInspectionEngine(settings, client=fake)):
+            patch("webapp.services.inspections.inspect_bytes", side_effect=legacy) as fake:
         reference = make_reference(project, tmp_path / "references", small.getvalue())
         generated = client.post(reverse("webapp:inspection_generate"), {
             "project_id": str(project.id), "panel_id": "P-2", "golden_reference_id": str(reference.id),
@@ -140,12 +143,11 @@ def test_legacy_reference_uses_hierarchical_engine_for_new_inspection(tmp_path):
             "generation_key": str(uuid4()), "image": SimpleUploadedFile("panel.png", image, content_type="image/png"),
         })
         draft = InspectionDraft.objects.get(pk=generated.json()["draft_id"])
-        assert draft.perception["schema_version"] == "panelsight.perception.v2"
-        assert len(draft.perception["devices"]) == 3
+        assert draft.perception["device_id"]["text"]
         submitted = post_json(client, "inspection_submit", [draft.id], {"revision": 1, "confirmed": True})
         assert submitted.status_code == 200, submitted.content
         record = Inspection.objects.get(source_draft=draft)
-        assert len(record.perception["devices"]) == 3
-        assert ComparisonResult.objects.get(inspection=record).result["errors"][0]["code"] == "UNSUPPORTED_SCHEMA"
+        assert record.perception["device_id"]["text"]
+        assert ComparisonResult.objects.get(inspection=record).schema_version == "panelsight.comparison.v1"
         assert client.get(reverse("webapp:inspection_review", args=[record.id])).status_code == 200
-        assert len(fake.calls) == 1
+        assert fake.call_count == 1

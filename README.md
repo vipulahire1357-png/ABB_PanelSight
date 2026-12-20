@@ -7,8 +7,15 @@ structured metadata (`panelsight.perception.v1`) and an OpenCV-annotated image.
 
 Device names are supplied by the application or CLI operator. See the
 [panel inspection workflow](Docs/Panel_Inspection_Workflow.md) for local setup and queue recovery.
-The opt-in [hierarchical perception v2 engine](ADVANCED_INSPECTION_PHASE_01_REPORT.md)
-supports multiple devices per crop through the standalone CLI. Existing workflows continue to use v1.
+The [hierarchical perception v2 engine](ADVANCED_INSPECTION_PHASE_01_REPORT.md)
+supports multiple devices per crop. New references use v2 and existing references retain
+their original schema.
+
+## Advanced inspection Phase 4
+
+The application compares hierarchical references and inspections using deterministic spatial
+and terminal evidence. See the [Phase 4 application guide](Docs/PHASE_04_APPLICATION_INTEGRATION.md)
+for administrator review, reference versions, configuration and offline validation.
 
 ## Advanced inspection Phase 2 — spatial intelligence
 

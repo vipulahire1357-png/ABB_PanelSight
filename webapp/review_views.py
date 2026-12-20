@@ -175,6 +175,20 @@ def inspection_review(request, inspection_id):
             pass
     query = _back_query(request, inspection)
     presentation = report_presentation(report)
+    from .services.absence_review import absence_candidates
+    from .services.phase4 import project_admin
+    from hierarchical_comparison import HierarchicalComparisonResult
+    phase4_report = isinstance(report, HierarchicalComparisonResult)
+    absence_reviews = (absence_candidates(report) if phase4_report and current and not history and
+                       not inspection.project.is_archived and project_admin(request.user, inspection.project) else [])
+    for candidate in absence_reviews:
+        x0, y0, x1, y1 = candidate["region"]
+        if not any(b["source"] == "projected_expected" and (b["x"], b["y"], b["width"], b["height"]) ==
+                   (x0, y0, x1 - x0, y1 - y0) for b in presentation["boxes"]["inspection"]):
+            presentation["boxes"]["inspection"].append({"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0,
+                "source": "projected_expected", "style": "dashed", "tone": "review",
+                "ids": candidate["finding_id"], "categories": "review", "label": candidate["label"],
+                "source_label": "Projected expected position"})
     image_urls = {}
     viewers = []
     for role in ("reference", "inspection"):
@@ -214,6 +228,7 @@ def inspection_review(request, inspection_id):
         "report_problem": problem, "current": current, "images": images, "image_problems": image_problems,
         "image_urls": image_urls, "viewers": viewers, "presentation": presentation, "status": display_status,
         "hierarchical": hierarchical, "hierarchical_evidence": hierarchical_evidence,
+        "phase4_report": phase4_report, "absence_reviews": absence_reviews,
         "status_label": readable(display_status), "status_tone": tone(display_status),
         "back_query": query, "attempt_links": attempt_links, "more_attempts": more_attempts, "revisions": revisions,
         "retry_allowed": can_review and not history and retry and not _active_claim(inspection), "claim_active": _active_claim(inspection),
@@ -231,17 +246,79 @@ def inspection_review_image(request, inspection_id, role):
         raise Http404
     inspection = _inspection(inspection_id)
     revision = request.GET.get("revision")
-    _, report, problem, _ = _selected_report(inspection, revision, verify_file=request.GET.get("history") != "1")
+    record, report, problem, _ = _selected_report(inspection, revision, verify_file=request.GET.get("history") != "1")
     if revision and problem:
         return HttpResponseBadRequest("Comparison evidence is unavailable.")
     images, _ = review_images(inspection, report, roles=(role,))
     if role not in images:
         return HttpResponse("Canonical image evidence is unavailable.", status=409, content_type="text/plain")
     image = images[role]
+    if request.GET.get("annotation") == "1" and role == "inspection":
+        from hierarchical_comparison import HierarchicalComparisonResult, render_comparison
+        if not isinstance(report, HierarchicalComparisonResult) or report.status.value == "ERROR":
+            return HttpResponseBadRequest("A valid hierarchical comparison is required.")
+        if record and record.annotation_path:
+            from .services.comparison import _contained, _read, _sha, validate_reference_integrity
+            from comparison_engine.exceptions import EvidenceError
+            try:
+                folder = validate_reference_integrity(inspection.golden_reference).class_folder
+                data = _read(_contained(folder, record.annotation_path), "Comparison annotation")
+                if _sha(data) != record.annotation_sha256:
+                    raise ValueError
+            except (EvidenceError, ValueError):
+                return HttpResponse("Comparison annotation failed integrity checks.", status=409)
+        else:
+            import cv2
+            ok, encoded = cv2.imencode(".png", render_comparison(report, image.data))
+            if not ok:
+                return HttpResponse("Annotation could not be generated.", status=500)
+            data = encoded.tobytes()
+        response = HttpResponse(data, content_type="image/png")
+        response["Cache-Control"] = "private, no-store"
+        return response
     response = HttpResponse(image.data, content_type=image.content_type)
     response["Cache-Control"] = "private, no-store"
     response["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+@require_POST
+def attest_absence(request, inspection_id):
+    from django.db import IntegrityError, transaction
+    from .models import AbsenceAttestationRecord
+    from .services.absence_review import seal_review
+    from .services.comparison import _prepare, _sha, compare_inspection
+    from .services.phase4 import project_admin
+    from hierarchical_comparison import HierarchicalComparisonResult
+    inspection = _inspection(inspection_id)
+    if not project_admin(request.user, inspection.project) or inspection.project.is_archived:
+        return HttpResponse("An active project administrator is required.", status=403)
+    if request.POST.get("visible_empty") != "yes":
+        return HttpResponse("Confirm that the projected region is visible and empty.", status=422)
+    record, report, problem, current = _selected_report(inspection, None)
+    if problem or not current or not isinstance(report, HierarchicalComparisonResult) or request.POST.get("revision") != str(record.id):
+        return HttpResponse("The current comparison changed. Reload the report.", status=409)
+    try:
+        region = [int(v) for v in request.POST.get("region", "").split(",")]
+        ref, evidence = _prepare(inspection)
+        if (report.evidence.reference_metadata_sha256 != ref.metadata_sha256 or
+                report.evidence.inspection_metadata_sha256 != _sha(evidence.metadata_bytes) or
+                report.evidence.inspection_image_sha256 != _sha(evidence.image_bytes)):
+            raise ValueError("The evidence changed. Reload the comparison.")
+        kind, target = request.POST.get("kind", ""), request.POST.get("target", "")
+        attestation = seal_review(request.user, inspection, report, kind, target, region)
+        with transaction.atomic():
+            locked = Inspection.objects.select_for_update().get(pk=inspection.id)
+            if locked.current_comparison_id != record.id:
+                raise ValueError("The current comparison changed. Reload the report.")
+            AbsenceAttestationRecord.objects.create(inspection=inspection, verified_by=request.user, kind=kind,
+                target_id=target, payload=attestation.model_dump(mode="json"))
+    except PermissionError as exc:
+        return HttpResponse(str(exc), status=403)
+    except (ValueError, IntegrityError) as exc:
+        return HttpResponse(str(exc) if isinstance(exc, ValueError) else "This region was already reviewed.", status=409)
+    compare_inspection(inspection.id, new_revision=True)
+    return redirect(_review_url(inspection.id, _back_query(request, inspection)))
 
 
 @require_POST

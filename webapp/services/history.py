@@ -83,8 +83,9 @@ def registered_path(spec):
         if candidate.parent != expected_parent or candidate.resolve() != candidate or expected_parent.resolve() != expected_parent:
             raise _invalid()
         suffix = candidate.suffix.lower()
-        if (spec.role in IMAGE_ROLES and (suffix not in IMAGE_EXTENSIONS or (suffix == ".bin" and spec.role != "source"))) or (
-                spec.role not in IMAGE_ROLES and suffix != ".json"):
+        is_image = spec.role in IMAGE_ROLES or (spec.kind == "comparison" and spec.role == "annotation")
+        if (is_image and (suffix not in IMAGE_EXTENSIONS or (suffix == ".bin" and spec.role != "source"))) or (
+            not is_image and suffix != ".json"):
             raise _invalid()
     except (OSError, ValueError, RuntimeError):
         raise _invalid() from None
@@ -101,6 +102,8 @@ def file_spec(reference, record, kind, role, *, include_hash=True):
     if kind == "comparison" and (record.golden_reference_id != reference.id or record.inspection.golden_reference_id != reference.id):
         raise _invalid()
     if kind == "comparison":
+        if role == "annotation":
+            return FileSpec(kind, record.id, role, record.annotation_path, record.annotation_sha256, record, reference)
         if role != "json":
             raise _invalid()
         return FileSpec(kind, record.id, role, record.result_path, record.result_sha256, record, reference)
@@ -156,7 +159,7 @@ def _metadata_identity(spec, data):
                  data.get("device_class", {}).get("name") == ref.device_class)
         if spec.kind == "reference":
             version = "panelsight.golden_reference.v2" if is_hierarchical(data.get("perception")) else "panelsight.golden_reference.v1"
-            valid = valid and data.get("metadata_schema_version") == version and data.get("golden_reference_id") == str(ref.id) and data.get("original_perception") == record.original_metadata
+            valid = valid and data.get("metadata_schema_version") == version and data.get("golden_reference_id") == str(ref.id) and data.get("version", 1) == ref.version and data.get("original_perception") == record.original_metadata
         else:
             version = "panelsight.inspection.v2" if is_hierarchical(data.get("perception")) else "panelsight.inspection.v1"
             valid = (valid and data.get("metadata_schema_version") == version and
@@ -178,11 +181,14 @@ def _check_bindings(spec, digest):
         field = "reference_metadata_sha256" if spec.role == "metadata" else "reference_image_sha256"
         hashes = Inspection.objects.filter(golden_reference=spec.reference).exclude(**{field: ""}).values_list(field, flat=True).distinct()
     elif spec.kind == "inspection" and spec.role in ("metadata", "canonical"):
+        from django.db.models import Q
+        from hierarchical_comparison import SCHEMA_VERSION
         field = "inspection_metadata_sha256" if spec.role == "metadata" else "inspection_image_sha256"
         # Error results can contain a canonicalized database hash rather than the
         # original file hash. Only verified evidence binds the stored bytes.
-        hashes = ComparisonResult.objects.filter(inspection=spec.record, golden_reference=spec.reference,
-                                                 result__evidence__inspection_image_verified=True).values_list(
+        hashes = ComparisonResult.objects.filter(inspection=spec.record, golden_reference=spec.reference).filter(
+            Q(result__evidence__inspection_image_verified=True) |
+            Q(schema_version=SCHEMA_VERSION, result__evidence__reference_metadata_digest_verified=True)).values_list(
             "result__evidence__" + field, flat=True).distinct()
     else:
         return
@@ -196,7 +202,8 @@ def open_verified(spec):
     path = registered_path(spec)
     if spec.kind in ("reference", "inspection"):
         _metadata_identity(spec, spec.record.metadata)
-    limit = MAX_IMAGE_BYTES if spec.role in IMAGE_ROLES else MAX_METADATA_BYTES
+    is_image = spec.role in IMAGE_ROLES or (spec.kind == "comparison" and spec.role == "annotation")
+    limit = MAX_IMAGE_BYTES if is_image else MAX_METADATA_BYTES
     stream = None
     try:
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
@@ -211,13 +218,13 @@ def open_verified(spec):
             if size > limit:
                 raise _failed()
             digest.update(chunk)
-        if spec.role in IMAGE_ROLES or spec.kind == "comparison":
+        if is_image or spec.kind == "comparison":
             if not spec.expected_hash or digest.hexdigest() != spec.expected_hash:
                 raise _failed()
         if spec.kind != "comparison":
             _check_bindings(spec, digest.hexdigest())
         stream.seek(0)
-        if spec.role in IMAGE_ROLES:
+        if is_image:
             with Image.open(stream) as image:
                 if image.format not in IMAGE_TYPES or image.width * image.height > MAX_IMAGE_PIXELS or image.width < 1 or image.height < 1:
                     raise _failed()

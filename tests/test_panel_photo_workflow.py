@@ -189,8 +189,10 @@ def test_photo_label_variants_are_reported_without_losing_ferrules(tmp_path, lab
         assert record.perception["devices"][1]["upper"][0]["text"] == "-F202-1"
         assert record.perception["devices"][1]["lower"][0]["text"] == "-F202-2"
         if label_state == "missing":
-            assert [d["code"] for d in report["defects"]] == ["MISSING_DEVICE_LABEL"]
+            assert any(f["code"] == "MISSING_DEVICE_LABEL" and f["inspection_device_obs_id"] == "D02"
+                       for f in report["findings"])
         else:
-            assert not report["defects"]
-            assert [r["code"] for r in report["review_issues"]] == ["UNREADABLE_DEVICE_ID"]
+            assert not any(f["category"] == "defect" for f in report["findings"])
+            assert any(f["code"] == "UNREADABLE_DEVICE_LABEL" and f["inspection_device_obs_id"] == "D02"
+                       for f in report["findings"])
         assert len(fake.calls) == 2

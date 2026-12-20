@@ -150,7 +150,7 @@ def test_zero_devices_and_invalid_evidence_cannot_submit(tmp_path):
         assert not GoldenReference.objects.exists()
 
 
-def test_hierarchical_inspection_history_and_unsupported_comparison(tmp_path):
+def test_hierarchical_inspection_history_and_comparison(tmp_path):
     project = Project.objects.create(name="Inspection hierarchy")
     client = Client()
     client.get(reverse("webapp:setup"))
@@ -185,13 +185,14 @@ def test_hierarchical_inspection_history_and_unsupported_comparison(tmp_path):
         assert record.device_name == "Terminal assembly"
         assert record.perception["devices"][1]["lower"][0]["text"] == "-X2-22"
         assert record.original_perception["devices"][1]["lower"][0]["text"] == "-X2-2"
-        assert record.comparison_status == Inspection.ComparisonStatus.ERROR
+        assert record.comparison_status in (Inspection.ComparisonStatus.PASS, Inspection.ComparisonStatus.FAIL, Inspection.ComparisonStatus.REVIEW)
         comparison = ComparisonResult.objects.get(inspection=record)
-        assert comparison.result["errors"][0]["code"] == "UNSUPPORTED_SCHEMA"
+        assert comparison.result["schema_version"] == "panelsight.hierarchical_comparison.v1"
+        assert comparison.result["summary"]["inspection_devices"] == 3
         assert_verified(ref, record, "inspection")
         review = client.get(reverse("webapp:inspection_review", args=[record.id]))
         assert review.status_code == 200
-        assert b"Hierarchical comparison is unsupported" in review.content
+        assert b"Device comparison" in review.content
         assert b"-X2-22" in review.content and b"X9" in review.content
         assert client.get(reverse("webapp:history")).status_code == 200
         assert len(fake.calls) == 2
@@ -253,7 +254,9 @@ def test_panel_queue_preserves_hierarchy_and_history(tmp_path):
         assert submitted.status_code == 200, submitted.content
         record = Inspection.objects.get(pk=submitted.json()["inspection_ids"][0])
         from webapp.services.comparison import compare_inspection
-        assert compare_inspection(record.id).status.value == "ERROR"
+        comparison = compare_inspection(record.id)
+        assert comparison.schema_version == "panelsight.hierarchical_comparison.v1"
+        assert comparison.summary.inspection_devices == 5
         record.refresh_from_db()
         assert record.perception["devices"][3]["upper"][0]["text"] == "-F204-11"
         assert len(record.perception["devices"]) == 5

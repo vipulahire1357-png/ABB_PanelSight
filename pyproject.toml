@@ -28,7 +28,7 @@ panelsight-adaptive = "adaptive_verification.cli:main"
 panelsight-validate = "adaptive_verification.validation_cli:main"
 
 [tool.setuptools]
-packages = ["inspection_engine", "comparison_engine", "spatial_engine", "adaptive_verification", "panelsight", "webapp", "webapp.migrations", "webapp.services", "webapp.management", "webapp.management.commands", "validation"]
+packages = ["inspection_engine", "comparison_engine", "hierarchical_comparison", "spatial_engine", "adaptive_verification", "panelsight", "webapp", "webapp.migrations", "webapp.services", "webapp.management", "webapp.management.commands", "validation"]
 include-package-data = true
 
 [tool.setuptools.package-data]

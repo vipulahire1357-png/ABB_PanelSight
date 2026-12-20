@@ -270,12 +270,18 @@ def process_device(draft_id):
         binding = _binding(draft)
         crop = _image_bytes(draft)
         inspect = run_hierarchical_inspection if is_hierarchical(binding.metadata.get("perception")) else run_inspection
-        metadata, _ = inspect(crop, "inspection.png")
+        from .perception import adaptive_configured, inspect_bound_hierarchical_bytes
+        verification = None
+        if adaptive_configured() and is_hierarchical(binding.metadata.get("perception")):
+            metadata, _, verification = inspect_bound_hierarchical_bytes(crop, "inspection.png", binding.metadata)
+        else:
+            metadata, _ = inspect(crop, "inspection.png")
         metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
         metadata = parse_perception(metadata).model_dump(mode="json")
         if metadata.get("device"):
             metadata["device"]["name"] = draft.golden_reference.registered_name
         draft.original_perception = metadata
+        draft.verification = verification
         draft.perception = json.loads(json.dumps(metadata))
         draft.corrections = []
         draft.state = S.READY
@@ -288,7 +294,8 @@ def process_device(draft_id):
                  else str(exc)[:500])
     values = {"state": draft.state, "last_error": error, "claim_token": None, "claim_until": None}
     if draft.original_perception:
-        values.update(original_perception=draft.original_perception, perception=draft.perception, corrections=draft.corrections)
+        values.update(original_perception=draft.original_perception, perception=draft.perception,
+                      corrections=draft.corrections, verification=draft.verification)
     InspectionDraft.objects.filter(pk=draft_id, claim_token=token, state=S.PROCESSING).update(**values)
     refresh_state(draft.batch_id)
 
@@ -306,7 +313,7 @@ def retry_device(draft):
             raise ValueError("Only a failed device can be retried.")
         if draft.original_perception:
             history = [*draft.processing_history, {"revision": draft.revision,
-                "original_perception": draft.original_perception, "perception": draft.perception,
+                "original_perception": draft.original_perception, "perception": draft.perception, "verification": draft.verification,
                 "corrections": draft.corrections, "recorded_at": timezone.now().isoformat()}]
             InspectionDraft.objects.filter(pk=draft.id).update(processing_history=history)
     refresh_state(draft.batch_id)

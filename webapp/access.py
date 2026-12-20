@@ -57,6 +57,7 @@ POLICIES = {
     "result_options": ("review", None),
     "inspection_review": ("review", "inspection"), "inspection_review_image": ("review", "inspection"),
     "inspection_retry": ("review", "inspection"), "history": ("review", "query"),
+    "attest_absence": ("admin", "inspection"),
     "history_references": ("review", "project"), "history_directory": ("review", "project"),
     "history_attempt": ("review", "project"),
     "history_folder": ("review", "project"), "history_file": ("review", "project"),

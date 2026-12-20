@@ -42,6 +42,9 @@ def report_presentation(report):
     if report is None:
         return {"issues": [], "device_fields": [], "upper": [], "lower": [], "observations": [],
                 "boxes": {"reference": [], "inspection": []}}
+    from hierarchical_comparison import HierarchicalComparisonResult
+    if isinstance(report, HierarchicalComparisonResult):
+        return hierarchical_presentation(report)
     issues = [*report.defects, *report.review_issues, *report.errors]
     expected_links = defaultdict(set)
     observed_links = defaultdict(set)
@@ -133,3 +136,65 @@ def report_presentation(report):
     observations = [row(o, o.row.capitalize()) for o in [*report.unmatched_observations, *report.unassigned]]
     return {"issues": issue_rows, "device_fields": fields, "upper": positions(report.upper, "U"),
             "lower": positions(report.lower, "L"), "observations": observations, "boxes": boxes}
+
+
+def hierarchical_presentation(report):
+    import json
+    from types import SimpleNamespace
+    groups = {"reference": {}, "inspection": {}}
+    rows = []
+    colors = {"defect": "defect", "review": "review", "error": "review"}
+    def add(role, box, source, tone, finding_id="", label=""):
+        if not box or len(box) != 4:
+            return
+        geometry = display_geometry(SimpleNamespace(box_px=box))
+        if not geometry:
+            return
+        key = (tuple(box), source)
+        item = groups[role].setdefault(key, {**geometry, "source": source, "tone": tone,
+            "style": "dashed" if source == "projected_expected" else "solid", "ids": set(),
+            "categories": set(), "labels": set()})
+        if tone == "defect" or (tone == "review" and item["tone"] == "pass"):
+            item["tone"] = tone
+        if finding_id:
+            item["ids"].add(finding_id)
+        item["categories"].add(tone)
+        if label:
+            item["labels"].add(label)
+    for f in report.findings:
+        if f.expected_box_px:
+            add("reference", f.expected_box_px, "reference_expected", colors[f.category], f.finding_id, f.code)
+        if f.observed_box_px:
+            add("inspection", f.observed_box_px, "observed", colors[f.category], f.finding_id, f.code)
+        if f.projected_expected_box_px:
+            add("inspection", f.projected_expected_box_px, "projected_expected", colors[f.category], f.finding_id, f.code)
+        record = SimpleNamespace(category=f.category, message=f.message, code=f.code, row=f.row,
+            position_index=None, expected_label=f.expected_value, observed_label=f.observed_value,
+            related_issue_ids=f.related_finding_ids, issue_id=f.finding_id, reason_code=f.reason_code,
+            evidence_json=json.dumps(f.supporting_evidence, indent=2, ensure_ascii=False))
+        rows.append({"record": record, "name": readable(f.code), "tone": colors[f.category],
+            "ids": " ".join([f.finding_id, *f.related_finding_ids]), "located": bool(f.observed_box_px or f.projected_expected_box_px),
+            "has_location": bool(f.expected_box_px or f.observed_box_px or f.projected_expected_box_px),
+            "affected_positions": ", ".join(f.slot_ids),
+            "location_note": "No reliable inspection location is available."})
+    for d in report.devices:
+        tone_name = {"PASS": "pass", "FAIL": "defect", "REVIEW": "review", "ERROR": "review"}[d.verdict.value]
+        add("reference", d.expected_box_px, "reference_expected", "pass" if tone_name == "pass" else "review")
+        if d.observed_box_px:
+            add("inspection", d.observed_box_px, "observed", tone_name, label=d.reference_device_key or "")
+        elif d.projected_expected_box_px:
+            add("inspection", d.projected_expected_box_px, "projected_expected", tone_name)
+        for row in (d.upper, d.lower):
+            if row:
+                for slot in row.slots:
+                    if slot.verdict.value == "PASS":
+                        for obs in slot.observed:
+                            add("inspection", obs.box_px, "observed", "pass", label=obs.text or "")
+    boxes = {}
+    for role, items in groups.items():
+        boxes[role] = [{**item, "ids": " ".join(sorted(item["ids"])),
+            "categories": " ".join(sorted(item["categories"])), "label": ", ".join(sorted(item["labels"])),
+            "mixed": {"defect", "review"} <= item["categories"],
+            "source_label": {"observed": "Observed location", "projected_expected": "Projected expected position",
+                             "reference_expected": "Reference context"}[item["source"]]} for item in items.values()]
+    return {"issues": rows, "device_fields": [], "upper": [], "lower": [], "observations": [], "boxes": boxes}

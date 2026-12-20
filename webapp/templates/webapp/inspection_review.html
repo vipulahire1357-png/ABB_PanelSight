@@ -40,7 +40,7 @@
 </section>
 <section class="panel">
   <div class="section-heading"><div class="section-index">01</div><div><h2>Evidence comparison</h2>
-    <p>{% if hierarchical %}Canonical crops for manual review of the device groups.{% else %}Canonical crops with localization from the selected comparison revision.{% endif %}</p></div></div>
+    <p>{% if phase4_report %}Observed objects use solid outlines. Projected expected positions use dashed outlines.{% elif hierarchical %}Canonical crops for manual review of the device groups.{% else %}Canonical crops with localization from the selected comparison revision.{% endif %}</p></div></div>
   <div class="overlay-toolbar" data-overlay-controls>
     <div class="button-group" aria-label="Image display">
       <button type="button" data-image-mode="all" aria-pressed="true">All findings</button>
@@ -48,15 +48,60 @@
       <button type="button" data-image-mode="review" aria-pressed="false">Attention</button>
       <button type="button" data-image-mode="original" aria-pressed="false">Original</button>
     </div>
-    <span class="overlay-legend"><i class="legend-defect"></i> Defect <i class="legend-review"></i> Attention <i class="legend-context"></i> Reference context</span>
+    <span class="overlay-legend"><i class="legend-defect"></i> Defect <i class="legend-review"></i> Attention {% if phase4_report %}<i class="legend-pass"></i> Match {% endif %}<i class="legend-context"></i> Reference context</span>
   </div>
   <div class="selection-notice" data-selection-notice role="status" hidden></div>
   <div class="evidence-grid">
     {% for viewer in viewers %}{% include "webapp/_review_viewer.html" with viewer=viewer only %}{% endfor %}
   </div>
+  {% if phase4_report and report.status != 'ERROR' %}<p><a class="button secondary small" target="_blank" rel="noopener" href="{% url 'webapp:inspection_review_image' inspection.id 'inspection' %}?revision={{ record.id }}&amp;annotation=1">Open OpenCV comparison annotation</a></p>{% endif %}
   {% if not hierarchical %}<p class="review-caption">Dashed boxes show projected expected positions. Reference boxes provide context. A yellow marker on a red box indicates an additional attention finding. Select a finding to highlight its available locations.</p>{% endif %}
 </section>
-{% if hierarchical %}
+{% if phase4_report %}
+<section class="panel">
+  <div class="section-heading"><div class="section-index">02</div><div><h2>Device comparison</h2>
+    <p>{{ report.summary.inspection_devices }} inspected devices · {{ report.summary.reference_devices }} reference devices</p></div></div>
+  {% for device in report.devices %}
+  <article class="panel">
+    <h3>{{ device.reference_device_key|default:device.inspection_device_obs_id }} · {{ device.verdict.value }}</h3>
+    <p>Type {{ device.expected_device_type|default:"—" }} · {{ device.observed_device_type|default:"—" }} · {{ device.correspondence_status }}</p>
+    <p>Device label {{ device.label.expected_text|default:"—" }} · {{ device.label.observed_text|default:"—" }} · {{ device.label.status }}</p>
+    {% if device.upper %}<h4>Upper terminals</h4>{% include "webapp/_hierarchical_slots.html" with row=device.upper only %}{% endif %}
+    {% if device.lower %}<h4>Lower terminals</h4>{% include "webapp/_hierarchical_slots.html" with row=device.lower only %}{% endif %}
+  </article>
+  {% empty %}<p>No device comparisons are available.</p>{% endfor %}
+</section>
+<section class="panel">
+  <div class="section-heading"><div class="section-index">03</div><div><h2>Confirmed defects</h2><p>{{ report.summary.defects }} confirmed findings.</p></div></div>
+  {% if report.defects %}{% include "webapp/_review_issues.html" with presentation=presentation category="defect" only %}
+  {% else %}<p>No confirmed defects.</p>{% endif %}
+</section>
+<section class="panel">
+  <div class="section-heading"><div class="section-index">04</div><div><h2>Attention and processing issues</h2></div></div>
+  {% if report.review_issues %}<h3>Review required</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="review" only %}{% endif %}
+  {% if report.errors %}<h3>Processing errors</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="error" only %}{% endif %}
+  {% if not report.review_issues and not report.errors %}<p>No unresolved findings.</p>{% endif %}
+  {% for candidate in absence_reviews %}
+  <form method="post" action="{% url 'webapp:attest_absence' inspection.id %}" class="panel">
+    {% csrf_token %}
+    <h3>{{ candidate.label }} · {{ candidate.target }}</h3>
+    <p>Review the dashed projected region in the inspection image. Pixel bounds {{ candidate.region|join:", " }}.</p>
+    <input type="hidden" name="revision" value="{{ record.id }}">
+    <input type="hidden" name="kind" value="{{ candidate.kind }}">
+    <input type="hidden" name="target" value="{{ candidate.target }}">
+    <input type="hidden" name="region" value="{{ candidate.region|join:',' }}">
+    <label class="check-label"><input type="checkbox" name="visible_empty" value="yes" required> I reviewed this exact region and confirm it is visible and empty.</label>
+    <button class="button secondary" type="submit">Record absence and compare again</button>
+  </form>
+  {% endfor %}
+</section>
+<section class="panel"><details><summary class="details-heading">Advanced comparison details</summary>
+  <dl class="technical-list"><dt>Comparison ID</dt><dd>{{ report.comparison_id }}</dd>
+  <dt>Algorithm</dt><dd>{{ report.algorithm_version }}</dd><dt>Configuration</dt><dd>{{ report.config_version }} · {{ report.config_sha256 }}</dd>
+  <dt>Slot model</dt><dd>{{ report.evidence.slot_model_sha256|default:"Unavailable" }}</dd>
+  <dt>Schema</dt><dd>{{ report.schema_version }}</dd></dl>
+</details></section>
+{% elif hierarchical %}
 <section class="panel">
   <div class="section-heading"><div class="section-index">02</div><div><h2>Device observations</h2>
     <p>Review each device and its associated ferrules manually. Hierarchical comparison is unsupported.</p></div></div>

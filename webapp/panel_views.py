@@ -101,7 +101,7 @@ def inspect_page(request):
         "advanced_preview_allowed": advanced_preview_allowed(request),
         "panel_id": panel_id, "inspector_name": inspector, "pending_devices": drafts,
         "recoverable_batches": recoverable,
-        "references": [{"reference_id": r["reference_id"], "device_name": r["binding"].reference.registered_name}
+        "references": [{"reference_id": r["reference_id"], "device_name": r["binding"].reference.selection_name}
                        for r in refs], **queue_context(request),
     })
 
@@ -128,7 +128,7 @@ def panel_references(request, project_id):
     if not project:
         return error("Select an active project.", 404)
     return JsonResponse({"ok": True, "references": [
-        {"reference_id": r["reference_id"], "device_name": r["binding"].reference.registered_name}
+        {"reference_id": r["reference_id"], "device_name": r["binding"].reference.selection_name}
         for r in eligible_references(project)]})
 
 
