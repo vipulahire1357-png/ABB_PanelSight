@@ -1,5 +1,4 @@
 from django.db import IntegrityError, transaction
-from django.db.models import Q
 from django.utils import timezone
 from ..models import Project, ProjectAccess
 

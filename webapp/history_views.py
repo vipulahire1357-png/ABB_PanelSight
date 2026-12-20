@@ -9,7 +9,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET
 
-from .models import ComparisonResult, GoldenReference, Inspection, Project
+from .models import ComparisonResult, GoldenReference, Inspection
 from .access import projects_for
 from .services.history import (FOLDERS, IMAGE_ROLES, PREVIEW_LIMIT, HistoryError, availability,
                                file_spec, open_verified, registered_path, _strict_json)

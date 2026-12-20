@@ -1,5 +1,4 @@
 from django import forms
-from .services.projects import active_projects
 
 class ProjectForm(forms.Form):
     name = forms.CharField(max_length=120, strip=True)

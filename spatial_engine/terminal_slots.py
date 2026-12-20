@@ -16,7 +16,6 @@ import statistics
 from itertools import islice
 from typing import Iterable, Sequence
 
-import numpy as np
 
 from inspection_engine.v2_schemas import PerceptionV2
 

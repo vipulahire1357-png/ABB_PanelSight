@@ -25,6 +25,7 @@ dev = ["pytest>=8.0", "pytest-django>=4.8"]
 [project.scripts]
 panelsight = "inspection_engine.cli:main"
 panelsight-adaptive = "adaptive_verification.cli:main"
+panelsight-validate = "adaptive_verification.validation_cli:main"
 
 [tool.setuptools]
 packages = ["inspection_engine", "comparison_engine", "spatial_engine", "adaptive_verification", "panelsight", "webapp", "webapp.migrations", "webapp.services", "webapp.management", "webapp.management.commands", "validation"]

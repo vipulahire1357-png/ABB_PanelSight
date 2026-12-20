@@ -17,7 +17,7 @@ from inspection_engine.redaction import redact
 from .forms import GoldenReferenceForm, ProjectForm
 from .access import actor, projects_for
 from .models import GenerationDraft, GoldenReference, Project
-from .services.projects import active_projects, archive_project, create_project
+from .services.projects import archive_project, create_project
 from .services.perception import crop_png, decode_upload, inspect_bytes, regenerate_overlay
 from .services.storage import draft_dir, draft_file, draft_path, reference_path, write_bytes
 from .services.history import HistoryError, file_spec, open_verified
@@ -32,6 +32,7 @@ def _draft_for_session(request, draft_id):
 
 @require_GET
 def setup(request):
+    from .access import advanced_preview_allowed
     if not request.session.session_key:
         request.session.create()
     projects = list(projects_for(request, "admin", active=True))
@@ -43,7 +44,8 @@ def setup(request):
     draft = GenerationDraft.objects.filter(session_key=request.session.session_key, project__in=projects).exclude(state="submitted").first()
     refs = GoldenReference.objects.filter(project_id=selected).select_related("project") if selected else []
     context = {"active_page": "setup", "projects": projects, "selected_project": selected, "draft": draft,
-               "references": refs, "generation_key": uuid.uuid4()}
+               "references": refs, "generation_key": uuid.uuid4(),
+               "advanced_preview_allowed": advanced_preview_allowed(request)}
     return render(request, "webapp/inspection_setup.html", context)
 
 @require_GET

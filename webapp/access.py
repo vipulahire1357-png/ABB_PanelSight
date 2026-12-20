@@ -35,8 +35,16 @@ def actor(request):
     return request.user if request.user.is_authenticated else None
 
 
+def advanced_preview_allowed(request):
+    user = request.user
+    return bool(settings.PANELSIGHT_ADVANCED_PREVIEW and user.is_authenticated and user.is_active and
+                (user.is_superuser or ProjectAccess.objects.filter(
+                    user=user, role=ProjectAccess.Role.ADMINISTRATOR, project__is_archived=False).exists()))
+
+
 # Every application route must be listed. New routes fail closed until assigned a policy.
 POLICIES = {
+    "advanced_preview": ("admin", None),
     "setup": ("admin", None), "project_create": ("create", None),
     "project_archive": ("admin", "project"), "generate": ("admin", "post"),
     "correct": ("admin", "generation"), "submit": ("admin", "generation"),

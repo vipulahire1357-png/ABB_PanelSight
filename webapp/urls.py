@@ -4,10 +4,12 @@ from . import inspection_views
 from . import review_views
 from . import history_views
 from . import panel_views
+from . import advanced_views
 
 app_name = "webapp"
 urlpatterns = [
     path("", views.setup, name="setup"),
+    path("validation/advanced/", advanced_views.advanced_preview, name="advanced_preview"),
     path("projects/create/", views.project_create, name="project_create"),
     path("projects/<uuid:project_id>/archive/", views.project_archive, name="project_archive"),
     path("projects/<uuid:project_id>/setup-references/", views.setup_references, name="setup_references"),

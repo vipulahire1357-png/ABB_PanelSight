@@ -6,6 +6,9 @@ venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 *.egg-info/
 build/
 dist/
@@ -28,6 +31,9 @@ Thumbs.db
 # Local integration workspaces and test temporary directories
 /.phase*-integration/
 .pytest-tmp-*/
+/.phase*-handoff*.zip
+/ABB_PanelSight_Advanced_Phase_02.zip
+/tmp/handoff/
 # Local validation data, backups, and generated reports
 /validation/datasets/images/
 /validation/datasets/annotations/

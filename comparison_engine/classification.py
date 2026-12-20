@@ -1,7 +1,6 @@
 """Swap / permutation analysis and overall status aggregation."""
 from __future__ import annotations
 
-from collections import defaultdict
 
 from .schemas import ComparisonStatus
 

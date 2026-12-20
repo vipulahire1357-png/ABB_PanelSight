@@ -39,10 +39,53 @@ evidence and writes a separate verification record. See the
 .\.venv\Scripts\python.exe -m pytest -q tests/test_adaptive_verification.py
 ```
 
+## Phase 3.5 advanced validation
+
+The protected preview and CLI run the existing Phase 1–3 orchestration. Production
+inspection continues to use v1. Preview results are never published to inspection
+history or Golden References.
+
+Enable the preview for a local validation session, sign in as an active project
+administrator or superuser, and open **Advanced inspection validation** from
+Inspection Setup. Confirm the crop and explicitly authorize the ABBY request.
+
+```powershell
+$env:PANELSIGHT_ADVANCED_PREVIEW = "1"
+.\.venv\Scripts\python.exe manage.py runserver
+```
+
+Prepare original-resolution crops from the repository images without calling ABBY.
+The boxes use orientation-corrected pixel coordinates in `x0 y0 x1 y1` order.
+
+```powershell
+$root = Join-Path "output" ("phase35-" + [guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $root
+$python = ".\.venv\Scripts\python.exe"
+& $python -m inspection_engine.v2_cli crop --image assets/n-tbF2.jpg --box 145 1300 1950 2730 --output "$root/terminal.png"
+& $python -m inspection_engine.v2_cli crop --image assets/mcbF11.jpg --box 740 770 1365 2850 --output "$root/mcb.png"
+& $python -m inspection_engine.v2_cli crop --image assets/fuseF11.jpg --box 170 520 1960 3020 --output "$root/fuse.png"
+```
+
+The following commands send crops to ABBY. Run them only after authorization.
+Each output directory must be new. Optional `--ground-truth` accepts an
+independently verified v2 evaluation JSON file.
+
+```powershell
+& $python -m adaptive_verification.validation_cli inspect --image "$root/terminal.png" --profile terminal_block --output "$root/terminal-run" --allow-live
+& $python -m adaptive_verification.validation_cli inspect --image "$root/mcb.png" --profile mcb --output "$root/mcb-run" --allow-live
+& $python -m adaptive_verification.validation_cli inspect --image "$root/fuse.png" --profile fuse --output "$root/fuse-run" --allow-live
+```
+
+Replay saved evidence offline with
+`& $python -m adaptive_verification.validation_cli diagnose --run "$root/terminal-run"`.
+The report contains stage counts, source paths, review suggestions, usage and latency.
+Accuracy metrics require independently verified ground truth. See the
+[Phase 3.5 report](ADVANCED_INSPECTION_PHASE_03_5_REPORT.md) for limitations.
+
 Principle: **AI for perception. Programming for deterministic processing. Humans for ambiguity resolution.**
 
-The same engine will be imported by Phase 2 (Inspection Setup, Golden Reference generation)
-and Phase 3 (Image Preparation and Inspect). There is exactly one perception pipeline.
+Production Inspection Setup and Image Preparation use the shared v1 engine.
+The protected validation interface uses the separate hierarchical v2 orchestration.
 
 - AI provider: **ABBY** (ABB internal gateway) only. Default model: `gemini-3.8-flash`.
 - No GPU, no local models, no direct Gemini/OpenAI SDKs, no agent frameworks.

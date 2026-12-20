@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import uuid
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.db.models import F
 from django.utils import timezone as django_timezone
 from inspection_engine import load_settings

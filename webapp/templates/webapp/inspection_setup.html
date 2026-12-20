@@ -3,6 +3,7 @@
 {% block content %}
 <section class="page-heading"><div><div class="eyebrow red">CONFIGURATION</div><h1>Inspection Setup</h1><p>Create a project and register reviewed Golden References for each device configuration.</p></div><div class="step-chip"><b>PHASE 2</b><span>Setup workspace</span></div></section>
 <div id="notice" class="notice" role="status" hidden></div>
+{% if advanced_preview_allowed %}<p><a class="button secondary" href="{% url 'webapp:advanced_preview' %}">Advanced inspection validation</a></p>{% endif %}
 <div class="workflow-grid">
   <section class="panel project-panel">
     <div class="section-heading"><div class="section-index">01</div><div><h2>Create Project</h2><p>Organize reference devices by project.</p></div></div>

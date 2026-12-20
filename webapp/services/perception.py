@@ -1,12 +1,9 @@
 """Adapter to the existing Phase 1 inspection engine."""
 import io
-import json
-import uuid
 from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image
-from django.conf import settings as django_settings
 from inspection_engine import InspectionEngine, InspectionOptions, load_settings
 from inspection_engine.annotation import annotate
 from inspection_engine.image_processing import load_image

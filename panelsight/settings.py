@@ -11,6 +11,7 @@ DEBUG = os.environ.get("PANELSIGHT_DEBUG", "true").lower() in {"1", "true", "yes
 if not DEBUG and os.environ.get("DJANGO_SETTINGS_MODULE", "panelsight.settings") == "panelsight.settings":
     raise ImproperlyConfigured("Use panelsight.production for production deployment.")
 PANELSIGHT_REQUIRE_AUTH = not DEBUG or os.environ.get("PANELSIGHT_REQUIRE_AUTH", "").lower() in {"1", "true", "yes"}
+PANELSIGHT_ADVANCED_PREVIEW = os.environ.get("PANELSIGHT_ADVANCED_PREVIEW", "").lower() in {"1", "true", "yes"}
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get("PANELSIGHT_ALLOWED_HOSTS", "127.0.0.1,localhost").split(",") if h.strip()]
 INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",

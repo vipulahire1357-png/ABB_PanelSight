@@ -1,0 +1,56 @@
+{% extends 'webapp/base.html' %}
+{% block title %}Advanced Inspection Validation | ABB PanelSight{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow red">ADMINISTRATOR VALIDATION</div><h1>Advanced Inspection Preview</h1><p>Inspect a crop through Phases 1–3. Preview results remain in this response and are never submitted to inspection history.</p></div><div class="step-chip"><b>PHASE 3.5</b><span>Validation workspace</span></div></section>
+<div id="notice" class="notice" role="status" hidden></div>
+{% if error %}<div class="error-banner" role="alert">{{ error }}</div>{% endif %}
+<section class="panel image-preparation-panel">
+  <div class="section-heading"><div class="section-index">01</div><div><h2>Prepare validation crop</h2><p>Upload an original image or take a photo, then confirm the crop.</p></div></div>
+  <form method="post" enctype="multipart/form-data">{% csrf_token %}
+    <input type="hidden" name="crop" id="crop-value" value="">
+    {% include 'webapp/_crop_controls.html' %}
+    <div class="stack-form">
+      <label>Inspection profile<select name="profile">
+        <option value="auto" {% if profile == 'auto' %}selected{% endif %}>Auto</option>
+        <option value="terminal_block" {% if profile == 'terminal_block' %}selected{% endif %}>Terminal block</option>
+        <option value="mcb" {% if profile == 'mcb' %}selected{% endif %}>MCB</option>
+        <option value="fuse" {% if profile == 'fuse' %}selected{% endif %}>Fuse</option>
+      </select></label>
+      <label class="check-label"><input type="checkbox" name="authorize_live" value="yes" required> I authorize sending this crop to ABBY for validation.</label>
+      <div class="form-actions"><button class="button primary" type="submit">Run advanced validation</button></div>
+    </div>
+  </form>
+</section>
+{% include 'webapp/_camera_dialog.html' %}
+{% if perception %}
+<section class="panel inspection-output-panel">
+  <div class="section-heading"><div class="section-index">02</div><div><h2>Validation evidence</h2><p>Processing status {{ perception.status }} · {{ perception.device_count }} eligible devices · {{ findings.operational.processing_s }} s</p></div></div>
+  <div class="inspect-result-images">
+    <figure><img src="{{ original_url }}" alt="Original validation crop"><figcaption>Original crop</figcaption></figure>
+    {% if annotated_url %}<figure><img src="{{ annotated_url }}" alt="Annotated validation crop"><figcaption>OpenCV annotation</figcaption></figure>{% endif %}
+  </div>
+  {% if perception.error %}<div class="error-banner">{{ perception.error.message }}</div>{% endif %}
+  {% for device in devices %}
+  <div class="inspection-device-info">
+    <h3>{{ device.obs_id }} · {{ device.device_type }} · {{ device.device_id.text|default:'Unresolved label' }}</h3>
+    <p>Visibility {{ device.visibility.status }} · label {{ device.device_id.status }} · box {{ device.device.box_px|default:'Unavailable' }}{% if device.needs_review %} · Review required{% endif %}</p>
+    <div class="ferrule-table-wrap"><table class="observation-table"><thead><tr><th>Upper ferrules</th><th>Lower ferrules</th></tr></thead><tbody><tr>
+      <td>{% for obs in device.upper %}<div><code>{{ obs.obs_id }}</code> {{ obs.text|default:'Unreadable' }} · {{ obs.status }} · {{ obs.association }} · {{ obs.box_px|default:'No box' }}{% if obs.needs_review %} · Review{% endif %}</div>{% empty %}None observed{% endfor %}</td>
+      <td>{% for obs in device.lower %}<div><code>{{ obs.obs_id }}</code> {{ obs.text|default:'Unreadable' }} · {{ obs.status }} · {{ obs.association }} · {{ obs.box_px|default:'No box' }}{% if obs.needs_review %} · Review{% endif %}</div>{% empty %}None observed{% endfor %}</td>
+    </tr></tbody></table></div>
+    {% if device.unassigned %}<div class="unassigned-list"><b>Unassigned for {{ device.obs_id }}</b>{% for obs in device.unassigned %}<div><code>{{ obs.obs_id }}</code> {{ obs.text|default:'Unreadable' }} · {{ obs.status }}</div>{% endfor %}</div>{% endif %}
+  </div>
+  {% empty %}<p>No devices were retained in the hierarchical response.</p>{% endfor %}
+  {% if perception.unassigned %}<div class="unassigned-list"><b>Unassigned observations</b>{% for obs in perception.unassigned %}<div><code>{{ obs.obs_id }}</code> {{ obs.text|default:'Unreadable' }} · {{ obs.status }} · {{ obs.box_px|default:'No box' }}</div>{% endfor %}</div>{% endif %}
+  {% if findings.completeness_review_regions %}<div class="unassigned-list"><b>Suggested review regions</b>{% for region in findings.completeness_review_regions %}<div>{{ region.box_px }} · {{ region.evidence|join:', ' }}</div>{% endfor %}</div>{% endif %}
+  <p>Upper and lower observations are independent. Uncertain observations retain their review status in the structured evidence.</p>
+  <h3>Adaptive verification</h3>
+  {% if verification %}<table class="observation-table"><thead><tr><th>Observation</th><th>Outcome</th><th>Reason</th></tr></thead><tbody>
+    {% for decision in verification.decisions %}<tr><td>{{ decision.obs_id }}</td><td>{{ decision.outcome }}</td><td>{{ decision.reason }}</td></tr>{% empty %}<tr><td colspan="3">No verification targets.</td></tr>{% endfor %}
+  </tbody></table>{% else %}<p>Verification unavailable.</p>{% endif %}
+  <h3>ABBY usage</h3>
+  <p>Primary HTTP attempts {{ findings.operational.primary_http_attempts }} · adaptive logical calls {{ findings.operational.adaptive_logical_calls }} · adaptive HTTP attempts {{ findings.operational.adaptive_http_attempts|default_if_none:'Unknown' }} · primary tokens {{ perception.metrics.total_tokens|default_if_none:'Unreported' }} · adaptive tokens {{ findings.operational.adaptive_tokens.total_tokens|default_if_none:'Unreported' }}</p>
+  <details><summary>Structured JSON and validation findings</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ structured_json }}</pre></details>
+</section>
+{% endif %}
+{% endblock %}

@@ -13,16 +13,15 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from inspection_engine import load_settings
 from inspection_engine.redaction import redact
-from inspection_engine.schemas import PerceptionResult, ProcessingStatus
+from inspection_engine.schemas import ProcessingStatus
 from .forms import InspectionForm
 from .access import actor, projects_for
-from .models import InspectionDraft, Project
+from .models import InspectionDraft
 from .services.corrections import apply_inspection_label_edits, persist_inspection_corrections
 from .services.comparison import compare_inspection_safely
 from .services.inspections import (ReferenceUnavailable, eligible_references, get_reference_binding,
                                    publish_inspection, run_inspection)
 from .services.perception import crop_png, decode_upload, regenerate_overlay
-from .services.projects import active_projects
 from .services.storage import draft_dir, draft_file, draft_path, write_bytes
 
 def _error(message, status=400):
