@@ -9,7 +9,8 @@ import time
 from dataclasses import dataclass
 
 from inspection_engine import AdvancedInspectionOptions
-from inspection_engine.coordinates import ai_to_pixels, validate_ai_box
+from inspection_engine.coordinates import ai_to_pixels, pixels_to_ai, validate_ai_box
+from inspection_engine.image_processing import load_image
 from inspection_engine.v2_evaluation import evaluate_v2, operational_metrics
 from inspection_engine.validation import parse_model_json
 from inspection_engine.exceptions import ResponseParseError
@@ -18,7 +19,7 @@ from inspection_engine.evaluation import match_boxes
 from .engine import AdaptiveInspectionEngine
 from .completeness import plan_review_regions
 from .inspection_summary import (
-    build_inspection_summary, evaluation_perception, exclusion_report, summary_png,
+    SummaryConfig, build_inspection_summary, evaluation_perception, exclusion_report, summary_png,
 )
 from .schemas import AdaptiveConfig
 
@@ -237,7 +238,16 @@ def run_validation(image, *, profile="auto", name=None, settings=None, client=No
     """Run the existing engine. The caller must obtain authorization for live requests."""
     start = time.monotonic()
     engine = AdaptiveInspectionEngine(settings, config=AdaptiveConfig(enabled=True), client=client)
-    result = engine.inspect_sync(image, AdvancedInspectionOptions(profile=profile, name=name, annotate=False))
+    summary_config = SummaryConfig.model_validate(summary_config or {})
+    ignored = ()
+    if summary_config.ignore_regions:
+        loaded = load_image(image, settings=engine.primary.settings, name=name)
+        width, height = loaded.size
+        if any(r.box_px[2] > width or r.box_px[3] > height for r in summary_config.ignore_regions):
+            raise ValueError("Exclusion region exceeds the crop")
+        ignored = tuple(tuple(pixels_to_ai(r.box_px, width, height)) for r in summary_config.ignore_regions)
+    result = engine.inspect_sync(image, AdvancedInspectionOptions(
+        profile=profile, name=name, annotate=False, ignore_regions=ignored))
     perception = result.primary.perception
     annotation = summary = None
     if result.primary.original_rgb is not None and perception.image:

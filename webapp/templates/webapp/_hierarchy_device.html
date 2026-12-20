@@ -1,5 +1,10 @@
 <section class="inspection-device-info">
   <h3>{{ device.obs_id }} · {{ device.device_type }}</h3>
+  {% if not partial and device.device.box_valid and device.boundary == 'clear' and device.boundary_evidence != 'uncertain' and 'AMBIGUOUS_DEVICE_BOUNDARY' not in device.issues and device.device_type != 'unknown' and device.device_type != 'other' and device.device_id.label_visibility == 'absent' and device.device_id.absence_evidence and device.device_id.expected_area == 'visible' and device.device_id.status == 'unavailable' and not device.device_id.text %}
+    <p class="error-banner" role="alert">MISSING DEVICE LABEL · {{ device.obs_id }}{% if mode == 'reference' %} · Select a new crop or image before submission.{% endif %}</p>
+  {% elif device.device_id.label_visibility != 'present' or device.device_id.status != 'ok' %}
+    <p class="notice">Device label requires review · {{ device.obs_id }}</p>
+  {% endif %}
   <p>Body {{ device.device.box_px|default:'Unavailable' }} · visibility {{ device.visibility.status }} · estimate {{ device.visibility.estimated_fraction|default_if_none:'Unknown' }} · {{ device.boundary }}</p>
   <div class="ferrule-table-wrap"><table class="observation-table"><thead><tr><th>Observation</th><th>OCR</th><th>Status</th><th>Box (px)</th></tr></thead><tbody>
     {% include 'webapp/_hierarchy_label.html' with obs=device.device_id kind='Device ID' %}

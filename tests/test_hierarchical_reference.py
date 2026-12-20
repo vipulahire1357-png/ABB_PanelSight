@@ -66,7 +66,7 @@ def assert_verified(reference, record, kind):
 
 @pytest.mark.parametrize(("kind", "labels", "missing"), [
     ("mcb", ["FCM10"], None),
-    ("terminal_block", ["X1", "X2", "X9"], "X2"),
+    ("terminal_block", ["X1", "X2", "X9"], None),
     ("fuse", ["F201", "F202", "F203", "F204", "F205"], None),
 ])
 def test_reference_round_trip(tmp_path, kind, labels, missing):

@@ -56,3 +56,23 @@ def has_visible_label(label: V2Observation) -> bool:
         label.label_visibility == "present" and label.box_valid or
         label.status == "ok" and label.text is not None
     )
+
+
+def label_assessment(device: V2Device, *, partial: bool = False) -> str | None:
+    """Classify label evidence without inferring absence from failed OCR."""
+    label = device.device_id
+    if (not partial and device.device.box_valid and device.boundary == "clear" and
+            device.boundary_evidence != "uncertain" and device.device_type in GROUPED_TYPES and
+            C.AMBIGUOUS_DEVICE_BOUNDARY not in device.issues and
+            label.association == "provider_observed" and label.label_visibility == "absent" and
+            label.expected_area == "visible" and label.absence_evidence and label.text is None and
+            not label.box_valid and label.status == "unavailable" and
+            C.INVALID_FIELD not in label.issues and C.IMPLAUSIBLE_ASSOCIATION not in label.issues):
+        return "missing"
+    if (label.label_visibility != "present" or label.status != "ok" or not label.text or
+            not label.box_valid or label.association != "provider_observed"):
+        return "review"
+    return None
+
+
+GROUPED_TYPES = {"terminal_block", "mcb", "fuse"}

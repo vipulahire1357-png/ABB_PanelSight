@@ -6,6 +6,8 @@
   <p class="table-note">Select an observation or a box to highlight its location. Zoom and drag to inspect the image.</p>
   <div class="panel-observations">
     <h3>Device and ferrule observations</h3>
+    {% for finding in label_findings %}<p class="{% if finding.missing %}error-banner{% else %}notice{% endif %}">
+      {% if finding.missing %}MISSING DEVICE LABEL{% else %}Device label requires review{% endif %} · {{ finding.device }}</p>{% endfor %}
     {% for obs in observations %}
     {% if hierarchical %}{% ifchanged obs.device_group %}<h4>{{ obs.device_group }}</h4>{% endifchanged %}{% endif %}
     <div class="panel-observation status-{{ obs.status }}{% if obs.group == 'Unassigned' %} unassigned-observation{% endif %}" data-observation="{{ obs.id }}">

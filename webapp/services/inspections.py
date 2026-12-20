@@ -14,7 +14,7 @@ from inspection_engine import load_settings
 from inspection_engine.schemas import ProcessingStatus
 from ..models import GoldenReference, Inspection, InspectionDraft, InspectionSequence, Project
 from inspection_engine.redaction import redact
-from .perception import inspect_bytes, inspect_hierarchical_bytes
+from .perception import inspect_hierarchical_bytes as inspect_bytes
 from .hierarchy import is_hierarchical, parse_perception, structural_errors, validate_reviewed
 from .storage import draft_path, reference_file, reference_path, safe_folder_name, write_bytes
 from ..observability import measured
@@ -118,11 +118,11 @@ def get_reference_binding(project_id, reference_id) -> ReferenceBinding:
     return validate_reference(reference, project)
 
 def run_inspection(crop_bytes: bytes, filename: str):
-    """Call the same perception service used by Golden Reference generation."""
+    """Use the hierarchical perception service for every new inspection."""
     return inspect_bytes(crop_bytes, filename)
 
 def run_hierarchical_inspection(crop_bytes: bytes, filename: str):
-    return inspect_hierarchical_bytes(crop_bytes, filename)
+    return run_inspection(crop_bytes, filename)
 
 def allocate_attempt(reference: GoldenReference, panel_id: str) -> int:
     """Reserve a monotonically increasing attempt number in a short SQLite transaction."""
@@ -155,8 +155,9 @@ def publish_inspection(draft: InspectionDraft, *, confirmed: bool = False, expec
     if (binding.metadata_sha256 != draft.reference_metadata_sha256 or
             binding.image_sha256 != draft.reference_image_sha256 or binding.version != draft.reference_version):
         raise ValueError("The selected Golden Reference changed after inspection generation.")
-    hierarchical = is_hierarchical(binding.metadata.get("perception"))
-    if hierarchical != is_hierarchical(draft.perception) or hierarchical != is_hierarchical(draft.original_perception):
+    hierarchical = is_hierarchical(draft.perception)
+    if ((is_hierarchical(binding.metadata.get("perception")) and not hierarchical) or
+            hierarchical != is_hierarchical(draft.original_perception)):
         raise ValueError("Inspection perception schema does not match the selected reference.")
     original = parse_perception(draft.original_perception)
     reviewed = parse_perception(draft.perception)

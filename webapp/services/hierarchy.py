@@ -1,12 +1,12 @@
 """Version-aware handling of reviewed perception without flattening device groups."""
 from __future__ import annotations
 
-from copy import deepcopy
-
 from inspection_engine import load_settings
 from inspection_engine.redaction import redact
 from inspection_engine.schemas import PerceptionResult, ProcessingStatus
 from inspection_engine.v2_schemas import PerceptionV2, SCHEMA_VERSION_V2
+from inspection_engine.v2_review import observations_in_data, validate_reviewed as validate_reviewed
+from inspection_engine.v2_labels import label_assessment
 
 BLOCKING_CODES = {"INVALID_BOX", "MISSING_BOX", "MALFORMED_OBSERVATION", "MISSING_FIELD", "INVALID_FIELD",
                   "RESPONSE_TRUNCATED", "LIMIT_EXCEEDED"}
@@ -20,21 +20,12 @@ def parse_perception(data):
     return (PerceptionV2 if is_hierarchical(data) else PerceptionResult).model_validate(data)
 
 
-def _observations(data):
-    for device in [*data["devices"], *data["partial_devices"]]:
-        yield device["device_id"]
-        yield from device["upper"]
-        yield from device["lower"]
-        yield from device["unassigned"]
-    yield from data["unassigned"]
-
-
 def edit_hierarchy(data, edits, *, corrections, actor, revision, text_only=False, timestamp):
     """Apply OCR-only edits to a copy, with globally unique observation IDs."""
     result = PerceptionV2.model_validate(data).model_dump(mode="json")
     if not isinstance(edits, dict):
         raise ValueError("Edits must be keyed by observation ID.")
-    observations = {o["obs_id"]: o for o in _observations(result)}
+    observations = {o["obs_id"]: o for o in observations_in_data(result)}
     audit = list(corrections)
     secrets = load_settings().secrets()
     for obs_id, fields in edits.items():
@@ -71,26 +62,6 @@ def edit_hierarchy(data, edits, *, corrections, actor, revision, text_only=False
     return PerceptionV2.model_validate(result).model_dump(mode="json"), audit
 
 
-def validate_reviewed(original, reviewed, corrections):
-    """Replay the OCR audit against immutable primary evidence."""
-    original = PerceptionV2.model_validate(original).model_dump(mode="json")
-    reviewed = PerceptionV2.model_validate(reviewed).model_dump(mode="json")
-    replay = deepcopy(original)
-    observations = {o["obs_id"]: o for o in _observations(replay)}
-    if not isinstance(corrections, list):
-        raise ValueError("Invalid correction audit.")
-    for edit in corrections:
-        if not isinstance(edit, dict) or edit.get("field") not in ("text", "status"):
-            raise ValueError("Invalid correction audit.")
-        obs = observations.get(edit.get("obs_id"))
-        field = edit["field"]
-        if not obs or not obs["box_valid"] or obs[field] != edit.get("before"):
-            raise ValueError("Correction audit does not match the original evidence.")
-        obs[field] = edit.get("after")
-    if replay != reviewed:
-        raise ValueError("Reviewed evidence differs from the original and correction audit.")
-
-
 def structural_errors(result):
     errors = []
     if result.status == ProcessingStatus.ERROR:
@@ -110,6 +81,12 @@ def reference_errors(result, payload):
     devices = [*result.devices, *result.partial_devices]
     for device in devices:
         label = device.device_id
+        assessment = label_assessment(device, partial=device in result.partial_devices)
+        if assessment == "missing":
+            errors.append(f"Missing device label on {device.obs_id}. Select a new crop or image.")
+        elif assessment == "review" and label.label_visibility == "present" and (
+                not label.text or label.status != "ok"):
+            errors.append(f"Resolve OCR for device label {label.obs_id} before submission.")
         if ((label.text and (not label.text.strip() or not label.box_valid or not label.box_px or label.status != "ok")) or
                 (label.status == "ok" and not label.text)):
             errors.append(f"Resolve device label {label.obs_id} before submission.")

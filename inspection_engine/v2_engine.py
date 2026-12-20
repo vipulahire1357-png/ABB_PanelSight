@@ -35,6 +35,7 @@ class AdvancedInspectionOptions:
     color_space: str | None = None
     name: str | None = None
     annotate: bool = True
+    ignore_regions: tuple[tuple[float, float, float, float], ...] = ()
 
     def __post_init__(self) -> None:
         if self.profile not in ("auto", "terminal_block", "mcb", "fuse"):
@@ -42,6 +43,10 @@ class AdvancedInspectionOptions:
         t = self.visibility_threshold
         if t is not None and (isinstance(t, bool) or not math.isfinite(t) or not 0 <= t <= 1):
             raise ValueError("Visibility threshold must be between 0 and 1")
+        for box in self.ignore_regions:
+            if (len(box) != 4 or any(isinstance(v, bool) or not math.isfinite(v) or not 0 <= v <= 1000 for v in box)
+                    or box[0] >= box[2] or box[1] >= box[3]):
+                raise ValueError("Ignore regions must be valid normalized boxes")
 
 
 @dataclass
@@ -131,7 +136,8 @@ class AdvancedInspectionEngine(InspectionEngine):
                 raise RuntimeError("Engine client not initialized")
             try:
                 response = await self._client.complete(
-                    system=SYSTEM_PROMPT, text=hierarchical_prompt(options.profile, result.visibility_threshold),
+                    system=SYSTEM_PROMPT, text=hierarchical_prompt(
+                        options.profile, result.visibility_threshold, options.ignore_regions),
                     images=[ImagePart(prepared.data, prepared.mime_type, prepared.filename)],
                     json_schema=hierarchical_json_schema(), deadline=deadline)
             except AbbyError as exc:

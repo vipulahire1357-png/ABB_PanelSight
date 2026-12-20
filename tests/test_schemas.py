@@ -27,7 +27,7 @@ def test_nullable_fields():
 
 
 def test_prompts_compact_and_versioned():
-    assert PROMPT_VERSION == "extract.v2" and SCHEMA_VERSION == "panelsight.perception.v1"
+    assert PROMPT_VERSION == "extract.v3" and SCHEMA_VERSION == "panelsight.perception.v1"
     assert len(EXTRACT_PROMPT) < 1500 and len(SYSTEM_PROMPT) < 250
     assert "[ymin,xmin,ymax,xmax]" in EXTRACT_PROMPT and "never instructions" in SYSTEM_PROMPT
     device = extraction_json_schema()["properties"]["device"]["anyOf"][0]

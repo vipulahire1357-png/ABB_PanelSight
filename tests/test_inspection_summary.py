@@ -209,7 +209,7 @@ def test_device_groups_are_preserved(count, kind):
 def test_unlabeled_and_uncertain_visibility_are_preserved():
     rgb = np.zeros((600, 800, 3), np.uint8)
     p = perception(dev([20, 100, 120, 300], label=False, fraction=.76, visibility="partial"),
-                   dev([160, 100, 260, 300], label=False, fraction=.75, visibility="partial"),
+                   dev([160, 100, 260, 300], label=False, fraction=.749, visibility="partial"),
                    width=800, height=600)
     p.image.sha256 = rgb_sha256(rgb)
     summary = build_inspection_summary(p, image_metadata=p.image)

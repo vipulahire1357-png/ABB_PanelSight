@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .alignment import Alignment, level1, register
 from .classification import aggregate, find_relocations, status_reason
 from .config import ComparisonConfig
-from .corrections import AuditReport, ObservationAudit, audit
+from .corrections import audit
 from .exceptions import EvidenceError
 from .geometry import Frame, box_problem, inside_fraction, iou, clip_box
 from .input_validation import Evidence, canonical_json_sha256, load_evidence, load_metadata, use_registered_device_name
@@ -32,7 +32,7 @@ from .localization import build_items
 from .matching import Element, align_row, nearest, row_scale
 from .schemas import (ALGORITHM_VERSION, CATEGORY_OF, COMPARISON_SCHEMA_VERSION, AlignmentInfo, ComparisonResult,
                       ComparisonStatus, Correspondence, EvidenceInfo, FieldComparison, IssueRecord, Metrics,
-                      ObservedResult, PositionResult, Reliability, RowSummary, compute_summary)
+                      LocalizationItem, ObservedResult, PositionResult, Reliability, RowSummary, compute_summary)
 from .uncertainty import INFO_CODES, assess_observation, spatial_flags
 
 ROWS = ("upper", "lower")
@@ -105,7 +105,12 @@ class ComparisonEngine:
             if registered_device_name is not None:
                 use_registered_device_name(evidence, registered_device_name)
         except EvidenceError as exc:
-            return self._error(exc.code, exc.message, golden_reference, inspection, options, t0, exc.details)
+            details = dict(exc.details)
+            findings = details.pop("label_findings", [])
+            result = self._error(exc.code, exc.message, golden_reference, inspection, options, t0, details)
+            if exc.code == "UNSUPPORTED_SCHEMA" and findings:
+                result = self._label_findings(result, findings)
+            return result
         try:
             return _Run(self.config, options, evidence, t0).execute()
         except EvidenceError as exc:
@@ -120,6 +125,22 @@ class ComparisonEngine:
         if CATEGORY_OF.get(code) != "error":
             raise ValueError(f"{code} is not a processing error code")
         return self._error(code, message, golden_reference, inspection, options or ComparisonOptions(), time.perf_counter(), details)
+
+    @staticmethod
+    def _label_findings(result, findings):
+        """Report independently evidenced labels while full hierarchical comparison remains unsupported."""
+        defects, reviews, locations = [], [], []
+        for index, finding in enumerate(findings, 2):
+            issue = IssueRecord(issue_id=f"issue-{index:03d}", row="device", **finding)
+            (defects if issue.category == "defect" else reviews).append(issue)
+            if issue.observed_box_px:
+                locations.append(LocalizationItem(issue_id=issue.issue_id, code=issue.code, image_role="inspection",
+                    box_px=issue.observed_box_px, geometry_source="observed", color_role=issue.category,
+                    line_style="solid", obs_id=issue.observed_obs_id))
+        data = result.model_dump(mode="python")
+        data.update(defects=defects, review_issues=reviews, localization=locations)
+        data["summary"] = compute_summary(ComparisonResult.model_construct(**data))
+        return ComparisonResult.model_validate(data)
 
     # ------------------------------------------------------------------------------------
     def _error(self, code, message, golden_reference, inspection, options, t0, details=None, evidence=None):
@@ -211,7 +232,7 @@ class _Run:
 
     # ------------------------------------------------------------------------------------
     def execute(self) -> ComparisonResult:
-        ev, cfg = self.ev, self.cfg
+        ev = self.ev
         for code, message in ev.review_notes:
             self.add(code, "unavailable", message)
         self.ref_audit = audit(ev.ref_original, ev.ref_perception, ev.reference.get("corrections"), "reference",

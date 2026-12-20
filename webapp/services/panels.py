@@ -165,7 +165,7 @@ def usable(draft):
     """Check evidence and perception without requiring a manual review."""
     binding = _binding(draft)
     _image_bytes(draft)
-    if is_hierarchical(binding.metadata.get("perception")) != is_hierarchical(draft.perception):
+    if is_hierarchical(binding.metadata.get("perception")) and not is_hierarchical(draft.perception):
         raise ValueError("Inspection perception does not match the reference schema.")
     original = parse_perception(draft.original_perception)
     reviewed = parse_perception(draft.perception)

@@ -16,7 +16,7 @@ from .services.comparison import ComparisonPersistenceError, compare_inspection
 from .services.review import (PENDING, PanelReviewFilters, inspection_scope, load_report,
                               result_listing, review_images, _current_headers)
 from .services.review_presentation import readable, report_presentation, tone
-from .services.hierarchy import is_hierarchical, validate_reviewed
+from .services.hierarchy import is_hierarchical, parse_perception, validate_reviewed
 from .history_views import comparison_export_state, folder_url, navigation_params
 
 PAGE_SIZE = 25
@@ -165,7 +165,10 @@ def inspection_review(request, inspection_id):
     if hierarchical and "reference" in images and "inspection" in images:
         try:
             ref = inspection.golden_reference
-            validate_reviewed(ref.original_metadata, reference_perception, ref.metadata.get("corrections", []))
+            if is_hierarchical(reference_perception):
+                validate_reviewed(ref.original_metadata, reference_perception, ref.metadata.get("corrections", []))
+            else:
+                parse_perception(reference_perception)
             validate_reviewed(inspection.original_perception, inspection.perception, inspection.corrections)
             hierarchical_evidence = {"reference": reference_perception, "inspection": inspection.perception}
         except (ValueError, TypeError, KeyError):

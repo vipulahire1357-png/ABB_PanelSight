@@ -21,6 +21,7 @@ COLOR_DEVICE = (255, 96, 0)
 COLOR_DEVICE_ID = (255, 255, 0)
 COLOR_OK = (0, 190, 0)
 COLOR_ATTENTION = (0, 215, 255)
+COLOR_DEFECT = (0, 0, 255)
 TEXT_DARK = (0, 0, 0)
 TEXT_LIGHT = (255, 255, 255)
 
@@ -169,6 +170,7 @@ def annotate_from_files(image_path: str | Path, metadata_path: str | Path, setti
 
 def annotate_v2(image_rgb: np.ndarray, result) -> np.ndarray:
     """Draw hierarchical observations on a copy. Green indicates readable OCR only."""
+    from .v2_labels import label_assessment
     if image_rgb.ndim != 3 or image_rgb.shape[2] != 3:
         raise ValueError("annotate_v2() expects an RGB image array of shape HxWx3")
     h, w = image_rgb.shape[:2]
@@ -181,6 +183,7 @@ def annotate_v2(image_rgb: np.ndarray, result) -> np.ndarray:
     text_boxes = [tuple(o.box_px) for o in observations if o.box_px]
     devices = [*result.devices, *result.partial_devices]
     partial_ids = {d.obs_id for d in result.partial_devices}
+    missing_labels = {d.obs_id for d in result.devices if label_assessment(d) == "missing"}
 
     def color(obs):
         if obs.needs_review or obs.association != "provider_observed" or obs.status != "ok":
@@ -189,7 +192,7 @@ def annotate_v2(image_rgb: np.ndarray, result) -> np.ndarray:
 
     for device in devices:
         if device.device.box_px:
-            draw_box(img, device.device.box_px, COLOR_DEVICE, style.thickness,
+            draw_box(img, device.device.box_px, COLOR_DEFECT if device.obs_id in missing_labels else COLOR_DEVICE, style.thickness,
                      dashed=device.needs_review or device.obs_id in partial_ids)
     for obs in observations:
         if obs.box_px:
@@ -198,8 +201,10 @@ def annotate_v2(image_rgb: np.ndarray, result) -> np.ndarray:
         if device.device.box_px:
             warning = " !" if device.needs_review or device.obs_id in partial_ids else ""
             label_warning = " label " + str(device.device_id.label_visibility) if not device.device_id.text else ""
-            title = f"{device.obs_id} {device.device_type}{warning}{label_warning}"
-            _place_label(img, ascii_label(title), device.device.box_px, COLOR_DEVICE, style, True, occupied, text_boxes)
+            title = (f"{device.obs_id} MISSING DEVICE LABEL" if device.obs_id in missing_labels else
+                     f"{device.obs_id} {device.device_type}{warning}{label_warning}")
+            body_color = COLOR_DEFECT if device.obs_id in missing_labels else COLOR_DEVICE
+            _place_label(img, ascii_label(title), device.device.box_px, body_color, style, True, occupied, text_boxes)
     for obs in observations:
         if not obs.box_px:
             continue

@@ -62,11 +62,26 @@
     <p>Review each device and its associated ferrules manually. Hierarchical comparison is unsupported.</p></div></div>
   {% if hierarchical_evidence %}
     <h3 class="subheading">Golden Reference</h3>
-    {% include 'webapp/_hierarchy_devices.html' with perception=hierarchical_evidence.reference mode='history' %}
+    {% if hierarchical_evidence.reference.schema_version == 'panelsight.perception.v2' %}
+      {% include 'webapp/_hierarchy_devices.html' with perception=hierarchical_evidence.reference mode='history' %}
+    {% else %}
+      <p>Legacy reference · {{ hierarchical_evidence.reference.device_id.text|default:'Unresolved device ID' }}</p>
+      {% for obs in hierarchical_evidence.reference.upper %}<p>Upper · {{ obs.text|default:'Unreadable' }} · {{ obs.box_px }}</p>{% endfor %}
+      {% for obs in hierarchical_evidence.reference.lower %}<p>Lower · {{ obs.text|default:'Unreadable' }} · {{ obs.box_px }}</p>{% endfor %}
+      {% for obs in hierarchical_evidence.reference.unassigned %}<p>Unassigned · {{ obs.text|default:'Unreadable' }} · {{ obs.box_px }}</p>{% endfor %}
+    {% endif %}
     <h3 class="subheading">Inspection</h3>
     {% include 'webapp/_hierarchy_devices.html' with perception=hierarchical_evidence.inspection mode='history' %}
   {% else %}<p class="error-banner">Device observations could not be verified.</p>{% endif %}
 </section>
+{% if report.defects or report.review_issues %}
+<section class="panel">
+  <div class="section-heading"><div class="section-index">03</div><div><h2>Device label findings</h2>
+    <p>Label findings use the inspected device evidence. Full hierarchical comparison remains unsupported.</p></div></div>
+  {% if report.defects %}<h3 class="subheading">Confirmed defects</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="defect" only %}{% endif %}
+  {% if report.review_issues %}<h3 class="subheading">Review required</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="review" only %}{% endif %}
+</section>
+{% endif %}
 {% elif report %}
 <section class="panel">
   <div class="section-heading"><div class="section-index">02</div><div><h2>Device comparison</h2><p>Expected and observed device information.</p></div></div>

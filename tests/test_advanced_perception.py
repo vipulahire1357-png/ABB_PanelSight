@@ -18,6 +18,7 @@ from inspection_engine.prompts import (
     EXTRACT_PROMPT, HIERARCHICAL_PROMPT_VERSION, SYSTEM_PROMPT, hierarchical_json_schema, hierarchical_prompt,
 )
 from inspection_engine.v2_schemas import IssueCode as C
+from inspection_engine.v2_labels import label_assessment
 from .conftest import TEST_KEY, FakeClient, make_response, make_synthetic_image, synthetic_response
 
 
@@ -98,7 +99,7 @@ def test_advanced_http_payload_uses_versioned_hierarchical_prompt(strict):
     content = body["messages"][1]["content"]
     assert content[0]["text"] == hierarchical_prompt("fuse", .83) != EXTRACT_PROMPT
     assert "Device visibility threshold: 83%" in content[0]["text"] and content[1]["type"] == "file"
-    assert result.perception.provider.prompt_version == HIERARCHICAL_PROMPT_VERSION == "hierarchical.v3"
+    assert result.perception.provider.prompt_version == HIERARCHICAL_PROMPT_VERSION == "hierarchical.v4"
     if strict:
         schema = body["response_format"]["json_schema"]["schema"]
         assert schema == hierarchical_json_schema() and schema["required"] == ["devices", "unassigned", "issues"]
@@ -154,12 +155,14 @@ def test_integrated_multipole_and_profile_cannot_override_evidence():
     assert C.AMBIGUOUS_DEVICE_BOUNDARY in codes(r)
 
 
-@pytest.mark.parametrize("fraction,detected", [(0.76, True), (0.75, False), (0.3, False)])
+@pytest.mark.parametrize("fraction,detected", [(0.76, True), (0.75, True), (0.749, False), (0.3, False)])
 def test_unlabeled_visibility_boundary(fraction, detected):
     r, _ = run(response(device(label=absent(), fraction=fraction, visibility="partial")))
     assert r.perception.device_count == int(detected)
     assert len(r.perception.partial_devices) == int(not detected)
     assert {C.NO_LABEL, C.PARTIAL_DEVICE} <= codes(r)
+    d = (r.perception.devices or r.perception.partial_devices)[0]
+    assert label_assessment(d, partial=not detected) == ("missing" if detected else "review")
 
 
 def test_partial_readable_and_uncertain_visibility():

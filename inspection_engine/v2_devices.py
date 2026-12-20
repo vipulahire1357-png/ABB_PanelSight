@@ -52,4 +52,4 @@ def is_partial_device(device: V2Device, threshold: float) -> bool:
     if device.device.box_px is None and device.device_id.text is None:
         return True
     return (not has_visible_label(device.device_id) and device.visibility.status != "uncertain"
-            and fraction is not None and fraction <= threshold)
+            and fraction is not None and fraction < threshold)

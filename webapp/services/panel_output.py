@@ -8,9 +8,10 @@ from urllib.parse import urlencode
 from django.core.paginator import Paginator
 from django.db.models import Count, Exists, OuterRef, Q
 from django.urls import reverse
+from inspection_engine.v2_labels import label_assessment
 
 from ..models import Inspection, InspectionDraft, PanelInspectionBatch
-from .hierarchy import is_hierarchical
+from .hierarchy import is_hierarchical, parse_perception
 
 S = InspectionDraft.State
 B = PanelInspectionBatch.State
@@ -135,9 +136,14 @@ def review_data(draft):
     p = draft.perception or {}
     image = p.get("image") or {}
     width, height = image.get("original_width", 0), image.get("original_height", 0)
-    rows, boxes = [], []
+    rows, boxes, label_findings = [], [], []
     hierarchical = is_hierarchical(p)
     if hierarchical:
+        result = parse_perception(p)
+        for device in [*result.devices, *result.partial_devices]:
+            assessment = label_assessment(device, partial=device in result.partial_devices)
+            if assessment:
+                label_findings.append({"device": device.obs_id, "missing": assessment == "missing"})
         groups = []
         for d in [*p.get("devices", []), *p.get("partial_devices", [])]:
             body = {**d["device"], "obs_id": d["obs_id"], "text": d["device_type"], "status": "ok"}
@@ -167,6 +173,7 @@ def review_data(draft):
         rows.append(row)
         if valid:
             boxes.append({**row, "x": box[0], "y": box[1], "width": box[2] - box[0], "height": box[3] - box[1]})
-    return {"draft": draft, "hierarchical": hierarchical, "observations": rows, "boxes": boxes, "image_width": width, "image_height": height,
+    return {"draft": draft, "hierarchical": hierarchical, "label_findings": label_findings,
+            "observations": rows, "boxes": boxes, "image_width": width, "image_height": height,
             "warnings": p.get("issues", []), "model_warnings": p.get("model_issues", []),
             "image_warnings": (p.get("image_quality") or {}).get("warnings", [])}

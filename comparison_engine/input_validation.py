@@ -20,6 +20,9 @@ from pydantic import ValidationError
 
 from inspection_engine.coordinates import AI_BOX_FORMAT, PIXEL_BOX_FORMAT
 from inspection_engine.schemas import PerceptionResult, ProcessingStatus
+from inspection_engine.v2_schemas import PerceptionV2
+from inspection_engine.v2_review import validate_reviewed
+from inspection_engine.v2_labels import label_assessment
 
 from .exceptions import EvidenceError
 
@@ -328,7 +331,52 @@ def load_evidence(golden_reference: Any, inspection: Any, reference_image: Any, 
             insp.get("metadata_schema_version") == "panelsight.inspection.v2" or
             any(isinstance(x.get("perception"), dict) and x["perception"].get("schema_version") == "panelsight.perception.v2"
                 for x in (ref, insp))):
-        raise EvidenceError("UNSUPPORTED_SCHEMA", "Hierarchical perception comparison is unsupported. Review the complete device groups manually.")
+        findings = []
+        for data, image, image_sha, role, code, version in (
+            (ref, ref_image, ref_canonical, "Golden Reference", "INVALID_REFERENCE_METADATA", "panelsight.golden_reference.v2"),
+            (insp, insp_image, insp_canonical, "Inspection", "INVALID_INSPECTION_METADATA", "panelsight.inspection.v2"),
+        ):
+            if data.get("metadata_schema_version") != version:
+                legacy = parse_perception(data.get("perception"), role=role, error_code=code)
+                legacy_original = parse_perception(data.get("original_perception"), role=role, error_code=code)
+                _same_image(legacy, legacy_original, role, code)
+                _check_image_binding(legacy, image, image_sha, role, code)
+                if legacy.status == ProcessingStatus.ERROR:
+                    raise EvidenceError(code, f"{role} perception has processing status ERROR.")
+                continue
+            try:
+                reviewed = PerceptionV2.model_validate(data.get("perception"))
+                original = PerceptionV2.model_validate(data.get("original_perception"))
+                validate_reviewed(data["original_perception"], data["perception"], data.get("corrections", []))
+            except (ValueError, TypeError, KeyError) as exc:
+                raise EvidenceError(code, f"{role} hierarchical evidence or correction audit is invalid.") from exc
+            if reviewed.status == ProcessingStatus.ERROR:
+                raise EvidenceError(code, f"{role} perception has processing status ERROR.")
+            _same_image(reviewed, original, role, code)
+            _check_image_binding(reviewed, image, image_sha, role, code)
+            if role == "Inspection":
+                if data.get("processing_status") not in (None, reviewed.status.value):
+                    raise EvidenceError(code, "Inspection processing status disagrees with its perception.")
+                blocking = {"INVALID_BOX", "MISSING_BOX", "MALFORMED_OBSERVATION", "MISSING_FIELD",
+                            "INVALID_FIELD", "RESPONSE_TRUNCATED", "LIMIT_EXCEEDED"}
+                safe = (image.sha256 is not None and ref_image.sha256 is not None and digest_verified and
+                        not any(i.code.value in blocking for i in reviewed.issues))
+                for device in [*reviewed.devices, *reviewed.partial_devices]:
+                    assessment = label_assessment(device, partial=device in reviewed.partial_devices)
+                    if assessment == "missing" and safe:
+                        findings.append({"code": "MISSING_DEVICE_LABEL", "category": "defect", "evidence": "confirmed",
+                                         "message": f"Missing device label on {device.obs_id}.",
+                                         "observed_obs_id": device.obs_id, "observed_box_px": device.device.box_px})
+                    elif assessment:
+                        label = device.device_id
+                        code = ("UNREADABLE_DEVICE_ID" if label.status in ("unreadable", "unavailable") and
+                                label.label_visibility == "present" else "AMBIGUOUS_DEVICE_ID")
+                        findings.append({"code": code, "category": "review", "evidence": "uncertain",
+                                         "message": f"Review device label on {device.obs_id}.",
+                                         "observed_obs_id": device.obs_id, "observed_box_px": device.device.box_px})
+        raise EvidenceError("UNSUPPORTED_SCHEMA",
+                            "Hierarchical comparison is unsupported. Review the complete device groups manually.",
+                            label_findings=findings)
 
     ref_p = parse_perception(ref.get("perception"), role="Golden Reference", error_code="INVALID_REFERENCE_METADATA")
     ref_o = parse_perception(ref.get("original_perception"), role="Golden Reference original",
