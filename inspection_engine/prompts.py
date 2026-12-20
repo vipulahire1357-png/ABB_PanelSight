@@ -4,11 +4,12 @@ Golden Reference data is never sent here; comparison is a later deterministic st
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 PROMPT_VERSION = "extract.v2"
 VERIFY_PROMPT_VERSION = "verify.v1"
-HIERARCHICAL_PROMPT_VERSION = "hierarchical.v2"
+HIERARCHICAL_PROMPT_VERSION = "hierarchical.v3"
 
 SYSTEM_PROMPT = (
     "You extract visual observations from industrial electrical device images. "
@@ -40,9 +41,19 @@ API_CHECK_PROMPT = (
     'Read the text in this synthetic test image exactly. JSON: {"id":str|null,"status":"ok"|"unreadable"}'
 )
 
-_BOX = {"anyOf": [{"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}, {"type": "null"}]}
+_BOX = {
+    "anyOf": [
+        {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+        {"type": "null"},
+    ]
+}
 _STATUS = {"type": "string", "enum": ["ok", "unreadable", "ambiguous", "occluded"]}
-_ROW = {"anyOf": [{"type": "string", "enum": ["present", "empty", "not_visible", "partial"]}, {"type": "null"}]}
+_ROW = {
+    "anyOf": [
+        {"type": "string", "enum": ["present", "empty", "not_visible", "partial"]},
+        {"type": "null"},
+    ]
+}
 _TEXT = {"anyOf": [{"type": "string"}, {"type": "null"}]}
 _OBS = {
     "type": "object",
@@ -108,9 +119,10 @@ HIERARCHICAL_PROMPT = (
     "only with a visible expected area and evidence of absence. Distinguish empty rows from occluded or "
     "out-of-crop rows. Preserve exact characters, case and punctuation. Use null for unreadable text "
     "or unavailable boxes. Never guess hidden objects, text or connections. Ignore unrelated branding, "
-    "ratings, printed terminal numbers and non-target identification strips. Put uncertain parents in "
+    "ratings, printed terminal numbers and non-target identification strips. Exclude any regions listed "
+    "in the exclusion directives from devices, labels, ferrules and unassigned items. Put uncertain parents in "
     "global unassigned and uncertain rows with a supported parent in that device's unassigned. "
-    "Boxes are [ymin,xmin,ymax,xmax], normalized 0–1000. Return only the required hierarchical JSON. "
+    "Boxes are [ymin,xmin,ymax,xmax], normalized 0-1000. Return only the required hierarchical JSON. "
     'Root: {"devices":[],"unassigned":[],"issues":[]}. '
     'Device: {"type":t,"box":b,"fraction":number|null,"visibility":v,"boundary":g,'
     '"boundary_evidence":e,"label":l,"upper":[],"lower":[],"unassigned":[],"rows":{"upper":r,"lower":r}}. '
@@ -128,49 +140,155 @@ HIERARCHICAL_PROMPT = (
 )
 
 
-def hierarchical_prompt(profile: str = "auto", visibility_threshold: float = .75) -> str:
+def _format_ignore_regions(ignore_regions: Sequence[str | Sequence[int | float]] | None) -> str:
+    if not ignore_regions:
+        return "none"
+    formatted: list[str] = []
+    for region in ignore_regions:
+        if isinstance(region, str):
+            cleaned = region.strip()
+            if cleaned:
+                formatted.append(cleaned)
+        else:
+            if len(region) != 4:
+                raise ValueError("Box ignore region must have exactly 4 coordinates [ymin,xmin,ymax,xmax]")
+            coords = ",".join(format(float(v), ".6g") for v in region)
+            formatted.append(f"box:[{coords}]")
+    return "; ".join(formatted) if formatted else "none"
+
+
+def hierarchical_prompt(
+    profile: str = "auto",
+    visibility_threshold: float = 0.75,
+    ignore_regions: Sequence[str | Sequence[int | float]] | None = None,
+) -> str:
     if profile not in ("auto", "terminal_block", "mcb", "fuse"):
         raise ValueError("Unsupported inspection profile")
     if isinstance(visibility_threshold, bool) or not 0 <= visibility_threshold <= 1:
         raise ValueError("Visibility threshold must be between 0 and 1")
     percent = format(visibility_threshold * 100, ".6g")
-    return f"{HIERARCHICAL_PROMPT}\nInspection profile: {profile}. Device visibility threshold: {percent}%."
+    ignored = _format_ignore_regions(ignore_regions)
+    return (
+        f"{HIERARCHICAL_PROMPT}\n"
+        f"Inspection profile: {profile}. "
+        f"Device visibility threshold: {percent}%. "
+        f"Ignored regions (do not detect or emit): {ignored}."
+    )
 
 
 def hierarchical_json_schema() -> dict[str, Any]:
     """Optional strict schema. The existing client defaults to JSON-object mode."""
-    def obj(properties):
-        return {"type": "object", "properties": properties, "required": list(properties),
-                "additionalProperties": False}
 
-    def enum(*values):
+    def obj(properties: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": properties,
+            "required": list(properties),
+            "additionalProperties": False,
+        }
+
+    def enum(*values: str) -> dict[str, Any]:
         return {"type": "string", "enum": list(values)}
 
-    def array(items):
+    def array(items: dict[str, Any]) -> dict[str, Any]:
         return {"type": "array", "items": items}
 
     strings = array({"type": "string"})
-    common = {"text": _TEXT, "box": _BOX,
-              "status": enum("ok", "unreadable", "ambiguous", "occluded", "unavailable"),
-              "candidates": strings}
-    label_fields = {**common, "visibility": enum("present", "absent", "not_visible", "uncertain"),
-                    "area": enum("visible", "partial", "not_visible", "uncertain"),
-                    "absence_evidence": {"type": "boolean"}}
+    common = {
+        "text": _TEXT,
+        "box": _BOX,
+        "status": enum("ok", "unreadable", "ambiguous", "occluded", "unavailable"),
+        "candidates": strings,
+    }
+    label_fields = {
+        **common,
+        "visibility": enum("present", "absent", "not_visible", "uncertain"),
+        "area": enum("visible", "partial", "not_visible", "uncertain"),
+        "absence_evidence": {"type": "boolean"},
+    }
     row = enum("present", "empty", "not_visible", "partial", "uncertain")
     ferrule = obj(common)
-    device = obj({
-        "type": enum("terminal_block", "mcb", "fuse", "other", "unknown"),
-        "box": _BOX, "fraction": {"anyOf": [{"type": "number"}, {"type": "null"}]},
-        "visibility": enum("visible", "partial", "uncertain"),
-        "boundary": enum("clear", "ambiguous", "uncertain"),
-        "boundary_evidence": enum("physical_structure", "separator_or_marker", "integrated_poles",
-                                  "independent_holder", "uncertain"), "label": obj(label_fields),
-        "upper": array(ferrule), "lower": array(ferrule), "unassigned": array(ferrule),
-        "rows": obj({"upper": row, "lower": row}),
-    })
-    unassigned = obj({**common,
-                      "visibility": {"anyOf": [label_fields["visibility"], {"type": "null"}]},
-                      "area": {"anyOf": [label_fields["area"], {"type": "null"}]},
-                      "absence_evidence": {"type": "boolean"}, "kind": enum("device_label", "ferrule"),
-                      "row": enum("upper", "lower", "unassigned")})
+    device = obj(
+        {
+            "type": enum("terminal_block", "mcb", "fuse", "other", "unknown"),
+            "box": _BOX,
+            "fraction": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+            "visibility": enum("visible", "partial", "uncertain"),
+            "boundary": enum("clear", "ambiguous", "uncertain"),
+            "boundary_evidence": enum(
+                "physical_structure",
+                "separator_or_marker",
+                "integrated_poles",
+                "independent_holder",
+                "uncertain",
+            ),
+            "label": obj(label_fields),
+            "upper": array(ferrule),
+            "lower": array(ferrule),
+            "unassigned": array(ferrule),
+            "rows": obj({"upper": row, "lower": row}),
+        }
+    )
+    unassigned = obj(
+        {
+            **common,
+            "visibility": {"anyOf": [label_fields["visibility"], {"type": "null"}]},
+            "area": {"anyOf": [label_fields["area"], {"type": "null"}]},
+            "absence_evidence": {"type": "boolean"},
+            "kind": enum("device_label", "ferrule"),
+            "row": enum("upper", "lower", "unassigned"),
+        }
+    )
     return obj({"devices": array(device), "unassigned": array(unassigned), "issues": strings})
+
+
+def summary_report_json_schema() -> dict[str, Any]:
+    """Schema for deterministic post-processed per-device summary reports (not VLM output)."""
+    ferrule_item = {
+        "type": "object",
+        "properties": {
+            "ocr_ferrule_id": _TEXT,
+            "box": _BOX,
+            "status": {"type": "string", "enum": ["ok", "unreadable", "ambiguous", "occluded", "unavailable"]},
+        },
+        "required": ["ocr_ferrule_id", "box", "status"],
+        "additionalProperties": False,
+    }
+    row_item = {
+        "type": "object",
+        "properties": {
+            "device": {"type": "string"},
+            "device_id_label": _TEXT,
+            "ocr_device_label_id": _TEXT,
+            "upper_ferrules": {"type": "array", "items": ferrule_item},
+            "lower_ferrules": {"type": "array", "items": ferrule_item},
+        },
+        "required": [
+            "device",
+            "device_id_label",
+            "ocr_device_label_id",
+            "upper_ferrules",
+            "lower_ferrules",
+        ],
+        "additionalProperties": False,
+    }
+    ignored_item = {
+        "type": "object",
+        "properties": {
+            "rule": {"type": "string"},
+            "box": _BOX,
+            "filtered_count": {"type": "integer"},
+        },
+        "required": ["rule", "box", "filtered_count"],
+        "additionalProperties": False,
+    }
+    return {
+        "type": "object",
+        "properties": {
+            "prompt_version": {"type": "string"},
+            "rows": {"type": "array", "items": row_item},
+            "ignored_regions": {"type": "array", "items": ignored_item},
+        },
+        "required": ["prompt_version", "rows", "ignored_regions"],
+        "additionalProperties": False,
+    }
