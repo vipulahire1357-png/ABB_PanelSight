@@ -7,6 +7,7 @@
   <div class="panel-observations">
     <h3>Device and ferrule observations</h3>
     {% for obs in observations %}
+    {% if hierarchical %}{% ifchanged obs.device_group %}<h4>{{ obs.device_group }}</h4>{% endifchanged %}{% endif %}
     <div class="panel-observation status-{{ obs.status }}{% if obs.group == 'Unassigned' %} unassigned-observation{% endif %}" data-observation="{{ obs.id }}">
       <button type="button" class="button secondary small" data-select-observation="{{ obs.id }}">{{ obs.group }} · {{ obs.id }}</button>
       <span class="panel-read-label">{{ obs.text|default:"Unreadable" }}</span>

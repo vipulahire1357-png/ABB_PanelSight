@@ -10,6 +10,7 @@ from django.db.models import Count, Exists, OuterRef, Q
 from django.urls import reverse
 
 from ..models import Inspection, InspectionDraft, PanelInspectionBatch
+from .hierarchy import is_hierarchical
 
 S = InspectionDraft.State
 B = PanelInspectionBatch.State
@@ -19,8 +20,13 @@ FILTERS = ("all", "processing", "ready", "attention", "submitted")
 
 def device_summary(draft, result=None):
     p = draft.perception or {}
-    observations = ([p["device_id"]] if p.get("device_id") else []) + [
-        *p.get("upper", []), *p.get("lower", []), *p.get("unassigned", [])]
+    if is_hierarchical(p):
+        observations = [o for d in [*p.get("devices", []), *p.get("partial_devices", [])]
+                        for o in [d["device_id"], *d.get("upper", []), *d.get("lower", []), *d.get("unassigned", [])]]
+        observations.extend(p.get("unassigned", []))
+    else:
+        observations = ([p["device_id"]] if p.get("device_id") else []) + [
+            *p.get("upper", []), *p.get("lower", []), *p.get("unassigned", [])]
     ocr = [o for o in observations if o.get("status") in ("unreadable", "ambiguous")]
     warned = {o.get("obs_id") for o in observations + ([p["device"]] if p.get("device") else [])
               if o.get("needs_review") or o.get("status") == "occluded"}
@@ -130,10 +136,21 @@ def review_data(draft):
     image = p.get("image") or {}
     width, height = image.get("original_width", 0), image.get("original_height", 0)
     rows, boxes = [], []
-    groups = [("Device", p.get("device")), ("Device ID", p.get("device_id"))]
-    groups += [(label, obs) for key, label in (("upper", "Upper ferrule"), ("lower", "Lower ferrule"),
-                                               ("unassigned", "Unassigned")) for obs in p.get(key, [])]
-    for group, obs in groups:
+    hierarchical = is_hierarchical(p)
+    if hierarchical:
+        groups = []
+        for d in [*p.get("devices", []), *p.get("partial_devices", [])]:
+            body = {**d["device"], "obs_id": d["obs_id"], "text": d["device_type"], "status": "ok"}
+            groups.extend([(d["obs_id"], "Device", body), (d["obs_id"], "Device ID", d["device_id"])])
+            groups.extend((d["obs_id"], label, obs) for key, label in (
+                ("upper", "Upper ferrule"), ("lower", "Lower ferrule"), ("unassigned", "Uncertain row"))
+                for obs in d.get(key, []))
+        groups.extend(("Unassigned", "Unassigned", obs) for obs in p.get("unassigned", []))
+    else:
+        groups = [("", "Device", p.get("device")), ("", "Device ID", p.get("device_id"))]
+        groups += [("", label, obs) for key, label in (("upper", "Upper ferrule"), ("lower", "Lower ferrule"),
+                                                      ("unassigned", "Unassigned")) for obs in p.get(key, [])]
+    for device_group, group, obs in groups:
         if not obs or not obs.get("obs_id"):
             continue
         box = obs.get("box_px")
@@ -143,12 +160,13 @@ def review_data(draft):
         status = obs.get("status", "ok")
         display_status = ("Readable" if status == "ok" and group != "Device" else
                           "Visible" if status == "ok" else status.replace("_", " ").capitalize())
-        row = {"id": obs["obs_id"], "group": group, "text": draft.golden_reference.registered_name if group == "Device"
+        row = {"id": obs["obs_id"], "group": group, "device_group": device_group,
+               "text": (obs.get("text") if hierarchical else draft.golden_reference.registered_name) if group == "Device"
                else obs.get("text"), "status": status, "display_status": display_status,
-               "box": box if valid else None, "editable": group != "Device"}
+               "box": box if valid else None, "editable": group != "Device" and (not hierarchical or valid)}
         rows.append(row)
         if valid:
             boxes.append({**row, "x": box[0], "y": box[1], "width": box[2] - box[0], "height": box[3] - box[1]})
-    return {"draft": draft, "observations": rows, "boxes": boxes, "image_width": width, "image_height": height,
+    return {"draft": draft, "hierarchical": hierarchical, "observations": rows, "boxes": boxes, "image_width": width, "image_height": height,
             "warnings": p.get("issues", []), "model_warnings": p.get("model_issues", []),
             "image_warnings": (p.get("image_quality") or {}).get("warnings", [])}

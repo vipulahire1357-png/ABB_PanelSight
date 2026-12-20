@@ -40,7 +40,7 @@
 </section>
 <section class="panel">
   <div class="section-heading"><div class="section-index">01</div><div><h2>Evidence comparison</h2>
-    <p>Canonical crops with localization from the selected comparison revision.</p></div></div>
+    <p>{% if hierarchical %}Canonical crops for manual review of the device groups.{% else %}Canonical crops with localization from the selected comparison revision.{% endif %}</p></div></div>
   <div class="overlay-toolbar" data-overlay-controls>
     <div class="button-group" aria-label="Image display">
       <button type="button" data-image-mode="all" aria-pressed="true">All findings</button>
@@ -54,9 +54,20 @@
   <div class="evidence-grid">
     {% for viewer in viewers %}{% include "webapp/_review_viewer.html" with viewer=viewer only %}{% endfor %}
   </div>
-  <p class="review-caption">Dashed boxes show projected expected positions. Reference boxes provide context. A yellow marker on a red box indicates an additional attention finding. Select a finding to highlight its available locations.</p>
+  {% if not hierarchical %}<p class="review-caption">Dashed boxes show projected expected positions. Reference boxes provide context. A yellow marker on a red box indicates an additional attention finding. Select a finding to highlight its available locations.</p>{% endif %}
 </section>
-{% if report %}
+{% if hierarchical %}
+<section class="panel">
+  <div class="section-heading"><div class="section-index">02</div><div><h2>Device observations</h2>
+    <p>Review each device and its associated ferrules manually. Hierarchical comparison is unsupported.</p></div></div>
+  {% if hierarchical_evidence %}
+    <h3 class="subheading">Golden Reference</h3>
+    {% include 'webapp/_hierarchy_devices.html' with perception=hierarchical_evidence.reference mode='history' %}
+    <h3 class="subheading">Inspection</h3>
+    {% include 'webapp/_hierarchy_devices.html' with perception=hierarchical_evidence.inspection mode='history' %}
+  {% else %}<p class="error-banner">Device observations could not be verified.</p>{% endif %}
+</section>
+{% elif report %}
 <section class="panel">
   <div class="section-heading"><div class="section-index">02</div><div><h2>Device comparison</h2><p>Expected and observed device information.</p></div></div>
   {% include "webapp/_review_table.html" with items=presentation.device_fields first_column="Field" only %}

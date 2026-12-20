@@ -4,12 +4,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image
-from inspection_engine import InspectionEngine, InspectionOptions, load_settings
-from inspection_engine.annotation import annotate
+from inspection_engine import (AdvancedInspectionEngine, AdvancedInspectionOptions, InspectionEngine,
+                               InspectionOptions, load_settings)
+from inspection_engine.annotation import annotate, annotate_v2
 from inspection_engine.image_processing import load_image
 from inspection_engine.schemas import PerceptionResult
 from .admission import admit
 from ..observability import measure
+from .hierarchy import is_hierarchical
 
 def _settings():
     return load_settings()
@@ -49,11 +51,34 @@ def inspect_bytes(data: bytes, filename: str):
         annotated = buffer.tobytes()
     return result.perception.model_dump(mode="json"), annotated
 
+def inspect_hierarchical_bytes(data: bytes, filename: str):
+    """One primary completion for the entire crop, retaining the full device array."""
+    settings = _settings()
+    with admit(settings.max_concurrency), measure("perception"):
+        result = AdvancedInspectionEngine(settings).inspect_sync(
+            data, AdvancedInspectionOptions(name=Path(filename).name, annotate=True))
+    annotated = None
+    if result.annotated_bgr is not None:
+        ok, buffer = cv2.imencode(".jpg", result.annotated_bgr, [cv2.IMWRITE_JPEG_QUALITY, 94])
+        if not ok:
+            raise ValueError("Could not encode the generated annotation.")
+        annotated = buffer.tobytes()
+    return result.perception.model_dump(mode="json"), annotated
+
 def regenerate_overlay(crop_path: Path, metadata: dict) -> bytes:
-    perception = PerceptionResult.model_validate(metadata)
-    with Image.open(crop_path) as im:
-        rgb = np.asarray(im.convert("RGB"), dtype=np.uint8)
-    annotated = annotate(rgb, perception)
+    if is_hierarchical(metadata):
+        from inspection_engine.v2_schemas import PerceptionV2
+        from spatial_engine.images import load_bound_image
+        perception = PerceptionV2.model_validate(metadata)
+        if not perception.image:
+            raise ValueError("Perception has no bound image.")
+        rgb = load_bound_image(crop_path, perception.image)
+        annotated = annotate_v2(rgb, perception)
+    else:
+        perception = PerceptionResult.model_validate(metadata)
+        with Image.open(crop_path) as im:
+            rgb = np.asarray(im.convert("RGB"), dtype=np.uint8)
+        annotated = annotate(rgb, perception)
     ok, buf = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 94])
     if not ok:
         raise ValueError("Could not regenerate annotation.")

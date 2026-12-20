@@ -18,7 +18,8 @@ from .forms import GoldenReferenceForm, ProjectForm
 from .access import actor, projects_for
 from .models import GenerationDraft, GoldenReference, Project
 from .services.projects import archive_project, create_project
-from .services.perception import crop_png, decode_upload, inspect_bytes, regenerate_overlay
+from .services.perception import crop_png, decode_upload, inspect_hierarchical_bytes as inspect_bytes, regenerate_overlay
+from .services.hierarchy import edit_hierarchy, is_hierarchical, parse_perception, reference_errors, validate_reviewed
 from .services.storage import draft_dir, draft_file, draft_path, reference_path, write_bytes
 from .services.history import HistoryError, file_spec, open_verified
 
@@ -166,6 +167,28 @@ def generate_reference(request):
         return JsonResponse({"ok": True, "draft_id": str(draft.id), "warning": "Generation failed; the error is available for review."})
     return JsonResponse({"ok": True, "draft_id": str(draft.id)})
 
+def _save_reference_corrections(request, draft, revision, metadata, corrections, row_dispositions):
+    overlay = regenerate_overlay(draft_path(draft.crop_image_path), metadata)
+    annotation_path = draft_path(draft.crop_image_path).parent / f"annotated-r{revision + 1}.jpg"
+    written = False
+    try:
+        with transaction.atomic():
+            claimed = GenerationDraft.objects.filter(id=draft.id, session_key=request.session.session_key,
+                state="ready", revision=revision).update(revision=revision + 1)
+            if not claimed:
+                return _json_error("This draft changed in another request. Reload it before editing.", 409)
+            write_bytes(annotation_path, overlay)
+            written = True
+            draft.perception, draft.corrections = metadata, corrections
+            draft.row_dispositions, draft.revision = row_dispositions, revision + 1
+            draft.save(update_fields=["perception", "corrections", "row_dispositions", "revision", "updated_at"])
+    except Exception:
+        if written:
+            annotation_path.unlink(missing_ok=True)
+        raise
+    return JsonResponse({"ok": True, "revision": draft.revision, "metadata": draft.perception})
+
+
 @require_POST
 def correct_draft(request, draft_id):
     draft = _draft_for_session(request, draft_id)
@@ -181,6 +204,13 @@ def correct_draft(request, draft_id):
             raise ValueError("Edits must be an object keyed by observation ID.")
         if revision != draft.revision:
             return _json_error("This draft changed in another request. Reload it before editing.", 409)
+        if is_hierarchical(draft.perception):
+            from django.utils import timezone
+            if payload.get("row_dispositions"):
+                raise ValueError("Hierarchical row evidence is read-only.")
+            metadata, corrections = edit_hierarchy(draft.perception, edits, corrections=draft.corrections,
+                actor=draft.admin_name, revision=revision, timestamp=timezone.now().isoformat())
+            return _save_reference_corrections(request, draft, revision, metadata, corrections, {})
         result = PerceptionResult.model_validate(draft.perception)
         allowed = {"DEVICE": (result.device, "name") if result.device else (None, None)}
         allowed.update({o.obs_id: (o, "text") for o in result.observations()})
@@ -233,26 +263,8 @@ def correct_draft(request, draft_id):
             draft.corrections.append({"obs_id": "UNASSIGNED", "field": "reviewed", "before": False,
                                       "after": True, "admin_name": draft.admin_name, "timestamp": timezone.now().isoformat(),
                                       "revision": draft.revision + 1})
-        overlay = regenerate_overlay(draft_path(draft.crop_image_path), result.model_dump(mode="json"))
-        annotation_path = draft_path(draft.crop_image_path).parent / f"annotated-r{revision + 1}.jpg"
-        written = False
-        try:
-            with transaction.atomic():
-                claimed = GenerationDraft.objects.filter(id=draft.id, session_key=request.session.session_key,
-                    state="ready", revision=revision).update(revision=revision + 1)
-                if not claimed:
-                    return _json_error("This draft changed in another request. Reload it before editing.", 409)
-                write_bytes(annotation_path, overlay)
-                written = True
-                draft.perception = result.model_dump(mode="json")
-                draft.row_dispositions = row_dispositions
-                draft.revision = revision + 1
-                draft.save(update_fields=["perception", "corrections", "row_dispositions", "revision", "updated_at"])
-        except Exception:
-            if written:
-                annotation_path.unlink(missing_ok=True)
-            raise
-        return JsonResponse({"ok": True, "revision": draft.revision, "metadata": draft.perception})
+        return _save_reference_corrections(request, draft, revision, result.model_dump(mode="json"),
+                                           draft.corrections, row_dispositions)
     except (ValueError, TypeError, KeyError) as exc:
         return _json_error(exc)
     except OSError:
@@ -260,6 +272,10 @@ def correct_draft(request, draft_id):
 
 def _submission_errors(draft, payload):
     try:
+        if is_hierarchical(draft.perception):
+            result = parse_perception(draft.perception)
+            validate_reviewed(draft.original_perception, draft.perception, draft.corrections)
+            return reference_errors(result, payload)
         result = PerceptionResult.model_validate(draft.perception)
     except Exception:
         return ["Generated perception metadata is invalid."]
@@ -269,8 +285,6 @@ def _submission_errors(draft, payload):
         review_rows = {}
     if result.status == ProcessingStatus.ERROR:
         errors.append("An ERROR result cannot be submitted.")
-    if result.devices_reported is not None and result.devices_reported != 1:
-        errors.append("The perception result must identify exactly one device for a Golden Reference.")
     if any(issue.severity == "error" for issue in result.issues):
         errors.append("The perception result contains blocking validation errors.")
     if result.device is None:
@@ -337,8 +351,10 @@ def submit_reference(request, draft_id):
     except (OSError, ValueError):
         return _json_error("Draft image files are missing or unavailable; generate the reference again.", 409)
     try:
-        result = PerceptionResult.model_validate(draft.perception)
-        original = PerceptionResult.model_validate(draft.original_perception)
+        result = parse_perception(draft.perception)
+        original = parse_perception(draft.original_perception)
+        if is_hierarchical(draft.perception):
+            validate_reviewed(draft.original_perception, draft.perception, draft.corrections)
         digest = hashlib.sha256(cropped).hexdigest()
         if (not result.image or not original.image or result.image.sha256 != digest or original.image.sha256 != digest or
                 result.inspection_id != original.inspection_id or
@@ -349,7 +365,8 @@ def submit_reference(request, draft_id):
     except Exception:
         return _json_error("Could not rebuild the canonical annotation from this draft.", 409)
     from django.utils import timezone
-    metadata = {"metadata_schema_version": "panelsight.golden_reference.v1",
+    metadata = {"metadata_schema_version": ("panelsight.golden_reference.v2" if is_hierarchical(draft.perception)
+                                             else "panelsight.golden_reference.v1"),
                 "golden_reference_id": str(ref_id), "version": 1,
                 "project": {"id": str(draft.project_id), "folder_id": str(draft.project.folder_id), "name": draft.project.name},
                 "device_class": {"id": str(ref_id), "name": draft.device_class},

@@ -4,7 +4,7 @@
 {% block content %}
 <section class="page-heading"><div><div class="eyebrow red">INSPECTOR WORKFLOW</div><h1>Image Preparation and Inspect</h1><p>Capture what is present in the image. Submission compares the saved inspection with its Golden Reference.</p></div><div class="step-chip"><b>PHASE 3</b><span>Independent observation</span></div></section>
 <div id="notice" class="notice" role="status" {% if not success_message %}hidden{% endif %}>{{ success_message }}</div>
-{% if advanced_preview_allowed %}<p><a class="button secondary" href="{% url 'webapp:advanced_preview' %}">Advanced multi-device validation</a> · Production inspection uses v1.</p>{% endif %}
+{% if advanced_preview_allowed %}<p><a class="button secondary" href="{% url 'webapp:advanced_preview' %}">Advanced multi-device validation</a> · Inspection uses the selected reference’s perception version.</p>{% endif %}
 
 <section class="panel inspect-details-panel">
   <div class="section-heading"><div class="section-index">01</div><div><h2>Inspection Details</h2><p>Select the project and Golden Reference, then identify the panel and inspector.</p></div></div>
@@ -23,7 +23,7 @@
 </section>
 
 <section class="panel image-preparation-panel">
-  <div class="section-heading"><div class="section-index">02</div><div><h2>Image Preparation</h2><p>Upload or capture one device, select its crop, and start independent perception.</p></div></div>
+  <div class="section-heading"><div class="section-index">02</div><div><h2>Image Preparation</h2><p>Upload or capture the reference devices, select their crop, and start independent perception.</p></div></div>
   {% if not draft %}
   <form id="inspect-form" action="{% url 'webapp:inspection_generate' %}" method="post" enctype="multipart/form-data">{% csrf_token %}
     <input type="hidden" name="generation_key" value="{{ generation_key }}"><input type="hidden" name="crop" id="crop-value" value="">
@@ -51,9 +51,12 @@
       <figure><a href="{% url 'webapp:inspection_draft_image' draft.id 'crop' %}" target="_blank" rel="noopener"><img src="{% url 'webapp:inspection_draft_image' draft.id 'crop' %}" alt="Original cropped inspection image"></a><figcaption>Original cropped image · open image to enlarge</figcaption></figure>
       {% if draft.perception.status != 'ERROR' %}<figure><a href="{% url 'webapp:inspection_draft_image' draft.id 'annotated' %}?r={{ draft.revision }}" target="_blank" rel="noopener"><img src="{% url 'webapp:inspection_draft_image' draft.id 'annotated' %}?r={{ draft.revision }}" alt="OpenCV annotated inspection image"></a><figcaption>OpenCV annotation · revision {{ draft.revision }}</figcaption></figure>{% endif %}
     </div>
-    <div class="inspect-observations">
+      <div class="inspect-observations">
       <div class="metadata-strip"><span><small>PROJECT</small>{{ draft.project.name }}</span><span><small>PANEL ID</small>{{ draft.panel_id }}</span><span><small>DEVICE NAME</small>{{ draft.golden_reference.registered_name }}</span><span><small>INSPECTOR</small>{{ draft.associate_name }}</span></div>
-      <div class="inspection-device-info">
+        {% if draft.perception.schema_version == 'panelsight.perception.v2' %}
+          {% include 'webapp/_hierarchy_devices.html' with perception=draft.perception mode='inspection' %}
+        {% else %}
+        <div class="inspection-device-info">
         <h3>Device Information</h3><table class="observation-table"><thead><tr><th>Device Name</th><th>Device ID</th><th>Device ID Coordinates (px)</th><th>Device Coordinates (px)</th></tr></thead><tbody><tr>
           <td>{{ draft.golden_reference.registered_name }}</td>
           <td>{% if draft.perception.device_id %}<span class="read-label">{{ draft.perception.device_id.text|default:'Unresolved' }}</span><input class="inspect-edit-label" data-obs="DEVICE_ID" value="{{ draft.perception.device_id.text|default:'' }}" maxlength="200" hidden>{% else %}<span class="unresolved">Unresolved</span>{% endif %}</td>
@@ -69,6 +72,7 @@
         </tr>{% empty %}<tr><td colspan="4" class="empty-cell">No assigned upper or lower ferrules were detected.</td></tr>{% endfor %}
       </tbody></table><p class="table-note">Upper and lower rows are sorted independently. Entries in the same table row are not electrically paired.</p></div>
       {% if draft.perception.unassigned %}<div class="unassigned-list"><b>Unassigned observations · read-only</b>{% for obs in draft.perception.unassigned %}<div><code>{{ obs.obs_id }}</code><span>{{ obs.text|default:'Unreadable label' }}</span><small>{{ obs.status }} · {{ obs.box_px|default:'No valid coordinates' }}</small></div>{% endfor %}</div>{% endif %}
+        {% endif %}
       <div class="inspection-status-notes"><b>Processing status: {{ draft.perception.status }}</b><span>Processing uncertainty is not a manufacturing result. No PASS or FAIL comparison has been performed.</span></div>
       {% if draft.perception.issues or draft.perception.model_issues or draft.perception.image_quality.warnings %}<div class="issue-list"><b>Warnings and structural notes</b>{% for issue in draft.perception.issues %}<div class="issue-item {{ issue.severity }}"><code>{{ issue.code }}</code> {{ issue.message }}</div>{% endfor %}{% for issue in draft.perception.model_issues %}<div class="issue-item review">{{ issue }}</div>{% endfor %}{% for issue in draft.perception.image_quality.warnings %}<div class="issue-item info">Image: {{ issue }}</div>{% endfor %}</div>{% endif %}
       <div class="edit-actions"><button id="edit-inspection" class="button secondary" type="button" {% if draft.state != 'ready' %}disabled{% endif %}>Edit</button><button id="save-inspection-edits" class="button primary" type="button" data-url="{% url 'webapp:inspection_correct' draft.id %}" data-revision="{{ draft.revision }}" hidden>Save Changes</button><button id="cancel-inspection-edits" class="button secondary" type="button" hidden>Cancel</button></div>

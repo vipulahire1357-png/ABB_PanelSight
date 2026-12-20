@@ -18,6 +18,7 @@ from adaptive_verification import AdaptiveConfig, AdaptiveInspectionEngine
 from adaptive_verification.validation import diagnose, run_validation
 from adaptive_verification.validation_cli import main as validate_cli
 from inspection_engine import Settings
+from inspection_engine.prompts import HIERARCHICAL_PROMPT_VERSION
 from inspection_engine.v2_schemas import PerceptionV2
 from webapp.models import GoldenReference, Inspection, InspectionDraft, Project, ProjectAccess
 
@@ -57,7 +58,7 @@ def test_full_pipeline_preserves_hierarchy_overlay_and_one_call():
     assert run.findings["stages"]["primary_inference"]["raw_devices"] == 3
     assert run.findings["stages"]["primary_inference"]["devices_array_present"] is True
     assert run.findings["stages"]["schema_validation"]["eligible_devices"] == 3
-    assert run.findings["execution"]["prompt_version"] == "hierarchical.v2"
+    assert run.findings["execution"]["prompt_version"] == HIERARCHICAL_PROMPT_VERSION
     assert run.findings["execution"]["primary_engine"] == "AdvancedInspectionEngine"
     assert run.findings["stages"]["annotation"]["device_boxes"] == 3
     assert run.findings["accuracy"] is None
@@ -242,7 +243,7 @@ def test_inspection_page_links_to_multi_device_preview_without_legacy_fallback()
     assert result.status_code == 200
     assert all(label in result.content for label in (b"F201", b"F202", b"F203"))
     assert b"AdaptiveInspectionEngine" in result.content and b"panelsight.perception.v2" in result.content
-    assert b"hierarchical.v2" in result.content
+    assert HIERARCHICAL_PROMPT_VERSION.encode() in result.content
     assert len(result.context["devices"]) == 3
 
 

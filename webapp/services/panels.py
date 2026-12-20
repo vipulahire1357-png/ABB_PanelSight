@@ -18,10 +18,11 @@ from django.utils import timezone
 
 from inspection_engine import load_settings
 from inspection_engine.redaction import redact
-from inspection_engine.schemas import PerceptionResult, ProcessingStatus
+from inspection_engine.schemas import ProcessingStatus
 from ..models import Inspection, InspectionDraft, PanelInspectionBatch
 from .comparison import compare_inspection_safely
-from .inspections import get_reference_binding, publish_inspection, run_inspection
+from .inspections import get_reference_binding, publish_inspection, run_hierarchical_inspection, run_inspection
+from .hierarchy import is_hierarchical, parse_perception, structural_errors, validate_reviewed
 from .perception import crop_png, decode_upload
 from .storage import draft_dir, draft_file, write_bytes
 
@@ -162,10 +163,14 @@ def _image_bytes(draft):
 
 def usable(draft):
     """Check evidence and perception without requiring a manual review."""
-    _binding(draft)
+    binding = _binding(draft)
     _image_bytes(draft)
-    original = PerceptionResult.model_validate(draft.original_perception)
-    reviewed = PerceptionResult.model_validate(draft.perception)
+    if is_hierarchical(binding.metadata.get("perception")) != is_hierarchical(draft.perception):
+        raise ValueError("Inspection perception does not match the reference schema.")
+    original = parse_perception(draft.original_perception)
+    reviewed = parse_perception(draft.perception)
+    if is_hierarchical(draft.perception):
+        validate_reviewed(draft.original_perception, draft.perception, draft.corrections)
     if original.status == ProcessingStatus.ERROR or reviewed.status == ProcessingStatus.ERROR:
         raise ValueError("Perception failed. Retry this device.")
     if (not original.image or not reviewed.image or original.inspection_id != reviewed.inspection_id or
@@ -173,6 +178,11 @@ def usable(draft):
             (original.image.original_width, original.image.original_height) !=
             (reviewed.image.original_width, reviewed.image.original_height)):
         raise ValueError("Perception is not bound to the prepared crop.")
+    if is_hierarchical(draft.perception):
+        errors = structural_errors(reviewed)
+        if errors:
+            raise ValueError(" ".join(errors) + " Retry this device.")
+        return reviewed
     device = reviewed.device
     w, h = reviewed.image.original_width, reviewed.image.original_height
     if (not device or not device.box_valid or not device.box_px or len(device.box_px) != 4 or
@@ -257,11 +267,12 @@ def process_device(draft_id):
     draft = InspectionDraft.objects.select_related("golden_reference", "project").get(pk=draft_id)
     refresh_state(draft.batch_id)
     try:
-        _binding(draft)
+        binding = _binding(draft)
         crop = _image_bytes(draft)
-        metadata, _ = run_inspection(crop, "inspection.png")
+        inspect = run_hierarchical_inspection if is_hierarchical(binding.metadata.get("perception")) else run_inspection
+        metadata, _ = inspect(crop, "inspection.png")
         metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
-        metadata = PerceptionResult.model_validate(metadata).model_dump(mode="json")
+        metadata = parse_perception(metadata).model_dump(mode="json")
         if metadata.get("device"):
             metadata["device"]["name"] = draft.golden_reference.registered_name
         draft.original_perception = metadata

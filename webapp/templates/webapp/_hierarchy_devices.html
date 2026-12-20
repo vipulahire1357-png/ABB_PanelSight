@@ -1,0 +1,10 @@
+{% for device in perception.devices %}{% include 'webapp/_hierarchy_device.html' %}{% empty %}<p>No eligible devices detected.</p>{% endfor %}
+{% for device in perception.partial_devices %}<p>Partial device · review visibility</p>{% include 'webapp/_hierarchy_device.html' %}{% endfor %}
+{% if perception.unassigned %}
+<section class="unassigned-list"><h3>Unassigned observations</h3>
+  <table class="observation-table"><thead><tr><th>Observation</th><th>OCR</th><th>Status</th><th>Box (px)</th></tr></thead><tbody>
+    {% for obs in perception.unassigned %}{% include 'webapp/_hierarchy_label.html' with kind='Unassigned' %}{% endfor %}
+  </tbody></table>
+  {% if mode == 'reference' %}<label class="check-label"><input type="checkbox" id="v2-unassigned-review"> Reviewed unassigned observations</label>{% endif %}
+</section>
+{% endif %}

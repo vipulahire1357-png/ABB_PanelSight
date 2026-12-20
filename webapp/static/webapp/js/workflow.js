@@ -320,6 +320,10 @@
       const rowReview = {};
       $$('.row-disposition').forEach(field => { if (field.value) rowReview[field.dataset.row] = true; });
       const payload = {confirmed: true, review_rows: rowReview};
+      if ($$('[data-v2-device-review]').length) {
+        payload.reviewed_devices = $$('[data-v2-device-review]:checked').map(field => field.value);
+        payload.reviewed_unassigned = $('#v2-unassigned-review')?.checked === true;
+      }
       if ($('#unassigned-confirm')?.checked) payload.review_rows.unassigned_confirmed = true;
       const data = await postJSON(button.dataset.url, payload);
       const admin = $('input[name="admin_name"]')?.value || '';

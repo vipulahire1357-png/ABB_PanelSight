@@ -266,10 +266,10 @@ def load_evidence(golden_reference: Any, inspection: Any, reference_image: Any, 
     ref, insp = ref_in.data, insp_in.data
     notes: list[tuple[str, str]] = []
 
-    if ref.get("metadata_schema_version") != REFERENCE_SCHEMA:
+    if ref.get("metadata_schema_version") not in (REFERENCE_SCHEMA, "panelsight.golden_reference.v2"):
         raise EvidenceError("UNSUPPORTED_SCHEMA", "Golden Reference metadata schema is unsupported.",
                             found=str(ref.get("metadata_schema_version"))[:64])
-    if insp.get("metadata_schema_version") != INSPECTION_SCHEMA:
+    if insp.get("metadata_schema_version") not in (INSPECTION_SCHEMA, "panelsight.inspection.v2"):
         raise EvidenceError("UNSUPPORTED_SCHEMA", "Inspection metadata schema is unsupported.",
                             found=str(insp.get("metadata_schema_version"))[:64])
 
@@ -323,6 +323,12 @@ def load_evidence(golden_reference: Any, inspection: Any, reference_image: Any, 
             notes.append(("EVIDENCE_NOT_VERIFIED", f"{role} image was supplied as an array; its hash was not verified."))
         elif image.sha256 != expected:
             raise EvidenceError("IMAGE_HASH_MISMATCH", f"{role} canonical image does not match its metadata hash.")
+
+    if (ref.get("metadata_schema_version") == "panelsight.golden_reference.v2" or
+            insp.get("metadata_schema_version") == "panelsight.inspection.v2" or
+            any(isinstance(x.get("perception"), dict) and x["perception"].get("schema_version") == "panelsight.perception.v2"
+                for x in (ref, insp))):
+        raise EvidenceError("UNSUPPORTED_SCHEMA", "Hierarchical perception comparison is unsupported. Review the complete device groups manually.")
 
     ref_p = parse_perception(ref.get("perception"), role="Golden Reference", error_code="INVALID_REFERENCE_METADATA")
     ref_o = parse_perception(ref.get("original_perception"), role="Golden Reference original",

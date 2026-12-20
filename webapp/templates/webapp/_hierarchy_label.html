@@ -1,0 +1,23 @@
+<tr>
+  <td>{{ kind }} <code>{{ obs.obs_id }}</code></td>
+  <td>
+    {% if mode == 'reference' and obs.box_valid %}
+      <input class="edit-label" data-obs="{{ obs.obs_id }}" data-field="text" value="{{ obs.text|default_if_none:'' }}" maxlength="200" aria-label="OCR {{ obs.obs_id }}">
+    {% elif mode == 'inspection' and obs.box_valid %}
+      <span class="read-label">{{ obs.text|default:'Unreadable' }}</span><input class="inspect-edit-label" data-obs="{{ obs.obs_id }}" value="{{ obs.text|default_if_none:'' }}" maxlength="200" hidden aria-label="OCR {{ obs.obs_id }}">
+    {% else %}{{ obs.text|default:'Missing or unavailable' }}{% endif %}
+  </td>
+  <td>
+    {% if mode == 'reference' and obs.box_valid %}
+    <select class="edit-status" data-obs="{{ obs.obs_id }}" aria-label="Status {{ obs.obs_id }}">
+      <option value="ok" {% if obs.status == 'ok' %}selected{% endif %}>ok</option>
+      <option value="unreadable" {% if obs.status == 'unreadable' %}selected{% endif %}>unreadable</option>
+      <option value="ambiguous" {% if obs.status == 'ambiguous' %}selected{% endif %}>ambiguous</option>
+      <option value="occluded" {% if obs.status == 'occluded' %}selected{% endif %}>occluded</option>
+      <option value="unavailable" {% if obs.status == 'unavailable' %}selected{% endif %}>unavailable</option>
+    </select>
+    {% else %}{{ obs.status }}{% endif %}
+    {% if obs.label_visibility %} · {{ obs.label_visibility }}{% endif %}
+  </td>
+  <td>{{ obs.box_px|default:'Unavailable' }}</td>
+</tr>

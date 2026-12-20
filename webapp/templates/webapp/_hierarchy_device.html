@@ -1,0 +1,12 @@
+<section class="inspection-device-info">
+  <h3>{{ device.obs_id }} · {{ device.device_type }}</h3>
+  <p>Body {{ device.device.box_px|default:'Unavailable' }} · visibility {{ device.visibility.status }} · estimate {{ device.visibility.estimated_fraction|default_if_none:'Unknown' }} · {{ device.boundary }}</p>
+  <div class="ferrule-table-wrap"><table class="observation-table"><thead><tr><th>Observation</th><th>OCR</th><th>Status</th><th>Box (px)</th></tr></thead><tbody>
+    {% include 'webapp/_hierarchy_label.html' with obs=device.device_id kind='Device ID' %}
+    {% for obs in device.upper %}{% include 'webapp/_hierarchy_label.html' with kind='Upper ferrule' %}{% endfor %}
+    {% for obs in device.lower %}{% include 'webapp/_hierarchy_label.html' with kind='Lower ferrule' %}{% endfor %}
+    {% for obs in device.unassigned %}{% include 'webapp/_hierarchy_label.html' with kind='Uncertain row' %}{% endfor %}
+  </tbody></table></div>
+  <p>Upper row {{ device.rows.upper }} · lower row {{ device.rows.lower }}</p>
+  {% if mode == 'reference' %}<label class="check-label"><input type="checkbox" data-v2-device-review value="{{ device.obs_id }}"> Reviewed {{ device.obs_id }} and its rows</label>{% endif %}
+</section>

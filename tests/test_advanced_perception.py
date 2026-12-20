@@ -98,7 +98,7 @@ def test_advanced_http_payload_uses_versioned_hierarchical_prompt(strict):
     content = body["messages"][1]["content"]
     assert content[0]["text"] == hierarchical_prompt("fuse", .83) != EXTRACT_PROMPT
     assert "Device visibility threshold: 83%" in content[0]["text"] and content[1]["type"] == "file"
-    assert result.perception.provider.prompt_version == HIERARCHICAL_PROMPT_VERSION == "hierarchical.v2"
+    assert result.perception.provider.prompt_version == HIERARCHICAL_PROMPT_VERSION == "hierarchical.v3"
     if strict:
         schema = body["response_format"]["json_schema"]["schema"]
         assert schema == hierarchical_json_schema() and schema["required"] == ["devices", "unassigned", "issues"]

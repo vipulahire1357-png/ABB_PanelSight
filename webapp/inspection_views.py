@@ -20,7 +20,8 @@ from .models import InspectionDraft
 from .services.corrections import apply_inspection_label_edits, persist_inspection_corrections
 from .services.comparison import compare_inspection_safely
 from .services.inspections import (ReferenceUnavailable, eligible_references, get_reference_binding,
-                                   publish_inspection, run_inspection)
+                                   publish_inspection, run_hierarchical_inspection, run_inspection)
+from .services.hierarchy import is_hierarchical
 from .services.perception import crop_png, decode_upload, regenerate_overlay
 from .services.storage import draft_dir, draft_file, draft_path, write_bytes
 
@@ -151,7 +152,8 @@ def generate_inspection(request):
         draft.source_image_path = source_path.relative_to(settings.MEDIA_ROOT).as_posix()
         draft.crop_image_path = crop_path.relative_to(settings.MEDIA_ROOT).as_posix()
         draft.save(update_fields=["source_image_path", "crop_image_path", "updated_at"])
-        metadata, annotated = run_inspection(crop_bytes, f"inspection{extension}")
+        inspect = run_hierarchical_inspection if is_hierarchical(binding.metadata.get("perception")) else run_inspection
+        metadata, annotated = inspect(crop_bytes, f"inspection{extension}")
         metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
         if metadata.get("device"):
             metadata["device"]["name"] = binding.reference.registered_name
@@ -239,7 +241,11 @@ def reanalyse_inspection(request, draft_id):
             draft.revision = revision + 1
             draft.save(update_fields=["state", "revision", "processing_history", "updated_at"])
         crop_bytes = draft_path(draft.crop_image_path).read_bytes()
-        metadata, annotated = run_inspection(crop_bytes, "inspection.png")
+        binding = get_reference_binding(draft.project_id, draft.golden_reference_id)
+        if binding.metadata_sha256 != draft.reference_metadata_sha256 or binding.image_sha256 != draft.reference_image_sha256:
+            raise ValueError("The selected Golden Reference changed.")
+        inspect = run_hierarchical_inspection if is_hierarchical(binding.metadata.get("perception")) else run_inspection
+        metadata, annotated = inspect(crop_bytes, "inspection.png")
         metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
         if metadata.get("device"):
             metadata["device"]["name"] = draft.golden_reference.registered_name

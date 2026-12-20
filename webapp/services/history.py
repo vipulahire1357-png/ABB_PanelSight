@@ -14,6 +14,7 @@ from comparison_engine.input_validation import MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS
 from .storage import reference_path, safe_folder_name
 from ..models import ComparisonResult, Inspection
 from ..observability import measured
+from .hierarchy import is_hierarchical
 
 IMAGE_ROLES = ("source", "canonical", "annotated")
 FOLDERS = ("images", "metadata", "comparisons")
@@ -154,9 +155,11 @@ def _metadata_identity(spec, data):
         valid = (data.get("project", {}).get("id") == str(ref.project_id) and
                  data.get("device_class", {}).get("name") == ref.device_class)
         if spec.kind == "reference":
-            valid = valid and data.get("metadata_schema_version") == "panelsight.golden_reference.v1" and data.get("golden_reference_id") == str(ref.id) and data.get("original_perception") == record.original_metadata
+            version = "panelsight.golden_reference.v2" if is_hierarchical(data.get("perception")) else "panelsight.golden_reference.v1"
+            valid = valid and data.get("metadata_schema_version") == version and data.get("golden_reference_id") == str(ref.id) and data.get("original_perception") == record.original_metadata
         else:
-            valid = (valid and data.get("metadata_schema_version") == "panelsight.inspection.v1" and
+            version = "panelsight.inspection.v2" if is_hierarchical(data.get("perception")) else "panelsight.inspection.v1"
+            valid = (valid and data.get("metadata_schema_version") == version and
                      data.get("inspection_id") == str(record.id) and data.get("panel_id") == record.panel_id and
                      data.get("attempt") == record.attempt_number and data.get("golden_reference", {}).get("id") == str(ref.id) and
                      data.get("golden_reference", {}).get("metadata_sha256") == record.reference_metadata_sha256 and

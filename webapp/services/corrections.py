@@ -6,11 +6,16 @@ from inspection_engine.redaction import redact
 from inspection_engine.schemas import PerceptionResult
 from .perception import regenerate_overlay
 from .storage import draft_path, write_bytes
+from .hierarchy import edit_hierarchy, is_hierarchical
 
 def apply_inspection_label_edits(draft, edits: dict, expected_revision: int, associate: str):
     """Apply text-only corrections to stored metadata and regenerate its overlay locally."""
     if expected_revision != draft.revision:
         raise ValueError("This inspection draft changed. Reload it before editing.")
+    if is_hierarchical(draft.perception):
+        metadata, corrections = edit_hierarchy(draft.perception, edits, corrections=draft.corrections,
+            actor=associate, revision=expected_revision, text_only=True, timestamp=timezone.now().isoformat())
+        return metadata, corrections, regenerate_overlay(draft_path(draft.crop_image_path), metadata)
     result = PerceptionResult.model_validate(draft.perception)
     allowed = {}
     if result.device_id is not None:

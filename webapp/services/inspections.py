@@ -11,10 +11,11 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone as django_timezone
 from inspection_engine import load_settings
-from inspection_engine.schemas import PerceptionResult, ProcessingStatus
+from inspection_engine.schemas import ProcessingStatus
 from ..models import GoldenReference, Inspection, InspectionDraft, InspectionSequence, Project
 from inspection_engine.redaction import redact
-from .perception import inspect_bytes
+from .perception import inspect_bytes, inspect_hierarchical_bytes
+from .hierarchy import is_hierarchical, parse_perception, structural_errors, validate_reviewed
 from .storage import draft_path, reference_file, reference_path, safe_folder_name, write_bytes
 from ..observability import measured
 
@@ -55,7 +56,9 @@ def validate_reference(reference: GoldenReference, project: Project | None = Non
         metadata = json.loads(metadata_bytes.decode("utf-8"))
         if metadata != reference.metadata:
             raise ReferenceUnavailable("Golden Reference metadata and stored record do not match.")
-        if metadata.get("metadata_schema_version") != "panelsight.golden_reference.v1":
+        expected_schema = ("panelsight.golden_reference.v2" if is_hierarchical(metadata.get("perception"))
+                           else "panelsight.golden_reference.v1")
+        if metadata.get("metadata_schema_version") != expected_schema:
             raise ReferenceUnavailable("Golden Reference metadata version is unsupported.")
         if metadata.get("golden_reference_id") != str(reference.id):
             raise ReferenceUnavailable("Golden Reference identity is inconsistent.")
@@ -73,8 +76,12 @@ def validate_reference(reference: GoldenReference, project: Project | None = Non
             raise ReferenceUnavailable("Golden Reference source or annotation integrity check failed.")
         if metadata.get("original_perception") != reference.original_metadata:
             raise ReferenceUnavailable("Golden Reference original perception is inconsistent.")
-        perception = PerceptionResult.model_validate(metadata["perception"])
-        original = PerceptionResult.model_validate(metadata["original_perception"])
+        perception = parse_perception(metadata["perception"])
+        original = parse_perception(metadata["original_perception"])
+        if is_hierarchical(metadata["perception"]):
+            validate_reviewed(metadata["original_perception"], metadata["perception"], metadata.get("corrections", []))
+            if structural_errors(perception):
+                raise ReferenceUnavailable("Golden Reference contains invalid device evidence.")
         if (not perception.image or not original.image or perception.image.sha256 != image_sha256 or
                 original.image.sha256 != image_sha256 or perception.inspection_id != original.inspection_id or
                 (perception.image.original_width, perception.image.original_height) !=
@@ -114,6 +121,9 @@ def run_inspection(crop_bytes: bytes, filename: str):
     """Call the same perception service used by Golden Reference generation."""
     return inspect_bytes(crop_bytes, filename)
 
+def run_hierarchical_inspection(crop_bytes: bytes, filename: str):
+    return inspect_hierarchical_bytes(crop_bytes, filename)
+
 def allocate_attempt(reference: GoldenReference, panel_id: str) -> int:
     """Reserve a monotonically increasing attempt number in a short SQLite transaction."""
     with transaction.atomic():
@@ -145,8 +155,15 @@ def publish_inspection(draft: InspectionDraft, *, confirmed: bool = False, expec
     if (binding.metadata_sha256 != draft.reference_metadata_sha256 or
             binding.image_sha256 != draft.reference_image_sha256 or binding.version != draft.reference_version):
         raise ValueError("The selected Golden Reference changed after inspection generation.")
-    original = PerceptionResult.model_validate(draft.original_perception)
-    reviewed = PerceptionResult.model_validate(draft.perception)
+    hierarchical = is_hierarchical(binding.metadata.get("perception"))
+    if hierarchical != is_hierarchical(draft.perception) or hierarchical != is_hierarchical(draft.original_perception):
+        raise ValueError("Inspection perception schema does not match the selected reference.")
+    original = parse_perception(draft.original_perception)
+    reviewed = parse_perception(draft.perception)
+    if hierarchical:
+        validate_reviewed(draft.original_perception, draft.perception, draft.corrections)
+        if structural_errors(reviewed):
+            raise ValueError("Inspection contains invalid device evidence. Reanalyse before submission.")
     if reviewed.status == ProcessingStatus.ERROR or original.status == ProcessingStatus.ERROR:
         raise ValueError("A failed perception result must be reanalysed before submission.")
     if (reviewed.inspection_id != original.inspection_id or reviewed.image is None or original.image is None or
@@ -186,7 +203,7 @@ def publish_inspection(draft: InspectionDraft, *, confirmed: bool = False, expec
         image_name, source_name = f"{base}.png", f"{base}_source{source_ext}"
         annotated_name, metadata_name = f"{base}_annotated.jpg", f"{base}.json"
         metadata = {
-            "metadata_schema_version": "panelsight.inspection.v1", "inspection_id": str(inspection_id),
+            "metadata_schema_version": "panelsight.inspection.v2" if hierarchical else "panelsight.inspection.v1", "inspection_id": str(inspection_id),
             "project": {"id": str(project.id), "name": project.name}, "panel_id": draft.panel_id,
             "device_class": {"name": draft.golden_reference.device_class},
             "golden_reference": {"id": str(draft.golden_reference_id), "version": binding.version,
@@ -233,8 +250,8 @@ def publish_inspection(draft: InspectionDraft, *, confirmed: bool = False, expec
                 id=inspection_id, source_draft=current, golden_reference=draft.golden_reference, submitted_by=current.created_by,
                 panel_batch=panel_batch,
                 panel_id=draft.panel_id, associate_name=draft.associate_name, attempt_number=attempt,
-                device_name=reviewed.device.name if reviewed.device else "",
-                device_id=reviewed.device_id.text if reviewed.device_id and reviewed.device_id.text else "",
+                device_name=(draft.golden_reference.registered_name if hierarchical else reviewed.device.name if reviewed.device else ""),
+                device_id="" if hierarchical else reviewed.device_id.text if reviewed.device_id and reviewed.device_id.text else "",
                 source_image_path=rel(source_image_path), image_path=rel(image_path),
                 annotated_image_path=rel(annotated_path), metadata_path=rel(metadata_path),
                 original_perception=draft.original_perception, perception=reviewed.model_dump(mode="json"),

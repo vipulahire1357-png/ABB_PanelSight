@@ -16,6 +16,7 @@ from .services.comparison import ComparisonPersistenceError, compare_inspection
 from .services.review import (PENDING, PanelReviewFilters, inspection_scope, load_report,
                               result_listing, review_images, _current_headers)
 from .services.review_presentation import readable, report_presentation, tone
+from .services.hierarchy import is_hierarchical, validate_reviewed
 from .history_views import comparison_export_state, folder_url, navigation_params
 
 PAGE_SIZE = 25
@@ -158,6 +159,17 @@ def inspection_review(request, inspection_id):
     history = request.GET.get("history") == "1"
     record, report, problem, current = _selected_report(inspection, request.GET.get("revision"), verify_file=not history)
     images, image_problems = review_images(inspection, report)
+    reference_perception = inspection.golden_reference.metadata.get("perception")
+    hierarchical = is_hierarchical(reference_perception) or is_hierarchical(inspection.perception)
+    hierarchical_evidence = None
+    if hierarchical and "reference" in images and "inspection" in images:
+        try:
+            ref = inspection.golden_reference
+            validate_reviewed(ref.original_metadata, reference_perception, ref.metadata.get("corrections", []))
+            validate_reviewed(inspection.original_perception, inspection.perception, inspection.corrections)
+            hierarchical_evidence = {"reference": reference_perception, "inspection": inspection.perception}
+        except (ValueError, TypeError, KeyError):
+            pass
     query = _back_query(request, inspection)
     presentation = report_presentation(report)
     image_urls = {}
@@ -198,6 +210,7 @@ def inspection_review(request, inspection_id):
         "active_page": "history" if history else "results", "inspection": inspection, "record": record, "report": report,
         "report_problem": problem, "current": current, "images": images, "image_problems": image_problems,
         "image_urls": image_urls, "viewers": viewers, "presentation": presentation, "status": display_status,
+        "hierarchical": hierarchical, "hierarchical_evidence": hierarchical_evidence,
         "status_label": readable(display_status), "status_tone": tone(display_status),
         "back_query": query, "attempt_links": attempt_links, "more_attempts": more_attempts, "revisions": revisions,
         "retry_allowed": can_review and not history and retry and not _active_claim(inspection), "claim_active": _active_claim(inspection),
