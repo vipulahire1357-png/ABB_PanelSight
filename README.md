@@ -26,6 +26,19 @@ $env:PANELSIGHT_LIVE_TESTS = "0"
 Use a new output path for each CLI run. Thresholds are provisional and require validation
 against representative, independently verified crops.
 
+## Advanced inspection Phase 3 — adaptive verification
+
+The opt-in `adaptive_verification` package runs targeted, budgeted verification
+after the existing primary perception and spatial analysis. It preserves their
+evidence and writes a separate verification record. See the
+[Phase 3 guide](Docs/ADVANCED_INSPECTION_PHASE_03.md) and
+[integration report](ADVANCED_INSPECTION_PHASE_03_INTEGRATION_REPORT.md).
+
+```powershell
+.\.venv\Scripts\python.exe -m adaptive_verification --help
+.\.venv\Scripts\python.exe -m pytest -q tests/test_adaptive_verification.py
+```
+
 Principle: **AI for perception. Programming for deterministic processing. Humans for ambiguity resolution.**
 
 The same engine will be imported by Phase 2 (Inspection Setup, Golden Reference generation)

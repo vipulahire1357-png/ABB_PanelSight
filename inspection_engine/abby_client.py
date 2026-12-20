@@ -306,10 +306,13 @@ class AbbyClient:
         max_tokens: int | None = None,
         json_schema: dict[str, Any] | None = None,
         deadline: float | None = None,
+        max_attempts: int | None = None,
     ) -> AbbyResponse:
         """Send one chat completion with bounded retries. `deadline` is a time.monotonic() value."""
         if self._http is None:
             raise RuntimeError("AbbyClient is not open; use 'async with AbbyClient(...)'.")
+        if max_attempts is not None and (type(max_attempts) is not int or max_attempts < 1):
+            raise ValueError("max_attempts must be a positive integer")
         s = self._settings
         json_mode = self.json_mode_active
         attempts = retries = 0
@@ -357,6 +360,8 @@ class AbbyClient:
             except AbbyError as err:
                 exc = err
 
+            if max_attempts is not None and attempts >= max_attempts:
+                raise self._finalize(exc, attempts, retries, started)
             if isinstance(exc, AbbyJsonModeUnsupportedError) and json_mode and s.json_mode_fallback:
                 log.warning("ABBY rejected response_format=json_object; retrying with prompt-only JSON.")
                 self._json_mode_rejected = True
