@@ -1,0 +1,194 @@
+{
+  "schema_version": "panelsight.terminal_slots.v1",
+  "algorithm_version": "panelsight.terminal_slots.algorithm.1.0.0",
+  "config_sha256": "e8b75d7598d8b0d61f6128e0ffa763118a6ee7c941968828c8bb738764472d16",
+  "reference": {
+    "reference_id": "synthetic-golden-reference",
+    "reference_version": "1",
+    "perception_sha256": "e0bbbb6c74cf7531c111709acf4550cbf8963f7df20da98030cad46f96005418",
+    "spatial_sha256": "328bc9e5faefd7ff3fb7f88ad66c46233fcd84a2587f2d037f41c3dfdc63d871",
+    "image_sha256": "4e29f9c957195420787f1dcb0dcd22d9e37ac1834fb4962f370c9d94155a232e",
+    "image_name": "synthetic_device.png"
+  },
+  "source": {
+    "schema_version": "panelsight.perception.v2",
+    "inspection_id": "synthetic-example",
+    "timestamp": "2026-01-01T00:00:00.000+00:00",
+    "image_name": "synthetic_device.png",
+    "image_sha256": "4e29f9c957195420787f1dcb0dcd22d9e37ac1834fb4962f370c9d94155a232e",
+    "image_width": 900,
+    "image_height": 600,
+    "perception_sha256": "e0bbbb6c74cf7531c111709acf4550cbf8963f7df20da98030cad46f96005418"
+  },
+  "devices": [
+    {
+      "reference_device_key": "REF-D01",
+      "reference_device_obs_id": "D01",
+      "device_type": "terminal_block",
+      "topology_profile": "terminal_block_group",
+      "device_label_text": "X1",
+      "device_label_status": "ok",
+      "box_px": [
+        90,
+        180,
+        270,
+        420
+      ],
+      "frame_angle_deg": 0.0,
+      "upper": {
+        "row": "upper",
+        "row_visibility": "present",
+        "slot_source": "observed_ferrules",
+        "slots": [
+          {
+            "slot_id": "REF-D01-U01",
+            "reference_device_key": "REF-D01",
+            "reference_device_obs_id": "D01",
+            "row": "upper",
+            "position_index": 1,
+            "u_center": 0.5,
+            "u_min": 0.25,
+            "u_max": 0.75,
+            "tolerance_u_min": 0.125,
+            "tolerance_u_max": 0.875,
+            "v_min": -1.0,
+            "v_max": 0.4,
+            "connection_region_px": [
+              135.0,
+              -60.0,
+              225.0,
+              276.0
+            ],
+            "expected_ferrule_obs_ids": [
+              "D01-U01"
+            ],
+            "observed_ferrule_count": 1,
+            "expected_ferrule_count": null,
+            "capacity": null,
+            "visibility": "visible",
+            "evidence_source": "observed_ferrules",
+            "verification_status": "provisional",
+            "physical_terminal": false,
+            "uncertainty": [],
+            "needs_review": false
+          }
+        ],
+        "spacing": {
+          "pitches_u": [],
+          "mean_pitch_u": null,
+          "coefficient_of_variation": null,
+          "uniform": null
+        },
+        "uncertain_ferrule_obs_ids": [],
+        "definition_provenance": null
+      },
+      "lower": {
+        "row": "lower",
+        "row_visibility": "present",
+        "slot_source": "observed_ferrules",
+        "slots": [
+          {
+            "slot_id": "REF-D01-L01",
+            "reference_device_key": "REF-D01",
+            "reference_device_obs_id": "D01",
+            "row": "lower",
+            "position_index": 1,
+            "u_center": 0.5,
+            "u_min": 0.25,
+            "u_max": 0.75,
+            "tolerance_u_min": 0.125,
+            "tolerance_u_max": 0.875,
+            "v_min": 0.6,
+            "v_max": 2.0,
+            "connection_region_px": [
+              135.0,
+              324.0,
+              225.0,
+              660.0
+            ],
+            "expected_ferrule_obs_ids": [
+              "D01-L01"
+            ],
+            "observed_ferrule_count": 1,
+            "expected_ferrule_count": null,
+            "capacity": null,
+            "visibility": "visible",
+            "evidence_source": "observed_ferrules",
+            "verification_status": "provisional",
+            "physical_terminal": false,
+            "uncertainty": [],
+            "needs_review": false
+          }
+        ],
+        "spacing": {
+          "pitches_u": [],
+          "mean_pitch_u": null,
+          "coefficient_of_variation": null,
+          "uniform": null
+        },
+        "uncertain_ferrule_obs_ids": [],
+        "definition_provenance": null
+      }
+    }
+  ],
+  "excluded_devices": [],
+  "quality": {
+    "status": "provisional",
+    "issues": [
+      {
+        "code": "MISSING_GEOMETRY",
+        "severity": "provisional",
+        "message": "No verified terminal geometry or administrator definition",
+        "reference_device_key": "REF-D01",
+        "row": "upper",
+        "slot_ids": [],
+        "obs_ids": []
+      },
+      {
+        "code": "UNVERIFIED_SLOT_POSITIONS",
+        "severity": "provisional",
+        "message": "Slots are derived from observed ferrule labels",
+        "reference_device_key": "REF-D01",
+        "row": "upper",
+        "slot_ids": [
+          "REF-D01-U01"
+        ],
+        "obs_ids": []
+      },
+      {
+        "code": "MISSING_GEOMETRY",
+        "severity": "provisional",
+        "message": "No verified terminal geometry or administrator definition",
+        "reference_device_key": "REF-D01",
+        "row": "lower",
+        "slot_ids": [],
+        "obs_ids": []
+      },
+      {
+        "code": "UNVERIFIED_SLOT_POSITIONS",
+        "severity": "provisional",
+        "message": "Slots are derived from observed ferrule labels",
+        "reference_device_key": "REF-D01",
+        "row": "lower",
+        "slot_ids": [
+          "REF-D01-L01"
+        ],
+        "obs_ids": []
+      }
+    ],
+    "auto_approved": false,
+    "counts": {
+      "devices": 1,
+      "excluded_devices": 0,
+      "slots": 2,
+      "provisional": 2
+    }
+  },
+  "observation_ids": [
+    "D01",
+    "D01-ID",
+    "D01-L01",
+    "D01-U01"
+  ],
+  "model_sha256": "59abe423faffb665e028f70227120cb7320c2c35dcc9475afc6ee1d36889d839"
+}

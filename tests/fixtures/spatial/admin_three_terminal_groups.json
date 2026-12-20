@@ -1,0 +1,40 @@
+[
+  {
+    "reference_device_obs_id": "D03",
+    "row": "upper",
+    "confirmed_by": "admin",
+    "confirmed_at": "2026-01-01",
+    "terminals": [
+      {
+        "start": 0.0,
+        "end": 0.166667,
+        "capacity": 2
+      },
+      {
+        "start": 0.166667,
+        "end": 0.333333,
+        "capacity": 2
+      },
+      {
+        "start": 0.333333,
+        "end": 0.5,
+        "capacity": 2
+      },
+      {
+        "start": 0.5,
+        "end": 0.666667,
+        "capacity": 2
+      },
+      {
+        "start": 0.666667,
+        "end": 0.833333,
+        "capacity": 2
+      },
+      {
+        "start": 0.833333,
+        "end": 1.0,
+        "capacity": 2
+      }
+    ]
+  }
+]

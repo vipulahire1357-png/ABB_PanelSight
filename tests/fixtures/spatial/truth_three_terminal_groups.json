@@ -1,0 +1,275 @@
+{
+  "image": "three_terminal_groups.png",
+  "verified": true,
+  "devices": [
+    {
+      "key": "X1",
+      "box": [
+        100,
+        300,
+        200,
+        600
+      ]
+    },
+    {
+      "key": "X2",
+      "box": [
+        200,
+        300,
+        300,
+        600
+      ]
+    },
+    {
+      "key": "X9",
+      "box": [
+        300,
+        300,
+        600,
+        600
+      ]
+    }
+  ],
+  "ferrules": [
+    {
+      "box": [
+        108,
+        230,
+        142,
+        290
+      ],
+      "parent": "X1",
+      "row": "upper",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D01-U01"
+    },
+    {
+      "box": [
+        158,
+        230,
+        192,
+        290
+      ],
+      "parent": "X1",
+      "row": "upper",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D01-U02"
+    },
+    {
+      "box": [
+        108,
+        610,
+        142,
+        670
+      ],
+      "parent": "X1",
+      "row": "lower",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D01-L01"
+    },
+    {
+      "box": [
+        158,
+        610,
+        192,
+        670
+      ],
+      "parent": "X1",
+      "row": "lower",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D01-L02"
+    },
+    {
+      "box": [
+        208,
+        230,
+        242,
+        290
+      ],
+      "parent": "X2",
+      "row": "upper",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D02-U01"
+    },
+    {
+      "box": [
+        258,
+        230,
+        292,
+        290
+      ],
+      "parent": "X2",
+      "row": "upper",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D02-U02"
+    },
+    {
+      "box": [
+        208,
+        610,
+        242,
+        670
+      ],
+      "parent": "X2",
+      "row": "lower",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D02-L01"
+    },
+    {
+      "box": [
+        258,
+        610,
+        292,
+        670
+      ],
+      "parent": "X2",
+      "row": "lower",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D02-L02"
+    },
+    {
+      "box": [
+        308,
+        230,
+        342,
+        290
+      ],
+      "parent": "X9",
+      "row": "upper",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D03-U01"
+    },
+    {
+      "box": [
+        358,
+        230,
+        392,
+        290
+      ],
+      "parent": "X9",
+      "row": "upper",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D03-U02"
+    },
+    {
+      "box": [
+        408,
+        230,
+        442,
+        290
+      ],
+      "parent": "X9",
+      "row": "upper",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D03-U03"
+    },
+    {
+      "box": [
+        458,
+        230,
+        492,
+        290
+      ],
+      "parent": "X9",
+      "row": "upper",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D03-U04"
+    },
+    {
+      "box": [
+        508,
+        230,
+        542,
+        290
+      ],
+      "parent": "X9",
+      "row": "upper",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D03-U05"
+    },
+    {
+      "box": [
+        558,
+        230,
+        592,
+        290
+      ],
+      "parent": "X9",
+      "row": "upper",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D03-U06"
+    },
+    {
+      "box": [
+        308,
+        610,
+        342,
+        670
+      ],
+      "parent": "X9",
+      "row": "lower",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D03-L01"
+    },
+    {
+      "box": [
+        358,
+        610,
+        392,
+        670
+      ],
+      "parent": "X9",
+      "row": "lower",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D03-L02"
+    },
+    {
+      "box": [
+        408,
+        610,
+        442,
+        670
+      ],
+      "parent": "X9",
+      "row": "lower",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D03-L03"
+    },
+    {
+      "box": [
+        458,
+        610,
+        492,
+        670
+      ],
+      "parent": "X9",
+      "row": "lower",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D03-L04"
+    },
+    {
+      "box": [
+        508,
+        610,
+        542,
+        670
+      ],
+      "parent": "X9",
+      "row": "lower",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D03-L05"
+    },
+    {
+      "box": [
+        558,
+        610,
+        592,
+        670
+      ],
+      "parent": "X9",
+      "row": "lower",
+      "physically_ambiguous": false,
+      "slot_id": "REF-D03-L06"
+    }
+  ]
+}

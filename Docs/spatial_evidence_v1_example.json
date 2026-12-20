@@ -1,0 +1,373 @@
+{
+  "schema_version": "panelsight.spatial.v1",
+  "algorithm_version": "panelsight.spatial.algorithm.1.0.0",
+  "config_version": "panelsight.spatial.config.1",
+  "config_sha256": "e8b75d7598d8b0d61f6128e0ffa763118a6ee7c941968828c8bb738764472d16",
+  "spatial_sha256": "328bc9e5faefd7ff3fb7f88ad66c46233fcd84a2587f2d037f41c3dfdc63d871",
+  "record_sha256": "0b4b97fffb6d54c0e57f5a5af00a36c74ce977a7f077385954debeb9674ecd7a",
+  "source": {
+    "schema_version": "panelsight.perception.v2",
+    "inspection_id": "synthetic-example",
+    "timestamp": "2026-01-01T00:00:00.000+00:00",
+    "image_name": "synthetic_device.png",
+    "image_sha256": "4e29f9c957195420787f1dcb0dcd22d9e37ac1834fb4962f370c9d94155a232e",
+    "image_width": 900,
+    "image_height": 600,
+    "perception_sha256": "e0bbbb6c74cf7531c111709acf4550cbf8963f7df20da98030cad46f96005418"
+  },
+  "frames": [
+    {
+      "device_obs_id": "D01",
+      "location": "devices",
+      "device_type": "terminal_block",
+      "box_px": [
+        90,
+        180,
+        270,
+        420
+      ],
+      "eligibility": "eligible",
+      "eligibility_reasons": [],
+      "reliability": "reliable",
+      "uncertainty": 0.0,
+      "uncertainty_reasons": [],
+      "transform": {
+        "method": "axis_aligned_bbox",
+        "angle_deg": 0.0,
+        "angle_source": "none",
+        "limitations": [
+          "Axis-aligned device box; in-plane rotation and perspective are not modelled.",
+          "Ferrule label centres are used; they are not necessarily wire connection points."
+        ]
+      },
+      "regions": {
+        "body": {
+          "box_px": [
+            90.0,
+            180.0,
+            270.0,
+            420.0
+          ],
+          "box_rel": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ]
+        },
+        "label": {
+          "box_px": [
+            126.0,
+            258.0,
+            234.0,
+            312.0
+          ],
+          "box_rel": [
+            0.2,
+            0.325,
+            0.8,
+            0.55
+          ]
+        },
+        "upper": {
+          "box_px": [
+            0.0,
+            0.0,
+            360.0,
+            324.0
+          ],
+          "box_rel": [
+            -0.5,
+            -1.0,
+            1.5,
+            0.6
+          ]
+        },
+        "lower": {
+          "box_px": [
+            0.0,
+            276.0,
+            360.0,
+            600.0
+          ],
+          "box_rel": [
+            -0.5,
+            0.4,
+            1.5,
+            2.0
+          ]
+        },
+        "upper_row_limit_v": 0.4,
+        "lower_row_limit_v": 0.6
+      },
+      "neighbours": []
+    }
+  ],
+  "boundary_zones": [],
+  "associations": [
+    {
+      "obs_id": "D01-U01",
+      "location": "device.upper",
+      "source_path": "devices[0].upper[0]",
+      "ocr_text": "-X1-1",
+      "ocr_used_for_association": false,
+      "phase1_association": "provider_observed",
+      "original_parent_device_id": "D01",
+      "provider_parent_device_id": "D01",
+      "provider_row": "upper",
+      "ferrule_box_px": [
+        135,
+        60,
+        225,
+        120
+      ],
+      "candidates": [
+        {
+          "device_obs_id": "D01",
+          "row": "upper",
+          "device_eligibility": "eligible",
+          "passed_gates": true,
+          "rejection_reasons": [],
+          "rank": 1,
+          "provider_parent_match": true,
+          "provider_row_match": true,
+          "features": {
+            "u": 0.5,
+            "v": -0.375,
+            "box_rel": [
+              0.25,
+              -0.5,
+              0.75,
+              -0.25
+            ],
+            "horizontal_overlap": 1.0,
+            "horizontal_displacement": 0.0,
+            "signed_displacement_u": 0.0,
+            "distance_upper_boundary": -0.375,
+            "distance_lower_boundary": -1.375,
+            "row_side": "upper"
+          },
+          "components": {
+            "horizontal": 0.0,
+            "boundary": 0.1875,
+            "row": 0.0,
+            "overlap": 0.0,
+            "uncertainty": 0.0
+          },
+          "cost": 0.1875
+        },
+        {
+          "device_obs_id": "D01",
+          "row": "lower",
+          "device_eligibility": "eligible",
+          "passed_gates": false,
+          "rejection_reasons": [
+            "ROW_SIDE_GATE"
+          ],
+          "rank": null,
+          "provider_parent_match": true,
+          "provider_row_match": false,
+          "features": {
+            "u": 0.5,
+            "v": -0.375,
+            "box_rel": [
+              0.25,
+              -0.5,
+              0.75,
+              -0.25
+            ],
+            "horizontal_overlap": 1.0,
+            "horizontal_displacement": 0.0,
+            "signed_displacement_u": 0.0,
+            "distance_upper_boundary": -0.375,
+            "distance_lower_boundary": -1.375,
+            "row_side": "upper"
+          },
+          "components": null,
+          "cost": null
+        }
+      ],
+      "candidate_parent_device_ids": [
+        "D01"
+      ],
+      "candidate_rows": [
+        "upper"
+      ],
+      "best_device_obs_id": "D01",
+      "best_row": "upper",
+      "selected_parent_device_id": "D01",
+      "selected_row": "upper",
+      "status": "provider_supported",
+      "cost": 0.1875,
+      "components": {
+        "horizontal": 0.0,
+        "boundary": 0.1875,
+        "row": 0.0,
+        "overlap": 0.0,
+        "uncertainty": 0.0
+      },
+      "device_margin": null,
+      "row_margin": null,
+      "relative": {
+        "u": 0.5,
+        "v": -0.375,
+        "box_rel": [
+          0.25,
+          -0.5,
+          0.75,
+          -0.25
+        ],
+        "horizontal_overlap": 1.0,
+        "horizontal_displacement": 0.0,
+        "signed_displacement_u": 0.0,
+        "distance_upper_boundary": -0.375,
+        "distance_lower_boundary": -1.375,
+        "row_side": "upper"
+      },
+      "reasons": [],
+      "needs_review": false,
+      "evidence_basis": "label_box_geometry",
+      "connectivity_proven": false
+    },
+    {
+      "obs_id": "D01-L01",
+      "location": "device.lower",
+      "source_path": "devices[0].lower[0]",
+      "ocr_text": "-X1-2",
+      "ocr_used_for_association": false,
+      "phase1_association": "provider_observed",
+      "original_parent_device_id": "D01",
+      "provider_parent_device_id": "D01",
+      "provider_row": "lower",
+      "ferrule_box_px": [
+        135,
+        480,
+        225,
+        540
+      ],
+      "candidates": [
+        {
+          "device_obs_id": "D01",
+          "row": "lower",
+          "device_eligibility": "eligible",
+          "passed_gates": true,
+          "rejection_reasons": [],
+          "rank": 1,
+          "provider_parent_match": true,
+          "provider_row_match": true,
+          "features": {
+            "u": 0.5,
+            "v": 1.375,
+            "box_rel": [
+              0.25,
+              1.25,
+              0.75,
+              1.5
+            ],
+            "horizontal_overlap": 1.0,
+            "horizontal_displacement": 0.0,
+            "signed_displacement_u": 0.0,
+            "distance_upper_boundary": 1.375,
+            "distance_lower_boundary": 0.375,
+            "row_side": "lower"
+          },
+          "components": {
+            "horizontal": 0.0,
+            "boundary": 0.1875,
+            "row": 0.0,
+            "overlap": 0.0,
+            "uncertainty": 0.0
+          },
+          "cost": 0.1875
+        },
+        {
+          "device_obs_id": "D01",
+          "row": "upper",
+          "device_eligibility": "eligible",
+          "passed_gates": false,
+          "rejection_reasons": [
+            "ROW_SIDE_GATE"
+          ],
+          "rank": null,
+          "provider_parent_match": true,
+          "provider_row_match": false,
+          "features": {
+            "u": 0.5,
+            "v": 1.375,
+            "box_rel": [
+              0.25,
+              1.25,
+              0.75,
+              1.5
+            ],
+            "horizontal_overlap": 1.0,
+            "horizontal_displacement": 0.0,
+            "signed_displacement_u": 0.0,
+            "distance_upper_boundary": 1.375,
+            "distance_lower_boundary": 0.375,
+            "row_side": "lower"
+          },
+          "components": null,
+          "cost": null
+        }
+      ],
+      "candidate_parent_device_ids": [
+        "D01"
+      ],
+      "candidate_rows": [
+        "lower"
+      ],
+      "best_device_obs_id": "D01",
+      "best_row": "lower",
+      "selected_parent_device_id": "D01",
+      "selected_row": "lower",
+      "status": "provider_supported",
+      "cost": 0.1875,
+      "components": {
+        "horizontal": 0.0,
+        "boundary": 0.1875,
+        "row": 0.0,
+        "overlap": 0.0,
+        "uncertainty": 0.0
+      },
+      "device_margin": null,
+      "row_margin": null,
+      "relative": {
+        "u": 0.5,
+        "v": 1.375,
+        "box_rel": [
+          0.25,
+          1.25,
+          0.75,
+          1.5
+        ],
+        "horizontal_overlap": 1.0,
+        "horizontal_displacement": 0.0,
+        "signed_displacement_u": 0.0,
+        "distance_upper_boundary": 1.375,
+        "distance_lower_boundary": 0.375,
+        "row_side": "lower"
+      },
+      "reasons": [],
+      "needs_review": false,
+      "evidence_basis": "label_box_geometry",
+      "connectivity_proven": false
+    }
+  ],
+  "summary": {
+    "ferrules": 2,
+    "accepted": 2,
+    "by_status": {
+      "provider_supported": 2
+    },
+    "review_required": 0
+  },
+  "issues": [],
+  "needs_review": false,
+  "connectivity_proven": false,
+  "additional_ai_requests": 0,
+  "metrics": {
+    "processing_s": 0.001132,
+    "candidate_pairs_evaluated": 4
+  }
+}

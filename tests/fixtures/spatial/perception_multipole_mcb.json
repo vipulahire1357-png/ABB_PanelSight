@@ -1,0 +1,414 @@
+{
+  "schema_version": "panelsight.perception.v2",
+  "inspection_id": "synthetic",
+  "timestamp": "2026-01-01T00:00:00.000+00:00",
+  "status": "COMPLETE",
+  "image": {
+    "name": "multipole_mcb.png",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "source_format": null,
+    "original_width": 1000,
+    "original_height": 1000,
+    "sent_width": null,
+    "sent_height": null,
+    "scale_x": null,
+    "scale_y": null,
+    "exif_orientation": null,
+    "transforms": []
+  },
+  "coordinates": {
+    "ai_box": "[y_min, x_min, y_max, x_max] normalized 0-1000 relative to the sent image",
+    "box_px": "[x_min, y_min, x_max, y_max] integer pixels, half-open, orientation-corrected original image",
+    "sort_order": "upper and lower rows independently left-to-right by box center x"
+  },
+  "profile": "auto",
+  "visibility_threshold": 0.75,
+  "device_count": 1,
+  "devices": [
+    {
+      "obs_id": "D01",
+      "device_type": "mcb",
+      "registered_device_name": null,
+      "visibility": {
+        "estimated_fraction": 1.0,
+        "status": "visible",
+        "method": "model_estimate",
+        "calibrated": false
+      },
+      "boundary": "clear",
+      "boundary_evidence": "integrated_poles",
+      "device": {
+        "box_px": [
+          200,
+          300,
+          500,
+          700
+        ],
+        "box_ai": [
+          300.0,
+          200.0,
+          700.0,
+          500.0
+        ],
+        "raw_box": [
+          300.0,
+          200.0,
+          700.0,
+          500.0
+        ],
+        "box_valid": true
+      },
+      "device_id": {
+        "box_px": [
+          275,
+          460,
+          425,
+          520
+        ],
+        "box_ai": [
+          460.0,
+          275.0,
+          520.0,
+          425.0
+        ],
+        "raw_box": [
+          460.0,
+          275.0,
+          520.0,
+          425.0
+        ],
+        "box_valid": true,
+        "obs_id": "D01-ID",
+        "kind": "device_label",
+        "parent_device_id": "D01",
+        "candidate_parent_device_id": null,
+        "row": null,
+        "association": "provider_observed",
+        "text": "FCM10",
+        "status": "ok",
+        "candidates": [],
+        "label_visibility": "present",
+        "expected_area": "visible",
+        "absence_evidence": false,
+        "provenance": {
+          "source": "primary_extraction",
+          "source_path": "devices[0].label",
+          "raw_text": "FCM10",
+          "raw_status": "ok"
+        },
+        "issues": [],
+        "needs_review": false
+      },
+      "upper": [
+        {
+          "box_px": [
+            210,
+            220,
+            290,
+            290
+          ],
+          "box_ai": [
+            220.0,
+            210.0,
+            290.0,
+            290.0
+          ],
+          "raw_box": [
+            220.0,
+            210.0,
+            290.0,
+            290.0
+          ],
+          "box_valid": true,
+          "obs_id": "D01-U01",
+          "kind": "ferrule",
+          "parent_device_id": "D01",
+          "candidate_parent_device_id": null,
+          "row": "upper",
+          "association": "provider_observed",
+          "text": "-FCM10-1",
+          "status": "ok",
+          "candidates": [],
+          "label_visibility": null,
+          "expected_area": null,
+          "absence_evidence": false,
+          "provenance": {
+            "source": "primary_extraction",
+            "source_path": "devices[0].upper[0]",
+            "raw_text": "-FCM10-1",
+            "raw_status": "ok"
+          },
+          "issues": [],
+          "needs_review": false
+        },
+        {
+          "box_px": [
+            310,
+            220,
+            390,
+            290
+          ],
+          "box_ai": [
+            220.0,
+            310.0,
+            290.0,
+            390.0
+          ],
+          "raw_box": [
+            220.0,
+            310.0,
+            290.0,
+            390.0
+          ],
+          "box_valid": true,
+          "obs_id": "D01-U02",
+          "kind": "ferrule",
+          "parent_device_id": "D01",
+          "candidate_parent_device_id": null,
+          "row": "upper",
+          "association": "provider_observed",
+          "text": "-FCM10-3",
+          "status": "ok",
+          "candidates": [],
+          "label_visibility": null,
+          "expected_area": null,
+          "absence_evidence": false,
+          "provenance": {
+            "source": "primary_extraction",
+            "source_path": "devices[0].upper[1]",
+            "raw_text": "-FCM10-3",
+            "raw_status": "ok"
+          },
+          "issues": [],
+          "needs_review": false
+        },
+        {
+          "box_px": [
+            410,
+            220,
+            490,
+            290
+          ],
+          "box_ai": [
+            220.0,
+            410.0,
+            290.0,
+            490.0
+          ],
+          "raw_box": [
+            220.0,
+            410.0,
+            290.0,
+            490.0
+          ],
+          "box_valid": true,
+          "obs_id": "D01-U03",
+          "kind": "ferrule",
+          "parent_device_id": "D01",
+          "candidate_parent_device_id": null,
+          "row": "upper",
+          "association": "provider_observed",
+          "text": "-FCM10-5",
+          "status": "ok",
+          "candidates": [],
+          "label_visibility": null,
+          "expected_area": null,
+          "absence_evidence": false,
+          "provenance": {
+            "source": "primary_extraction",
+            "source_path": "devices[0].upper[2]",
+            "raw_text": "-FCM10-5",
+            "raw_status": "ok"
+          },
+          "issues": [],
+          "needs_review": false
+        }
+      ],
+      "lower": [
+        {
+          "box_px": [
+            210,
+            710,
+            290,
+            780
+          ],
+          "box_ai": [
+            710.0,
+            210.0,
+            780.0,
+            290.0
+          ],
+          "raw_box": [
+            710.0,
+            210.0,
+            780.0,
+            290.0
+          ],
+          "box_valid": true,
+          "obs_id": "D01-L01",
+          "kind": "ferrule",
+          "parent_device_id": "D01",
+          "candidate_parent_device_id": null,
+          "row": "lower",
+          "association": "provider_observed",
+          "text": "-FCM10-2",
+          "status": "ok",
+          "candidates": [],
+          "label_visibility": null,
+          "expected_area": null,
+          "absence_evidence": false,
+          "provenance": {
+            "source": "primary_extraction",
+            "source_path": "devices[0].lower[0]",
+            "raw_text": "-FCM10-2",
+            "raw_status": "ok"
+          },
+          "issues": [],
+          "needs_review": false
+        },
+        {
+          "box_px": [
+            310,
+            710,
+            390,
+            780
+          ],
+          "box_ai": [
+            710.0,
+            310.0,
+            780.0,
+            390.0
+          ],
+          "raw_box": [
+            710.0,
+            310.0,
+            780.0,
+            390.0
+          ],
+          "box_valid": true,
+          "obs_id": "D01-L02",
+          "kind": "ferrule",
+          "parent_device_id": "D01",
+          "candidate_parent_device_id": null,
+          "row": "lower",
+          "association": "provider_observed",
+          "text": "-FCM10-4",
+          "status": "ok",
+          "candidates": [],
+          "label_visibility": null,
+          "expected_area": null,
+          "absence_evidence": false,
+          "provenance": {
+            "source": "primary_extraction",
+            "source_path": "devices[0].lower[1]",
+            "raw_text": "-FCM10-4",
+            "raw_status": "ok"
+          },
+          "issues": [],
+          "needs_review": false
+        },
+        {
+          "box_px": [
+            410,
+            710,
+            490,
+            780
+          ],
+          "box_ai": [
+            710.0,
+            410.0,
+            780.0,
+            490.0
+          ],
+          "raw_box": [
+            710.0,
+            410.0,
+            780.0,
+            490.0
+          ],
+          "box_valid": true,
+          "obs_id": "D01-L03",
+          "kind": "ferrule",
+          "parent_device_id": "D01",
+          "candidate_parent_device_id": null,
+          "row": "lower",
+          "association": "provider_observed",
+          "text": "-FCM10-6",
+          "status": "ok",
+          "candidates": [],
+          "label_visibility": null,
+          "expected_area": null,
+          "absence_evidence": false,
+          "provenance": {
+            "source": "primary_extraction",
+            "source_path": "devices[0].lower[2]",
+            "raw_text": "-FCM10-6",
+            "raw_status": "ok"
+          },
+          "issues": [],
+          "needs_review": false
+        }
+      ],
+      "unassigned": [],
+      "rows": {
+        "upper": "present",
+        "lower": "present"
+      },
+      "issues": [],
+      "needs_review": false,
+      "source_path": "devices[0]"
+    }
+  ],
+  "partial_devices": [],
+  "unassigned": [],
+  "issues": [],
+  "raw_provider_evidence": {
+    "text": null,
+    "truncated": false,
+    "parsed": false
+  },
+  "provider": {
+    "name": "ABBY",
+    "model": "offline-fixture",
+    "endpoint_path": "/none",
+    "prompt_version": "hierarchical.v1",
+    "verify_prompt_version": null,
+    "json_mode_used": null,
+    "strict_schema_used": false,
+    "reasoning_effort": null,
+    "response_model": null,
+    "finish_reason": null
+  },
+  "image_quality": {
+    "blur_score": null,
+    "mean_brightness": null,
+    "clipped_fraction": null,
+    "dark_fraction": null,
+    "warnings": [],
+    "thresholds_provisional": true
+  },
+  "metrics": {
+    "image_load_s": null,
+    "preprocess_s": null,
+    "primary_api_s": null,
+    "json_parse_s": null,
+    "coordinates_s": null,
+    "verification_api_s": null,
+    "annotation_s": null,
+    "export_s": null,
+    "total_s": null,
+    "api_requests": 0,
+    "successful_api_requests": 0,
+    "failed_api_requests": 0,
+    "retries": 0,
+    "verification_calls": 0,
+    "input_tokens": null,
+    "output_tokens": null,
+    "cached_tokens": null,
+    "reasoning_tokens": null,
+    "total_tokens": null,
+    "token_usage_coverage": {},
+    "token_usage_source": "unavailable"
+  },
+  "error": null
+}

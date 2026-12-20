@@ -1,0 +1,89 @@
+{
+  "config_version": "panelsight.spatial.config.1",
+  "weights": {
+    "horizontal": 1.0,
+    "boundary": 0.5,
+    "row": 0.5,
+    "overlap": 0.5,
+    "uncertainty": 0.5
+  },
+  "decision": {
+    "max_accept_cost": 0.8,
+    "max_accept_cost_corroborated": 1.2,
+    "min_device_margin": 0.15,
+    "min_row_margin": 0.15,
+    "accept_on_ambiguous_boundary": false,
+    "accept_on_uncertain_visibility": false,
+    "boundary_zone_forces_ambiguity": true,
+    "max_candidates_per_ferrule": 16
+  },
+  "uncertainty": {
+    "ambiguous_boundary": 0.5,
+    "uncertain_visibility": 0.25,
+    "partial_visibility": 0.25,
+    "unsupported_type": 0.25,
+    "device_needs_review": 0.0
+  },
+  "default_profile": {
+    "max_horizontal_outside": 0.5,
+    "upper_reach": 1.0,
+    "lower_reach": 1.0,
+    "row_split": 0.5,
+    "row_ambiguity_band": 0.1,
+    "boundary_zone_fraction": 0.1,
+    "adjacency_max_gap": 0.25,
+    "adjacency_min_vertical_overlap": 0.3,
+    "label_region_margin": 0.05
+  },
+  "profiles": {
+    "terminal_block": {
+      "max_horizontal_outside": 0.5,
+      "upper_reach": 1.0,
+      "lower_reach": 1.0,
+      "row_split": 0.5,
+      "row_ambiguity_band": 0.1,
+      "boundary_zone_fraction": 0.1,
+      "adjacency_max_gap": 0.25,
+      "adjacency_min_vertical_overlap": 0.3,
+      "label_region_margin": 0.05
+    },
+    "mcb": {
+      "max_horizontal_outside": 0.5,
+      "upper_reach": 1.0,
+      "lower_reach": 1.0,
+      "row_split": 0.5,
+      "row_ambiguity_band": 0.1,
+      "boundary_zone_fraction": 0.08,
+      "adjacency_max_gap": 0.25,
+      "adjacency_min_vertical_overlap": 0.3,
+      "label_region_margin": 0.05
+    },
+    "fuse": {
+      "max_horizontal_outside": 0.4,
+      "upper_reach": 1.0,
+      "lower_reach": 1.0,
+      "row_split": 0.5,
+      "row_ambiguity_band": 0.1,
+      "boundary_zone_fraction": 0.12,
+      "adjacency_max_gap": 0.25,
+      "adjacency_min_vertical_overlap": 0.3,
+      "label_region_margin": 0.05
+    }
+  },
+  "slots": {
+    "cluster_merge_overlap": 0.5,
+    "cluster_conflict_overlap": 0.15,
+    "tolerance_fraction": 0.25,
+    "localization_min_margin": 0.25,
+    "max_localization_distance": 1.0,
+    "nonuniform_spacing_cv": 0.15,
+    "slot_id_prefix": "REF"
+  },
+  "orientation": {
+    "enabled": false,
+    "max_abs_angle_deg": 10.0,
+    "min_lines": 4,
+    "max_angle_spread_deg": 1.5,
+    "min_apply_angle_deg": 0.5
+  }
+}

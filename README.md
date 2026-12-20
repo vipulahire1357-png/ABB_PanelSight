@@ -10,6 +10,22 @@ Device names are supplied by the application or CLI operator. See the
 The opt-in [hierarchical perception v2 engine](ADVANCED_INSPECTION_PHASE_01_REPORT.md)
 supports multiple devices per crop through the standalone CLI. Existing workflows continue to use v1.
 
+## Advanced inspection Phase 2 — spatial intelligence
+
+The offline `spatial_engine` consumes saved v2 perception and produces separate spatial
+evidence and reference-scoped terminal slot models. It makes no ABBY requests and does
+not change the Django workflow. See the [Phase 2 guide](Docs/ADVANCED_INSPECTION_PHASE_02.md)
+and [integration report](ADVANCED_INSPECTION_PHASE_02_INTEGRATION_REPORT.md).
+
+```powershell
+$env:PANELSIGHT_LIVE_TESTS = "0"
+.\.venv\Scripts\python.exe -m spatial_engine --help
+.\.venv\Scripts\python.exe -m pytest -q tests/test_spatial_geometry.py tests/test_spatial_association.py tests/test_terminal_slots.py tests/test_spatial_integration.py tests/test_spatial_hardening.py
+```
+
+Use a new output path for each CLI run. Thresholds are provisional and require validation
+against representative, independently verified crops.
+
 Principle: **AI for perception. Programming for deterministic processing. Humans for ambiguity resolution.**
 
 The same engine will be imported by Phase 2 (Inspection Setup, Golden Reference generation)
