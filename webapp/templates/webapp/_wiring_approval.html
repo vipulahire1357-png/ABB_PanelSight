@@ -1,48 +1,5 @@
-{% comment %}Phase 5 wiring approval. Expects `wiring_proposal` from services.phase5.approval_proposal.
-The Submit Golden Reference action approves the displayed configuration.{% endcomment %}
+{% comment %}One review covers the entire reference image. The server validates the signed proposal when available.{% endcomment %}
 {% if wiring_proposal %}
-<section class="wiring-approval" data-wiring-approval aria-label="Wiring configuration approval">
-  <input type="hidden" data-wiring-token value="{{ wiring_proposal.token }}">
-  <h3>Wiring configuration</h3>
-  {% if wiring_proposal.blocking %}
-  <ul class="wiring-blocking">{% for e in wiring_proposal.blocking %}<li>{{ e }}</li>{% endfor %}</ul>
-  {% endif %}
-  {% for device in wiring_proposal.devices %}
-  <article class="wiring-device">
-    <h4>{{ device.device_key }} · {{ device.device_type }} · ID {{ device.label.text|default:"no label" }} <small>{{ device.label.state }}</small></h4>
-    {% for row in device.rows %}
-    <div class="wiring-approval-row{% if row.needs_attention %} needs-attention{% endif %}" data-device="{{ device.device_obs_id }}" data-row="{{ row.row }}">
-      <strong>{{ row.row|title }}</strong>: {{ row.count }} ferrule{{ row.count|pluralize }}
-      ({% for f in row.sequence %}{{ f.text|default:"?" }}{% if not forloop.last %} → {% endif %}{% empty %}empty{% endfor %})
-      <label>Completeness
-        <select data-completeness>
-          <option value=""{% if not row.proposed_completeness %} selected{% endif %}>Resolve row visibility</option>
-          <option value="complete"{% if row.proposed_completeness == "complete" %} selected{% endif %}>Complete</option>
-          <option value="empty"{% if row.proposed_completeness == "empty" %} selected{% endif %}>Visible and empty</option>
-        </select>
-      </label>
-      <small>Terminal geometry: {{ row.terminal_basis }}; reference row: {{ row.reference_row_visibility }}</small>
-      {% if row.sequence %}
-      <details><summary>Proposed positions</summary>
-        <table class="observation-table"><thead><tr><th>Ferrule</th><th>Position</th><th>Horizontal</th><th>Vertical</th><th>Tolerance</th></tr></thead>
-          <tbody>{% for f in row.sequence %}<tr><td>{{ f.text|default:"Unreadable" }}</td><td>{{ f.position }}</td>
-            <td>{{ f.u|floatformat:3 }}</td><td>{{ f.v|floatformat:3 }}</td>
-            <td>±{{ f.tol_u|floatformat:3 }}, ±{{ f.tol_v|floatformat:3 }}</td></tr>{% endfor %}</tbody></table>
-      </details>
-      {% endif %}
-    </div>
-    {% endfor %}
-  </article>
-  {% endfor %}
-  {% for item in wiring_proposal.ownership_required %}
-  <div class="wiring-ownership" data-ownership="{{ item.obs_id }}">
-    Assign ferrule {{ item.text|default:item.obs_id }}:
-    <select data-owner>
-      <option value="">Select device row</option>
-      {% for c in item.candidates %}<option value="{{ c.device_obs_id }}|{{ c.row }}">{{ c.device_obs_id }} {{ c.row }}</option>{% endfor %}
-    </select>
-  </div>
-  {% endfor %}
-</section>
-<script src="{% load static %}{% static 'webapp/js/wiring_approval.js' %}?v=submit-action-1"></script>
+<input type="hidden" data-wiring-token value="{{ wiring_proposal.token }}">
 {% endif %}
+<label class="check-label reference-image-review"><input type="checkbox" data-reference-image-review> I reviewed this reference image</label>

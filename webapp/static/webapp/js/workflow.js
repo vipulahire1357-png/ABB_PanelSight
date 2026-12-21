@@ -317,27 +317,45 @@
     if (add) $('[data-terminal-list]', review).append($('#terminal-input-template').content.cloneNode(true));
     if (remove) remove.closest('[data-terminal]').remove();
   });
+  document.addEventListener('input', event => {
+    if (event.target.matches('.edit-label, .edit-status, [data-wiring-owner]')) {
+      const review = $('[data-reference-image-review]');
+      if (review) review.checked = false;
+    }
+  });
   $('#submit-reference')?.addEventListener('click', async event => {
     const button = event.currentTarget;
-    const wiringReview = $('[data-wiring-approval]');
-    if (button.hasAttribute('data-wiring-required') && (!wiringReview || !window.PanelSightWiringApproval)) {
-      return showNotice('Wiring configuration could not load. Reload the reference before submitting.', true);
+    const wiringToken = $('[data-wiring-token]');
+    const imageReview = $('[data-reference-image-review]');
+    if (button.hasAttribute('data-wiring-required') && (!wiringToken || !imageReview)) {
+      const error = $('[data-wiring-error]')?.textContent.trim();
+      return showNotice(error || 'Wiring configuration could not load. Reload the reference before submitting.', true);
+    }
+    const correctionsChanged = wiringToken && JSON.stringify(readCorrections()) !== initialCorrections;
+    if (imageReview && !imageReview.checked && !correctionsChanged) {
+      return showNotice('Review the reference image before submitting.', true);
     }
     button.disabled = true;
     try {
-      if (window.PanelSightWiringApproval && $('[data-wiring-approval]')) {
-        if (JSON.stringify(readCorrections()) !== initialCorrections) {
+      if (wiringToken) {
+        if (correctionsChanged) {
           await saveCorrections(false);
           const url = new URL(location.href); url.searchParams.set('project', projectSelect?.value || '');
-          navigateWithNotice('Corrections saved. Review the updated wiring configuration before submitting.', url);
+          navigateWithNotice('Corrections saved. Review the updated reference image before submitting.', url);
           return;
         }
       } else {
         await saveCorrections(false);
       }
       const payload = {};
-      const wiring = window.PanelSightWiringApproval?.collect();
-      if (wiring) payload.wiring_approval = wiring;
+      if (imageReview) payload.image_reviewed = imageReview.checked;
+      if (wiringToken) {
+        const ownership = $$('[data-wiring-owner]').filter(field => field.value).map(field => {
+          const [device, row] = field.value.split('|');
+          return {obs_id: field.dataset.wiringOwner, device_obs_id: device, row};
+        });
+        payload.wiring_approval = {token: wiringToken.value, image_reviewed: imageReview.checked, ownership_decisions: ownership};
+      }
       payload.terminal_reviews = $$('.terminal-review').flatMap(row => {
         const field = row.querySelector('[data-terminal-row]');
         const inputs = $$('[data-terminal]', field);

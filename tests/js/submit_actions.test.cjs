@@ -12,7 +12,7 @@ function createPage(elements) {
       if (found && !found.addEventListener) found.addEventListener = () => {};
       return found;
     },
-    querySelectorAll: () => [],
+    querySelectorAll: selector => elements[selector] || [],
     addEventListener() {},
   };
   const context = vm.createContext({
@@ -41,21 +41,33 @@ function element(properties = {}) {
   return {...properties, handlers, addEventListener: (event, fn) => { handlers[event] = fn; }};
 }
 
-test('Submit Golden Reference sends displayed wiring without a checkbox', async () => {
+test('Submit Golden Reference requires one image review and sends the signed proposal', async () => {
   const button = element({dataset: {url: '/submit/'}, hasAttribute: name => name === 'data-wiring-required'});
-  const row = {dataset: {device: 'D01', row: 'upper'}, querySelector: () => ({value: 'complete'})};
-  const wiring = {
-    querySelector: () => ({value: 'signed-token'}),
-    querySelectorAll: selector => selector === '.wiring-approval-row' ? [row] : [],
-  };
-  const page = createPage({'#submit-reference': button, '[data-wiring-approval]': wiring});
-  page.load('wiring_approval.js');
+  const review = {checked: false};
+  const owner = {dataset: {wiringOwner: 'F01'}, value: 'D01|upper'};
+  const page = createPage({'#submit-reference': button, '[data-wiring-token]': {value: 'signed-token'},
+    '[data-reference-image-review]': review, '[data-wiring-owner]': [owner]});
   page.load('workflow.js');
   await button.handlers.click({currentTarget: button});
+  assert.equal(page.requests.length, 0);
+  review.checked = true;
+  await button.handlers.click({currentTarget: button});
   assert.deepEqual(page.requests[0].body.wiring_approval, {
-    token: 'signed-token', rows: [{device_obs_id: 'D01', row: 'upper', completeness: 'complete'}], ownership_decisions: [],
+    token: 'signed-token', image_reviewed: true, ownership_decisions: [{obs_id: 'F01', device_obs_id: 'D01', row: 'upper'}],
   });
   assert.equal(page.navigations.length, 1);
+});
+
+test('Historical references also review the image without a wiring card', async () => {
+  const button = element({dataset: {url: '/submit/'}, hasAttribute: () => false});
+  const review = {checked: false};
+  const page = createPage({'#submit-reference': button, '[data-reference-image-review]': review});
+  page.load('workflow.js');
+  await button.handlers.click({currentTarget: button});
+  assert.equal(page.requests.length, 0);
+  review.checked = true;
+  await button.handlers.click({currentTarget: button});
+  assert.equal(page.requests[0].body.image_reviewed, true);
 });
 
 test('Submit Inspection sends the revision without a checkbox', async () => {

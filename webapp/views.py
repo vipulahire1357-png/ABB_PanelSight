@@ -1,6 +1,7 @@
 """HTTP workflow; business and perception work lives in services."""
 from __future__ import annotations
 import json
+import logging
 import hashlib
 import shutil
 import uuid
@@ -24,6 +25,9 @@ from .services.perception import (adaptive_configured, crop_png, decode_upload, 
 from .services.hierarchy import edit_hierarchy, is_hierarchical, parse_perception, reference_errors, validate_reviewed
 from .services.storage import draft_dir, draft_file, draft_path, reference_path, write_bytes
 from .services.history import HistoryError, file_spec, open_verified
+
+logger = logging.getLogger(__name__)
+
 
 def _json_error(message, status=400):
     return JsonResponse({"ok": False, "error": str(message)}, status=status)
@@ -67,18 +71,29 @@ def setup(request):
         context["wiring_required"] = signature_required()
         from .services.phase4 import project_admin, reference_evidence, terminal_review_proposals
         context["terminal_admin"] = project_admin(request.user, draft.project)
-        try:
-            crop = draft_path(draft.crop_image_path).read_bytes()
-            source = draft.original_perception if draft.verification else draft.perception
-            evidence = reference_evidence(source, crop, "draft", 1, verification=draft.verification)
-            rows = terminal_review_proposals(draft.perception, crop, evidence=evidence)
-            context["terminal_proposals"] = rows
-            if context["terminal_admin"]:
+        context["terminal_proposals"] = []
+        if not context["terminal_admin"]:
+            if context["wiring_required"]:
+                context["wiring_error"] = "An authenticated project administrator is required to review this wiring configuration."
+        else:
+            stage = "crop"
+            try:
+                crop = draft_path(draft.crop_image_path).read_bytes()
+                stage = "spatial evidence"
+                source = draft.original_perception if draft.verification else draft.perception
+                evidence = reference_evidence(source, crop, "draft", 1, verification=draft.verification)
+                stage = "wiring proposal"
                 from .services.phase5 import approval_proposal
                 context["wiring_proposal"] = approval_proposal(draft.perception, crop, draft=draft, evidence=evidence)
-        except (OSError, ValueError, SpatialError):
-            context["terminal_proposals"] = []
-            context["wiring_proposal"] = None
+            except (OSError, ValueError, SpatialError) as exc:
+                logger.warning("Reference wiring preparation failed for draft %s at %s (%s)", draft.id, stage, type(exc).__name__)
+                if context["wiring_required"]:
+                    context["wiring_error"] = "Wiring configuration could not be generated. Check the server log and regenerate the reference."
+            else:
+                try:
+                    context["terminal_proposals"] = terminal_review_proposals(draft.perception, crop, evidence=evidence)
+                except (OSError, ValueError, SpatialError) as exc:
+                    logger.warning("Terminal proposal failed for draft %s (%s)", draft.id, type(exc).__name__)
     return render(request, "webapp/inspection_setup.html", context)
 
 @require_GET
@@ -315,6 +330,8 @@ def correct_draft(request, draft_id):
         return _json_error("Could not save the regenerated annotation. The draft remains unchanged.", 500)
 
 def _submission_errors(draft, payload):
+    if "image_reviewed" in payload and payload["image_reviewed"] is not True:
+        return ["Review the reference image before submitting."]
     try:
         if is_hierarchical(draft.perception):
             result = parse_perception(draft.perception)

@@ -1,6 +1,7 @@
 """Application bindings for hierarchical evidence and administrator review."""
 from __future__ import annotations
 
+from django.conf import settings
 from django.utils import timezone
 from inspection_engine.v2_labels import label_assessment
 from inspection_engine.v2_schemas import PerceptionV2
@@ -11,9 +12,21 @@ from ..models import ProjectAccess
 
 
 def project_admin(user, project):
+    # Local mode grants project access through projects_for().
+    if not settings.PANELSIGHT_REQUIRE_AUTH and not user.is_authenticated:
+        return True
     return bool(user.is_authenticated and user.is_active and
                 (user.is_superuser or ProjectAccess.objects.filter(
                     project=project, user=user, role=ProjectAccess.Role.ADMINISTRATOR).exists()))
+
+
+def review_actor(user):
+    """Identify authenticated reviewers and explicitly mark local reviews as unverified."""
+    if user.is_authenticated and user.is_active:
+        return user.get_username()
+    if not settings.PANELSIGHT_REQUIRE_AUTH and not user.is_authenticated:
+        return "Local operator (unauthenticated)"
+    raise PermissionError("An authenticated project administrator is required.")
 
 
 def reference_label_errors(perception):
@@ -77,7 +90,7 @@ def review_definitions(payload, user, project, perception):
             raise ValueError("Terminal review refers to an unknown or duplicate device row.")
         seen.add(key)
         definition = AdminSlotDefinition.model_validate({"reference_device_obs_id": key[0], "row": key[1],
-            "terminals": row.get("terminals"), "confirmed_by": user.get_username(), "confirmed_at": timestamp})
+            "terminals": row.get("terminals"), "confirmed_by": review_actor(user), "confirmed_at": timestamp})
         previous = 0.0
         for terminal in sorted(definition.terminals, key=lambda t: t.start):
             if (not 0 <= terminal.start < terminal.end <= 1 or terminal.start < previous or

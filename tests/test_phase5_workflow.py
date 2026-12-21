@@ -80,11 +80,7 @@ def _generate_pilot(pilot_env, specs, name="Assembly", supersedes=None):
     page = client.get(reverse("webapp:setup"))
     proposal = page.context["wiring_proposal"]
     assert proposal and proposal["token"], page.content[:500]
-    rows = [{"device_obs_id": d["device_obs_id"], "row": r["row"], "completeness": r["proposed_completeness"]}
-            for d in proposal["devices"] for r in d["rows"]]
-    payload = {"confirmed": True,
-               "wiring_approval": {"confirmed": True, "token": proposal["token"], "rows": rows,
-                                   "ownership_decisions": []}}
+    payload = {"wiring_approval": {"token": proposal["token"], "image_reviewed": True, "ownership_decisions": []}}
     return draft, payload
 
 
@@ -143,15 +139,19 @@ def test_pilot_reference_and_inspection_lifecycle(pilot_env):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_submit_action_approves_displayed_wiring_without_checkboxes(pilot_env):
+def test_single_image_review_approves_displayed_wiring(pilot_env):
     client, _, admin, _ = pilot_env
     draft, payload = _generate_pilot(pilot_env, groups())
     page = client.get(reverse("webapp:setup"))
-    assert b'data-wiring-approval' in page.content
+    assert b'data-wiring-token' in page.content
     assert b'data-wiring-required' in page.content
-    assert b'type="checkbox"' not in page.content
-    payload.pop("confirmed")
-    payload["wiring_approval"].pop("confirmed")
+    assert page.content.count(b'data-reference-image-review') == 1
+    assert page.content.count(b'type="checkbox"') == 1
+    assert b'Wiring configuration</h3>' not in page.content
+    unchecked = {"wiring_approval": {**payload["wiring_approval"], "image_reviewed": False}}
+    assert post(client, "submit", [draft.id], unchecked).status_code == 422
+    missing = {"wiring_approval": {"token": payload["wiring_approval"]["token"]}}
+    assert post(client, "submit", [draft.id], missing).status_code == 422
     response = post(client, "submit", [draft.id], payload)
     assert response.status_code == 200, response.content
     reference = GoldenReference.objects.get(pk=response.json()["reference_id"])

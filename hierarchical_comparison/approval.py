@@ -98,6 +98,28 @@ def wiring_proposal(reviewed_perception: Mapping, spatial: Any, slot_model: Any,
             "ready": not blocking and not ownership}
 
 
+def approval_from_image_review(payload: Mapping, proposal: Mapping, *, approved_by: str, approved_at: str) -> Approval:
+    """Approve one reviewed image using the server's bound wiring proposal."""
+    data = payload.get("wiring_approval") if isinstance(payload, Mapping) else None
+    if not isinstance(data, Mapping) or data.get("image_reviewed") is not True:
+        raise ValueError("Review the reference image before submitting.")
+    if set(data) - {"token", "image_reviewed", "ownership_decisions"}:
+        raise ValueError("Unexpected wiring review fields.")
+    rows = []
+    for device in proposal["devices"]:
+        for row in device["rows"]:
+            visibility = row["reference_row_visibility"]
+            if visibility == "present":
+                completeness = "complete"
+            elif visibility == "empty" and row["proposed_completeness"] == "empty":
+                completeness = "empty"
+            else:
+                raise ValueError(f"Resolve the {row['row']} row visibility and ferrule evidence of {device['device_key']} before submission.")
+            rows.append({"device_obs_id": device["device_obs_id"], "row": row["row"], "completeness": completeness})
+    return approval_from_payload({"wiring_approval": {"rows": rows, "ownership_decisions": data.get("ownership_decisions", [])}},
+                                 approved_by=approved_by, approved_at=approved_at)
+
+
 def approval_from_payload(payload: Mapping, *, approved_by: str, approved_at: str) -> Approval:
     """Validate the submitted configuration. The server records the approver and time."""
     data = payload.get("wiring_approval") if isinstance(payload, Mapping) else None

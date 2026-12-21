@@ -106,7 +106,7 @@ def test_reference_round_trip(tmp_path, kind, labels, missing):
         assert page.status_code == 200
         for d in devices:
             assert d["obs_id"] in page.content.decode()
-        assert b'type="checkbox"' not in page.content
+        assert page.content.count(b'data-reference-image-review') == 1
         assert client.get(reverse("webapp:draft_image", args=[draft.id, "annotated"])).status_code == 200
         assert post_json(client, "submit", [draft.id], {"confirmed": False}).status_code == 422
 

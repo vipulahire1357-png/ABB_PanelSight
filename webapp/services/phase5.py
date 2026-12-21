@@ -81,9 +81,9 @@ def _approval_binding(draft, crop_bytes, phase, proposal):
 
 def reference_signature(payload, user, draft, phase4, reference_id, version):
     """Seal the approved wiring signature for a new reference version, or return None when not required."""
-    from hierarchical_comparison.approval import approval_from_payload
+    from hierarchical_comparison.approval import approval_from_image_review
     from hierarchical_comparison.signature import build_wiring_signature
-    from .phase4 import project_admin
+    from .phase4 import project_admin, review_actor
     if not isinstance(payload, dict) or "wiring_approval" not in payload:
         if signature_required():
             raise ValueError("Wiring configuration data is missing. Reload the reference and submit again.")
@@ -105,7 +105,7 @@ def reference_signature(payload, user, draft, phase4, reference_id, version):
     proposal = wiring_proposal(draft.perception, draft_phase["spatial"], draft_phase["slot_model"], wiring_config=wiring_config())
     if token != _approval_binding(draft, crop, draft_phase, proposal):
         raise ValueError("The wiring review changed. Reload and approve the current configuration.")
-    approval = approval_from_payload(payload, approved_by=user.get_username(), approved_at=timezone.now().isoformat())
+    approval = approval_from_image_review(payload, proposal, approved_by=review_actor(user), approved_at=timezone.now().isoformat())
     signature = build_wiring_signature(
         reviewed_perception=draft.perception, original_perception=draft.original_perception,
         corrections=draft.corrections, spatial=phase4["spatial"], slot_model=phase4["slot_model"],

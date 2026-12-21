@@ -42,7 +42,7 @@
 
 {% if draft and draft.perception %}
 <section class="panel generated-panel" id="generated-output">
-  {% include "webapp/_wiring_approval.html" %}
+  {% if wiring_error %}<p class="error-banner" role="alert" data-wiring-error>{{ wiring_error }}</p>{% endif %}
   {% if draft.perception.schema_version == 'panelsight.perception.v2' %}
   <details class="panel">
     <summary class="details-heading">Terminal configuration review</summary>
@@ -83,7 +83,7 @@
   {% if draft.perception.error %}<div class="error-banner">{{ draft.perception.error.code }}: {{ draft.perception.error.message }}</div>{% endif %}
   {% if draft.perception.schema_version %}
   <div class="result-layout">
-    <div class="result-images"><figure><img src="{% url 'webapp:draft_image' draft.id 'annotated' %}" alt="OpenCV annotated Golden Reference"><figcaption>OpenCV annotation · crop coordinates remain read-only</figcaption></figure><details><summary>View cropped source</summary><img src="{% url 'webapp:draft_image' draft.id 'crop' %}" alt="Cropped source image"></details></div>
+    <div class="result-images"><figure><img src="{% url 'webapp:draft_image' draft.id 'annotated' %}" alt="OpenCV annotated Golden Reference"><figcaption>OpenCV annotation · crop coordinates remain read-only{% include "webapp/_wiring_approval.html" %}</figcaption></figure><details><summary>View cropped source</summary><img src="{% url 'webapp:draft_image' draft.id 'crop' %}" alt="Cropped source image"></details></div>
       <div class="result-data"><div class="metadata-strip"><span><small>PROJECT</small>{{ draft.project.name }}</span><span><small>DEVICE NAME</small>{{ draft.device_class }}</span><span><small>ADMIN</small>{{ draft.admin_name }}</span></div>
       {% if draft.perception.schema_version == 'panelsight.perception.v2' %}
         {% include 'webapp/_hierarchy_devices.html' with perception=draft.perception mode='reference' %}
@@ -96,6 +96,7 @@
       {% for obs in draft.perception.unassigned %}<tr class="attention-row"><td>Unassigned <code>{{ obs.obs_id }}</code></td><td><input class="edit-label" data-obs="{{ obs.obs_id }}" data-field="text" value="{{ obs.text|default:'' }}" maxlength="200"></td><td><select class="edit-status" data-obs="{{ obs.obs_id }}"><option value="{{ obs.status }}">{{ obs.status }}</option><option value="ok">ok</option><option value="unreadable">unreadable</option><option value="ambiguous">ambiguous</option><option value="occluded">occluded</option></select></td><td>{{ obs.box_px|default:'Unavailable' }}</td></tr>{% endfor %}
       </tbody></table></div>
       {% endif %}
+      {% if wiring_proposal.blocking %}<div class="issue-list"><b>Wiring evidence to resolve</b>{% for issue in wiring_proposal.blocking %}<div class="issue-item review">{{ issue }}</div>{% endfor %}</div>{% endif %}
       {% if draft.perception.issues or draft.perception.model_issues or draft.perception.image_quality.warnings %}<div class="issue-list"><b>Engine review notes</b>{% for issue in draft.perception.issues %}<div class="issue-item {{ issue.severity }}"><code>{{ issue.code }}</code> {{ issue.message }}</div>{% endfor %}{% for issue in draft.perception.model_issues %}<div class="issue-item review">{{ issue }}</div>{% endfor %}{% for issue in draft.perception.image_quality.warnings %}<div class="issue-item info">Image: {{ issue }}</div>{% endfor %}</div>{% endif %}
       {% if draft.perception.schema_version != 'panelsight.perception.v2' %}
       <div class="row-review" id="row-review" data-upper="{{ draft.perception.rows.upper|default:'' }}" data-lower="{{ draft.perception.rows.lower|default:'' }}" data-saved="{{ draft.row_dispositions|yesno:'yes,no' }}" data-unassigned="{{ draft.row_dispositions.unassigned_confirmed|default_if_none:'' }}"><h3>Row review</h3><p>Check the row state when detections are absent or visibility is partial.</p><div class="row-review-controls"><label>Upper row<select class="row-disposition" data-row="upper"><option value="">Choose row state</option><option value="present">Present</option><option value="empty">Intentionally empty</option><option value="not_visible">Not visible</option><option value="partial">Partial</option></select></label><label>Lower row<select class="row-disposition" data-row="lower"><option value="">Choose row state</option><option value="present">Present</option><option value="empty">Intentionally empty</option><option value="not_visible">Not visible</option><option value="partial">Partial</option></select></label></div></div>

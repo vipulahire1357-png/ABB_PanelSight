@@ -6,7 +6,7 @@ import math
 from django.utils import timezone
 from hierarchical_comparison import HierarchicalComparisonResult, create_absence_attestation
 
-from .phase4 import project_admin
+from .phase4 import project_admin, review_actor
 
 
 def absence_candidates(report):
@@ -56,4 +56,4 @@ def seal_review(user, inspection, report, kind, target, region):
         reference_id=str(inspection.golden_reference_id),
         reference_version=str(report.identity.golden_reference_version),
         reference_model_sha256=e.slot_model_sha256, region_px=tuple(region),
-        verified_by=user.get_username(), verified_at=timezone.now().isoformat())
+        verified_by=review_actor(user), verified_at=timezone.now().isoformat())
