@@ -114,14 +114,14 @@ def test_no_corrupted_incomplete_or_unsupported_input_produces_pass():
     ]
     for kw in variants:
         assert run(good, **kw).status == Verdict.ERROR
-    incomplete = [build_case(ref, [ref[0]], tag="inc1"), build_case(ref, ref, admin=False, tag="inc2"),
-                  build_case(ref, [], tag="inc3")]
+    assert run(build_case(ref, ref, admin=False, tag="provisional")).status == Verdict.PASS
+    incomplete = [build_case(ref, [ref[0]], tag="inc1"), build_case(ref, [], tag="inc3")]
     for c in incomplete:
         assert run(c).status in (Verdict.REVIEW, Verdict.FAIL)
     # A dictionary reference with only a caller-supplied digest is never silently trusted.
     r = run(good, golden_reference=json.loads(good.kwargs["golden_reference"]),
             reference_metadata_sha256=hashlib.sha256(good.kwargs["golden_reference"]).hexdigest())
-    assert r.status == Verdict.REVIEW and "EVIDENCE_NOT_VERIFIED" in codes(r)
+    assert r.status == Verdict.ERROR and "INTEGRITY_FAILURE" in codes(r)
 
 
 # 20

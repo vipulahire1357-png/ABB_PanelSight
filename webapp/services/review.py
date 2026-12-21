@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from comparison_engine.schemas import COMPARISON_SCHEMA_VERSION, ComparisonResult as Report
 from hierarchical_comparison import SCHEMA_VERSION as HIERARCHICAL_SCHEMA_VERSION
 from hierarchical_comparison.schemas_v2 import SCHEMA_VERSION_V2
+from .comparison_policy import RECOMPARISON, current_policy
 from .reporting import parse_report, report_header
 from comparison_engine.exceptions import EvidenceError
 from comparison_engine.input_validation import load_image
@@ -26,7 +27,7 @@ from ..models import GoldenReference, Inspection
 from ..observability import measured
 
 PENDING = Inspection.ComparisonStatus.PENDING
-STATUSES = ("FAIL", "REVIEW", "ERROR", PENDING, "PASS")
+STATUSES = ("FAIL", "REVIEW", "ERROR", PENDING, RECOMPARISON, "PASS")
 ATTENTION = ("REVIEW", "ERROR", PENDING)
 _headers = OrderedDict()
 _headers_lock = Lock()
@@ -229,7 +230,9 @@ def result_listing(project, reference=None, panel="", status="", attempts="lates
         query = query.annotate(has_newer=Exists(newer)).filter(has_newer=False)
     # Pending rows have no report to verify. Preserve checks for inconsistent pointers.
     headers, invalid = _current_headers(query.exclude(current_comparison_id__isnull=True, comparison_status=PENDING))
+    stale = [key for key, header in headers.items() if not current_policy(header)]
     query = query.annotate(effective_status=Case(When(pk__in=invalid, then=Value("ERROR")),
+                                                When(pk__in=stale, then=Value(RECOMPARISON)),
                                                 default=F("comparison_status")))
     if status:
         query = query.filter(effective_status=status)

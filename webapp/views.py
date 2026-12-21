@@ -13,6 +13,7 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 from inspection_engine import load_settings
+from inspection_engine.issue_policy import operator_perception_notes
 from inspection_engine.schemas import PerceptionResult, ProcessingStatus
 from inspection_engine.redaction import redact
 from spatial_engine.exceptions import SpatialError
@@ -66,6 +67,8 @@ def setup(request):
     context = {"active_page": "setup", "projects": projects, "selected_project": selected, "draft": draft,
                "references": refs, "generation_key": uuid.uuid4(),
                "advanced_preview_allowed": advanced_preview_allowed(request), "supersedes": supersedes}
+    if draft and draft.perception:
+        context["operator_notes"] = operator_perception_notes(draft.perception)
     if draft and is_hierarchical(draft.perception) and draft.state == "ready":
         from .services.phase5 import signature_required
         context["wiring_required"] = signature_required()

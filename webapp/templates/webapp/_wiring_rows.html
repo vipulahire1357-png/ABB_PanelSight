@@ -32,10 +32,5 @@
     {% endfor %}
   </article>
   {% endfor %}
-  {% if wiring.diagnostics %}
-  <details class="wiring-diagnostics"><summary>Technical diagnostics</summary>
-    <ul>{% for d in wiring.diagnostics %}<li>{{ d.code }}: {{ d.message }}</li>{% endfor %}</ul>
-  </details>
-  {% endif %}
 </section>
 {% endif %}

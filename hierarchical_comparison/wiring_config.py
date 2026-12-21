@@ -73,9 +73,8 @@ class ToleranceConfig(_Strict):
 
 
 class QualityPolicy(_Strict):
-    """Global image-quality metrics only escalate when severe. Mild warnings are diagnostics.
-    Local impact is captured by the required observations themselves (unreadable or
-    occluded IDs always prevent PASS)."""
+    """Thresholds describe global quality estimates for diagnostics.
+    Required observations determine the verdict through OCR, visibility and geometry."""
     severe_blur_score_below: float = Field(20.0, ge=0, description="Laplacian variance; QUALITY_BLUR_THRESHOLD is 60")
     severe_dark_fraction_above: float = Field(0.6, ge=0, le=1)
     severe_clipped_fraction_above: float = Field(0.5, ge=0, le=1)

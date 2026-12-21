@@ -57,9 +57,11 @@ def test_sleeve_displacement_to_empty_neighbour_requires_connection_review():
     ref = [tb(100, 400, "X1", ["A", "B", "C", None])]
     insp = [tb(100, 400, "X1", ["A", "B", None, "C"])]
     r = run(v5(ref, insp, tag="reloc"))
-    assert codes(r) == ["SUSPECTED_FERRULE_DEVIATION"] and r.status == Verdict.REVIEW
-    assert r.findings[0].supporting_evidence["position_basis"] == "approved_observed_position"
-    assert r.findings[0].supporting_evidence["connection_verified"] is False
+    assert codes(r) == ["COMPARISON_INCONCLUSIVE"] and r.status == Verdict.REVIEW
+    assert "SUSPECTED_FERRULE_DEVIATION" in {d.code for d in r.diagnostics}
+    diagnostic = next(d for d in r.diagnostics if d.code == "SUSPECTED_FERRULE_DEVIATION")
+    assert diagnostic.detail["supporting_evidence"]["position_basis"] == "approved_observed_position"
+    assert diagnostic.detail["supporting_evidence"]["connection_verified"] is False
 
 
 def test_ferrule_on_wrong_row_and_wrong_device():
@@ -96,7 +98,8 @@ def test_wrong_missing_and_swapped_device_labels():
 
 def test_missing_device_suspected_and_extra_device_confirmed():
     r = run(v5(fuses(texts=("F1", "F2", "F3")), fuses(texts=("F1", "F2")), tag="missdev"))
-    assert codes(r) == ["SUSPECTED_MISSING_DEVICE"] and r.status == Verdict.REVIEW
+    assert codes(r) == ["COMPARISON_INCONCLUSIVE"] and r.status == Verdict.REVIEW
+    assert r.findings[0].reason_code == "required_device_not_observed"
     r2 = run(v5(fuses(texts=("F1", "F2")), fuses(texts=("F1", "F2", "F3")), tag="extradev"))
     assert codes(r2) == ["EXTRA_DEVICE"] and r2.status == Verdict.FAIL
 
@@ -124,10 +127,10 @@ def test_unreadable_and_occluded_ferrules_are_review():
     assert r.status == Verdict.PASS and row(r, "REF-D01", "upper").ferrules[1].text_source == "human_correction"
 
 
-def test_partial_device_is_review_never_defect():
+def test_partial_device_with_complete_local_evidence_matches():
     ref = two()
     r = run(v5(ref, [ref[0], replace(ref[1], partial=True, fraction=0.5)], tag="partial"))
-    assert r.status == Verdict.REVIEW and not codes(r, "defect")
+    assert r.status == Verdict.PASS and not codes(r, "defect")
 
 
 def test_multi_capacity_stacked_terminal():

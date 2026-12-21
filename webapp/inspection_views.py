@@ -12,6 +12,7 @@ from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from inspection_engine import load_settings
+from inspection_engine.issue_policy import operator_perception_notes
 from inspection_engine.redaction import redact
 from inspection_engine.schemas import ProcessingStatus
 from .forms import InspectionForm
@@ -19,6 +20,7 @@ from .access import actor, advanced_preview_allowed, projects_for
 from .models import InspectionDraft
 from .services.corrections import apply_inspection_label_edits, persist_inspection_corrections
 from .services.phase5 import compare_and_verify_safely
+from .services.comparison_policy import RECOMPARISON, record_policy_current
 from .services.inspections import (ReferenceUnavailable, eligible_references, get_reference_binding,
                                    publish_inspection, run_hierarchical_inspection, run_inspection)
 from .services.hierarchy import is_hierarchical
@@ -68,6 +70,7 @@ def inspect_page(request):
         "success_message": request.session.pop("panelsight_inspection_success", ""),
     }
     if draft and draft.perception:
+        context["operator_notes"] = operator_perception_notes(draft.perception)
         upper = draft.perception.get("upper", [])
         lower = draft.perception.get("lower", [])
         context["ferrule_rows"] = [
@@ -323,6 +326,8 @@ def submit_inspection(request, draft_id):
     status = record.comparison_status
     if status == record.ComparisonStatus.PENDING:
         status = compare_and_verify_safely(record.id)
+    elif record.current_comparison_id and not record_policy_current(record.current_comparison):
+        status = RECOMPARISON
     request.session["panelsight_inspection_success"] = (
         f"Inspection saved for Panel {record.panel_id}, {record.device_class}. Inspection ID: {record.id}. "
         f"Comparison status: {status}.")

@@ -23,18 +23,18 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from inspection_engine.coordinates import iou
+from inspection_engine.issue_policy import redundant_ferrule_observations
 from spatial_engine.geometry import DeviceFrame, center, r6
 from spatial_engine.schemas import ACCEPTED_STATUSES, Reason
 
-from .comparison import Comparator, coverage, ibox, inside
+from .comparison import Comparator, RESOLVABLE_ASSOCIATION_REASONS, coverage, ibox, inside
 from .correspondence import Pairing
 from .schemas import DeviceComparison, DeviceCorrespondence, LabelComparison, UnmatchedObservation, Verdict
 from .schemas_v2 import Diagnostic, DeviceWiring, FerruleWiring, RowWiring, WiringCheck
 from .sequence import align_with_offset, group_positions
 from .text import compare as compare_text, normalize
 
-RESOLVABLE = {Reason.BOUNDARY_ZONE, Reason.DEVICE_MARGIN_TOO_SMALL, Reason.OVERLAPPING_DEVICE_REGIONS,
-              Reason.ROW_MARGIN_TOO_SMALL, Reason.PHASE1_UNCERTAIN_ASSOCIATION}
+RESOLVABLE = RESOLVABLE_ASSOCIATION_REASONS
 
 
 @dataclass
@@ -44,7 +44,7 @@ class Member:
     v: float
     w: float
     h: float
-    basis: str                      # phase2_accepted | signature_constrained
+    basis: str                      # phase2_accepted | signature_constrained | geometry_constrained
     device_obs_id: str
     row: str
     duplicate: bool = False
@@ -89,6 +89,7 @@ class RowWork:
     region_inside: bool = False
     coverage_ok: bool = False
     oriented: bool = True
+    positive_frame: bool = False
 
     @property
     def key(self):
@@ -111,6 +112,8 @@ class WiringComparator(Comparator):
     # ------------------------------------------------------------------ run
     def run(self):
         self._global_findings_v2()
+        if not self.pairings:
+            self._inconclusive("no_reference_devices", "No required reference devices could be compared.")
         for p in self.pairings:
             self._device_level(p)
         for p in self.pairings:
@@ -133,17 +136,25 @@ class WiringComparator(Comparator):
     # ------------------------------------------------------------------ global
     def _global_findings_v2(self):
         ev = self.ev
+        self._check_identity_evidence()
         if not self.sig.approval.completeness_confirmed:
             self.f.add("REFERENCE_INCOMPLETE", "reference_image_review_with_unresolved_evidence",
                        "The reviewed reference contains unresolved evidence. A complete wiring match cannot be confirmed.",
                        evidence="uncertain", supporting_evidence={
                            "unassigned_reference_observations": list(self.sig.unassigned_reference_observations)})
+            self._reference_inventory()
         for _, message in ev.notes:
             self.f.add("EVIDENCE_NOT_VERIFIED", "evidence_identity_not_recomputed", message, evidence="uncertain")
         if not self.insp_complete:
             self.f.add("INCOMPLETE_INSPECTION_COVERAGE", "perception_blocking_issues",
                        "Inspection perception reports incomplete or malformed extraction.", evidence="uncertain",
                        supporting_evidence={"issues": sorted({i.code.value for i in ev.inspection.perception.issues})})
+        lost = sorted({i.code.value for i in ev.inspection.perception.issues} &
+                      {"RESPONSE_TRUNCATED", "LIMIT_EXCEEDED", "MALFORMED_OBSERVATION"})
+        if lost:
+            self._inconclusive("extraction_lost_observations",
+                               "Inspection extraction may omit devices or ferrules. Recapture or reprocess the crop.",
+                               supporting_evidence={"extraction_issues": lost})
         q = ev.inspection.perception.image_quality
         qp = self.wcfg.quality
         severe = []
@@ -155,7 +166,7 @@ class WiringComparator(Comparator):
             severe.append("severe_clipping")
         if severe:
             self.f.add("INCOMPLETE_INSPECTION_COVERAGE", "severe_image_quality",
-                       "Image quality is too low for an automatic PASS; recapture the crop.", evidence="uncertain",
+                       "The global image quality estimate is low. Required observations are evaluated individually.", evidence="uncertain",
                        supporting_evidence={"conditions": severe, "blur_score": q.blur_score,
                                             "dark_fraction": q.dark_fraction, "clipped_fraction": q.clipped_fraction})
         elif q.warnings:
@@ -172,6 +183,28 @@ class WiringComparator(Comparator):
             self.diagnostics.append(Diagnostic(code="TERMINAL_MODEL_PROVISIONAL", message="Terminal geometry is not "
                                                "independently verified; rows are compared with the approved wiring signature.",
                                                detail={"slot_model_quality": mq}))
+
+    def _reference_inventory(self):
+        """Unassigned reference evidence matters when it could belong to an inspected row."""
+        known = [f for d in self.sig.devices for pos in d.positions() for f in pos.ferrules]
+        for oid in self.sig.unassigned_reference_observations:
+            o = self.ref_obs.get(oid)
+            # Reference signature boxes are relative. Compare in each device frame.
+            duplicate = bool(o and o.box_px and any(
+                (original := self.ref_obs.get(f.obs_id)) and original.box_px and normalize(o.text) == normalize(f.text)
+                and iou(o.box_px, original.box_px) >= self.cfg.ferrules.duplicate_iou for f in known))
+            relevant = not (o and o.box_px)
+            if o and o.box_px:
+                for d in self.sig.devices:
+                    frame = DeviceFrame.from_box(d.box_px, d.frame_angle_deg)
+                    u, v = frame.to_rel_point(*center(o.box_px))
+                    for row in (d.upper, d.lower):
+                        if -self.tol.boundary_expansion_u <= u <= 1 + self.tol.boundary_expansion_u and row.band_v[0] - self.tol.max_v <= v <= row.band_v[1] + self.tol.max_v:
+                            relevant = True
+            if relevant and not duplicate:
+                self._inconclusive("reference_required_observation_unresolved",
+                    "An unassigned reference observation may belong to a required row. Review the reference inventory.",
+                    expected_obs_ids=[oid], expected_box_px=ibox(o.box_px) if o else None)
 
     # ------------------------------------------------------------------ devices (absence evidence for devices)
     def _absence_decision(self, kind, target, projected):
@@ -249,8 +282,10 @@ class WiringComparator(Comparator):
             fid = self.f.add("REFERENCE_INCOMPLETE", "reference_label_unreliable",
                              "The reference device label is unresolved.", evidence="uncertain",
                              row="label", **self._ids(p), expected_obs_ids=[sd.label.obs_id])
+            required = self._inconclusive("required_label_unresolved", "The required reference device label is unresolved.",
+                                          row="label", **self._ids(p), expected_obs_ids=[sd.label.obs_id])
             self.label_results[self._dev_key(p)] = LabelComparison(
-                status="REFERENCE_UNRELIABLE", verdict=Verdict.REVIEW, expected_obs_id=sd.label.obs_id, finding_ids=[fid])
+                status="REFERENCE_UNRELIABLE", verdict=Verdict.REVIEW, expected_obs_id=sd.label.obs_id, finding_ids=[fid, required])
             return
         super()._label(p)
 
@@ -269,6 +304,9 @@ class WiringComparator(Comparator):
                          region_inside=inside(region, self.width, self.height), oriented=oriented)
             rw.coverage_ok = rw.region_inside and rw.inspection_state in ("present", "empty") and \
                 fr.reliability == "reliable" and dev.visibility.status == "visible"
+            # A visibility estimate alone cannot invalidate positively observed positions.
+            # Absence and surplus still use the stricter coverage_ok gate.
+            rw.positive_frame = self._positive_device_frame(p)
             rw.exp = [ExpItem(pos, f) for pos in srow.positions for f in pos.ferrules]
             self.rows[rw.key] = rw
 
@@ -290,8 +328,16 @@ class WiringComparator(Comparator):
 
     def _membership(self, wired):
         by_insp = {p.insp.obs_id: p for p in wired}
+        redundant = redundant_ferrule_observations(self.insp_obs.values())
         for a in sorted(self.assoc.values(), key=lambda a: a.obs_id):
             o = self.effective(a.obs_id)
+            if (a.obs_id in redundant and not o.conflict and
+                    self.effective(redundant[a.obs_id]).reliable):
+                self.f.add("DUPLICATE_DETECTION", "unreadable_repeat_of_readable_box",
+                           "An unreadable repeat shares the exact box of a readable observation.",
+                           evidence="uncertain", observed_obs_ids=[a.obs_id, redundant[a.obs_id]], observed_box_px=o.box)
+                self.handled.add(a.obs_id)
+                continue
             if a.status in ACCEPTED_STATUSES:
                 if a.selected_parent_device_id in by_insp:
                     rw = self.rows[(self.sig_by_obs[by_insp[a.selected_parent_device_id].ref.obs_id].device_key, a.selected_row)]
@@ -301,7 +347,7 @@ class WiringComparator(Comparator):
                     self.handled.add(a.obs_id)
                 continue
             resolvable = (a.ferrule_box_px is not None and a.status.value in ("ambiguous", "insufficient_evidence")
-                          and set(a.reasons) <= RESOLVABLE and not o.duplicate_flag)
+                          and set(a.reasons) <= RESOLVABLE)
             fits = []
             if resolvable:
                 for c in a.candidates:
@@ -318,6 +364,22 @@ class WiringComparator(Comparator):
                 rw.members.append(Member(o, u, v, w_, h_, "signature_constrained", rw.p.insp.obs_id, rw.row))
                 self.handled.add(a.obs_id)
                 continue
+            # A distinct surplus may fall outside every approved position. A
+            # single physical row can still establish ownership from its frame.
+            if resolvable and not fits and all(not c.passed_gates or c.device_obs_id in by_insp for c in a.candidates):
+                physical = []
+                for c in a.candidates:
+                    if not c.passed_gates or c.device_obs_id not in by_insp:
+                        continue
+                    rw = self.rows[(self.sig_by_obs[by_insp[c.device_obs_id].ref.obs_id].device_key, c.row)]
+                    u, v, w_, h_ = self._rel(rw.frame, a.ferrule_box_px)
+                    if rw.positive_frame and rw.oriented and 0 <= u <= 1 and self._in_region(rw, a.ferrule_box_px):
+                        physical.append((rw, u, v, w_, h_))
+                if len(physical) == 1:
+                    rw, u, v, w_, h_ = physical[0]
+                    rw.members.append(Member(o, u, v, w_, h_, "geometry_constrained", rw.p.insp.obs_id, rw.row))
+                    self.handled.add(a.obs_id)
+                    continue
             touching = [rw for rw in self.rows.values() if self._in_region(rw, a.ferrule_box_px)]
             if not touching:
                 continue        # handled by _outside_observations
@@ -337,10 +399,32 @@ class WiringComparator(Comparator):
                                                            reason="association_not_accepted", finding_ids=[fid]))
             self.handled.add(a.obs_id)
         for rw in self.rows.values():
-            for m in rw.members:
-                if not m.duplicate and any(x is not m and x.obs.box and m.obs.box and
-                                           iou(x.obs.box, m.obs.box) >= self.cfg.ferrules.duplicate_iou for x in rw.members):
-                    m.duplicate = True
+            # Collapse repeated detections of the same readable object. Conflicting
+            # overlapping readings remain unresolved and cannot produce a match.
+            kept = []
+            for m in sorted(rw.members, key=lambda m: (m.basis != "phase2_accepted", m.obs_id)):
+                same = next((x for x in kept if x.obs.reliable and m.obs.reliable and x.obs.box and m.obs.box and
+                             normalize(x.obs.text) == normalize(m.obs.text) and
+                             iou(x.obs.box, m.obs.box) >= self.cfg.ferrules.duplicate_iou), None)
+                if same:
+                    self.f.add("DUPLICATE_DETECTION", "same_readable_physical_observation", "Repeated detection of one ferrule.",
+                               evidence="uncertain", row=rw.row, **self._ids(rw.p),
+                               observed_obs_ids=[same.obs_id, m.obs_id], observed_box_px=m.obs.box)
+                    continue
+                m.duplicate = False
+                kept.append(m)
+            rw.members = kept
+            for m in kept:
+                m.duplicate = any(x is not m and x.obs.box and m.obs.box and
+                                  iou(x.obs.box, m.obs.box) >= self.cfg.ferrules.duplicate_iou for x in kept)
+            remaining = []
+            for oid, fid, box in rw.blockers:
+                o = self.effective(oid)
+                if o.reliable and box and any(m.obs.reliable and m.obs.box and normalize(m.obs.text) == normalize(o.text)
+                                              and iou(m.obs.box, box) >= self.cfg.ferrules.duplicate_iou for m in kept):
+                    continue
+                remaining.append((oid, fid, box))
+            rw.blockers = remaining
 
     def _projection(self, rw: RowWork, pos):
         v0 = min(f.rel_box[1] for f in pos.ferrules)
@@ -371,7 +455,8 @@ class WiringComparator(Comparator):
         if rw.blockers:
             rw.checks.append(WiringCheck(name="unresolved_observations", passed=False, observed=len(rw.blockers)))
         # ---- fast positive path
-        if (rw.coverage_ok and rw.oriented and not rw.blockers and len(groups) == len(positions)
+        positive_coverage = self._positive_coverage(rw)
+        if (positive_coverage and rw.oriented and not rw.blockers and len(groups) == len(positions)
                 and len(members) == rw.sig_row.expected_count and not any(m.duplicate for m in members)):
             ok = True
             for pos, g in zip(positions, groups):
@@ -400,6 +485,15 @@ class WiringComparator(Comparator):
                     rw.extra.append([m, None, []])
         self._match_pairs(rw)
         self._spacing_ok(rw, rw.pairs)
+
+    def _positive_coverage(self, rw):
+        """Positive matches require visible, in-image evidence at each expected position.
+
+        Global visibility estimates are useful for absence decisions, but do not outweigh
+        the actual geometry and readable observations of a complete row.
+        """
+        return (getattr(rw, "positive_frame", False) and rw.inspection_state in ("present", "empty")
+                and all(m.obs.box and inside(m.obs.box, self.width, self.height) for m in rw.members))
 
     def _reset(self, rw):
         for e in rw.exp:
@@ -431,7 +525,7 @@ class WiringComparator(Comparator):
                 e.reasons = [f"position_within_tolerance du={e.du}<= {pos.tol_u} dv={e.dv}<= {pos.tol_v}" if e.within
                              else f"position_deviation du={e.du} (tol {pos.tol_u}) dv={e.dv} (tol {pos.tol_v})",
                              "ocr_exact_match", f"association_{m.basis}"]
-                if not e.within or m.duplicate or not rw.coverage_ok or rw.blockers:
+                if not e.within or m.duplicate or not self._positive_coverage(rw) or rw.blockers:
                     all_ok = False
             for m in pending:
                 all_ok = False
@@ -465,7 +559,7 @@ class WiringComparator(Comparator):
 
     # ------------------------------------------------------------------ classification
     def _placement_reliable(self, rw, m, pos=None) -> bool:
-        if m.duplicate or not rw.coverage_ok or not rw.oriented or any(
+        if m.duplicate or not self._positive_coverage(rw) or not rw.oriented or any(
                 b[2] and m.obs.box and iou(b[2], m.obs.box) > 0 for b in rw.blockers):
             return False
         if pos is None:
@@ -532,9 +626,10 @@ class WiringComparator(Comparator):
                         done.add(id(mm))
                     continue
                 ok = self._placement_reliable(rw, m, here_pos)
-                # Sleeve boxes do not establish the physical connection point.
+                # A verified terminal interval can establish a distinct physical position.
                 if relation == "position":
-                    ok = False
+                    ok = bool(ok and here_pos and here_pos.verified_terminal and e2.pos.verified_terminal and
+                              here_pos.verified_terminal.start <= m.u - rw.offset <= here_pos.verified_terminal.end)
                 code = {"position": "WRONG_TERMINAL_POSITION", "row": "FERRULE_WRONG_ROW",
                         "device": "FERRULE_WRONG_DEVICE"}[relation] if ok else "SUSPECTED_FERRULE_DEVIATION"
                 terminal = e2.pos.verified_terminal
@@ -696,9 +791,10 @@ class WiringComparator(Comparator):
     def _extra(self, rw, item, ids):
         m = item[0]
         dup = m.duplicate
-        distinct = not dup and m.basis == "phase2_accepted"
-        confirm = (distinct and rw.coverage_ok and rw.oriented and not rw.blockers and self.insp_complete
-                   and self.images_verified and not any(abs(m.u - rw.offset - p.u_center) <= p.tol_u for p in rw.sig_row.positions))
+        distinct = not dup and m.basis in ("phase2_accepted", "signature_constrained", "geometry_constrained")
+        confirm = (distinct and m.obs.reliable and self._positive_coverage(rw) and rw.oriented and not rw.blockers
+                   and rw.sig_row.completeness in ("complete", "empty") and self.images_verified
+                   and not any(abs(m.u - rw.offset - p.u_center) <= p.tol_u for p in rw.sig_row.positions))
         if dup:
             code, reason, evid = "DUPLICATE_DETECTION", "overlapping_ferrule_detections", "uncertain"
         elif confirm:
@@ -810,6 +906,8 @@ class WiringComparator(Comparator):
         for e in rw.exp:
             m = e.member
             status = e.status or ("MATCH" if e.state == "matched" else "UNCERTAIN")
+            if status in ("DUPLICATE_DETECTION", "POSITION_DEVIATION"):
+                status = "UNCERTAIN"
             fids = sorted(set(e.finding_ids))
             verdict = self._verdict(fids, status == "MATCH")
             ferrules.append(FerruleWiring(
@@ -825,6 +923,8 @@ class WiringComparator(Comparator):
                 match_reasons=e.reasons if status == "MATCH" else [], finding_ids=fids))
         for item in rw.extra:
             m = item[0]
+            if not self.f.operator_ids(item[2]):
+                continue  # Unconfirmed surplus remains in technical diagnostics.
             status = item[-1] if isinstance(item[-1], str) and item[-1].isupper() else "UNCERTAIN"
             fids = sorted(set(item[2]))
             ferrules.append(FerruleWiring(observed_obs_id=m.obs_id, observed_text=m.obs.text,
@@ -834,9 +934,14 @@ class WiringComparator(Comparator):
                                           observed_box_px=m.obs.box, finding_ids=fids))
         fids = sorted(set(rw.finding_ids))
         cats = {self.f.category(i) for i in fids}
-        all_match = all(f.status == "MATCH" for f in ferrules) and len(rw.members) == rw.sig_row.expected_count
+        spacing_ok = all(c.passed is not False for c in rw.checks if c.name == "neighbour_spacing")
+        matched_members = [e.member for e in rw.exp if e.state == "matched" and e.member]
+        conflicting = any(box and m.obs.box and iou(box, m.obs.box) >= self.cfg.ferrules.duplicate_iou
+                          for _, _, box in rw.blockers for m in matched_members)
+        all_match = (all(f.status == "MATCH" for f in ferrules) and len(matched_members) == rw.sig_row.expected_count
+                     and spacing_ok and not conflicting and rw.sig_row.completeness != "unresolved")
         if rw.sig_row.completeness == "empty":
-            all_match = all_match and not rw.members and rw.inspection_state == "empty"
+            all_match = all_match and not ferrules and rw.inspection_state == "empty" and rw.coverage_ok
             rw.checks.append(WiringCheck(name="empty_row_visible", passed=rw.inspection_state == "empty",
                                          observed=rw.inspection_state))
             if not rw.members and rw.inspection_state != "empty" and not fids:
@@ -846,19 +951,22 @@ class WiringComparator(Comparator):
                 fids = [fid]; cats = {"review"}
         if "defect" in cats:
             status = "MISMATCH"
-        elif cats or not all_match or not rw.coverage_ok or not rw.oriented:
+        elif cats & {"review", "error"} or not all_match or not self._positive_coverage(rw) or not rw.oriented:
             status = "REVIEW"
         else:
             status = "MATCH"
-        if status == "REVIEW" and not cats:
-            fid = self.f.add("INCOMPLETE_INSPECTION_COVERAGE", "row_not_fully_matched",
-                             f"The {rw.row} row of {rw.sig_dev.device_key} could not be fully matched.",
-                             evidence="uncertain", row=rw.row, **self._ids(rw.p))
+        if status == "REVIEW" and not cats & {"review", "error"}:
+            fid = self._inconclusive("row_not_fully_matched",
+                                     f"The {rw.row} row of {rw.sig_dev.device_key} could not be reliably matched. "
+                                     "Review the required positions and visibility.",
+                                     row=rw.row, **self._ids(rw.p), projected_expected_box_px=rw.region)
             fids = sorted({*fids, fid})
         verdict = {"MATCH": Verdict.PASS, "MISMATCH": Verdict.FAIL}.get(status, Verdict.REVIEW)
-        observed_seq = [m.obs.text if m.obs.reliable else None for m in sorted(rw.members, key=lambda m: (m.u, m.obs_id))]
+        public_ids = {f.observed_obs_id for f in ferrules if f.observed_obs_id}
+        public_members = [m for m in rw.members if m.obs_id in public_ids]
+        observed_seq = [m.obs.text if m.obs.reliable else None for m in sorted(public_members, key=lambda m: (m.u, m.obs_id))]
         return RowWiring(row=rw.row, completeness_expected=rw.sig_row.completeness, row_visibility_inspection=rw.inspection_state,
-                         expected_count=rw.sig_row.expected_count, observed_count=len(rw.members),
+                         expected_count=rw.sig_row.expected_count, observed_count=len(public_members),
                          expected_sequence=rw.sig_row.sequence(), observed_sequence=observed_seq, path=rw.path,
                          row_offset_u=rw.offset, terminal_basis=rw.sig_row.terminal_basis, status=status, verdict=verdict,
                          checks=rw.checks, ferrules=ferrules, projected_region_px=rw.region, finding_ids=fids)
@@ -867,9 +975,15 @@ class WiringComparator(Comparator):
         devices, wiring = [], []
         for p in self.pairings:
             key = self._dev_key(p)
+            self._required_device_inconclusive(p, self.device_findings.get(key, []))
             model_dev = self.model_by_obs.get(p.ref.obs_id) if p.ref else None
             sd = self.sig_by_obs.get(p.ref.obs_id) if p.ref else None
             dev_fids = sorted(dict.fromkeys(self.device_findings.get(key, [])))
+            if not p.ref and not self.f.operator_ids(dev_fids):
+                self.diagnostics.append(Diagnostic(code="UNCONFIRMED_INSPECTION_DEVICE",
+                    message="An unpaired inspection detection has no confirmed surplus evidence.",
+                    detail={"obs_id": p.insp.obs_id, "reasons": p.reasons}))
+                continue
             label = self.label_results.get(key) or LabelComparison(status="NOT_COMPARED", verdict=Verdict.REVIEW)
             rows = []
             if sd is not None:
@@ -901,17 +1015,24 @@ class WiringComparator(Comparator):
         devices.sort(key=lambda d: (0, order[d.reference_device_obs_id]) if d.reference_device_obs_id
                      else (1, iorder[d.inspection_device_obs_id]))
         wiring.sort(key=lambda w: order[w.reference_device_obs_id])
+        public_keys = {(d.reference_device_obs_id, d.inspection_device_obs_id) for d in devices}
         correspondences = [DeviceCorrespondence(
             reference_device_obs_id=p.ref.obs_id if p.ref else None,
             reference_device_key=self.model_by_obs[p.ref.obs_id].reference_device_key if p.ref and p.ref.obs_id in self.model_by_obs else None,
             inspection_device_obs_id=p.insp.obs_id if p.insp else None, status=p.status, reliable=p.reliable, cost=p.cost,
-            margin=p.margin, label_corroboration=p.label_corroboration, reasons=p.reasons) for p in self.pairings]
+            margin=p.margin, label_corroboration=p.label_corroboration, reasons=p.reasons) for p in self.pairings
+            if (p.ref.obs_id if p.ref else None, p.insp.obs_id if p.insp else None) in public_keys]
         correspondences.sort(key=lambda c: (0, order[c.reference_device_obs_id]) if c.reference_device_obs_id
                              else (1, iorder[c.inspection_device_obs_id]))
         seen, unmatched = set(), []
         for u in sorted(self.unmatched_obs, key=lambda u: u.obs_id):
+            if u.finding_ids and not self.f.operator_ids(u.finding_ids):
+                continue
             if u.obs_id not in seen:
                 seen.add(u.obs_id)
                 unmatched.append(u.model_copy(update={"finding_ids": sorted(dict.fromkeys(u.finding_ids))}))
+        self.diagnostics.extend(Diagnostic(code=f.code, message=f.message, detail=f.model_dump(mode="json"))
+                                for f in self.f.diagnostics())
         diagnostics = sorted(self.diagnostics, key=lambda d: (d.code, str(d.detail.get("obs_id", ""))))
-        return devices, correspondences, unmatched, self.f.sorted(), wiring, diagnostics
+        return (self.f.clean_references(devices), correspondences, self.f.clean_references(unmatched),
+                self.f.clean_references(self.f.sorted()), self.f.clean_references(wiring), diagnostics)

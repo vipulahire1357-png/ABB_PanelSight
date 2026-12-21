@@ -25,7 +25,8 @@
     {% if export_state == 'missing' %}<p class="notice">The original comparison export is missing. This report uses the verified database snapshot.</p>
     {% elif export_state == 'invalid' %}<p class="error-banner">The original comparison export failed integrity checks. This report uses the verified database snapshot.</p>{% endif %}
     {% if record and not current %}<strong>Historical comparison revision {{ record.revision }}.</strong> {% endif %}
-    {% if report %}{{ report.status_reason }}
+    {% if policy_stale %}This comparison used an earlier policy. Recompare the stored evidence to obtain current results.
+    {% elif report %}{{ report.status_reason }}
     {% elif report_problem %}{{ report_problem }}
     {% else %}A comparison result is not yet available for this inspection.{% endif %}
   </div>
@@ -33,7 +34,7 @@
   {% if claim_active %}<p class="review-caption">Comparison is currently running.</p>{% endif %}
   {% if retry_allowed %}
   <form method="post" action="{% url 'webapp:inspection_retry' inspection.id %}{% if back_query %}?{{ back_query }}{% endif %}">
-    {% csrf_token %}<button class="button primary" type="submit">Retry comparison</button>
+    {% csrf_token %}<button class="button primary" type="submit">{% if policy_stale %}Recompare with current policy{% else %}Retry comparison{% endif %}</button>
     <span class="review-caption">Uses stored evidence and makes no AI request.</span>
   </form>
   {% endif %}
@@ -54,16 +55,16 @@
   <div class="evidence-grid">
     {% for viewer in viewers %}{% include "webapp/_review_viewer.html" with viewer=viewer only %}{% endfor %}
   </div>
-  {% if phase4_report and report.status != 'ERROR' %}<p><a class="button secondary small" target="_blank" rel="noopener" href="{% url 'webapp:inspection_review_image' inspection.id 'inspection' %}?revision={{ record.id }}&amp;annotation=1">Open OpenCV comparison annotation</a></p>{% endif %}
+  {% if phase4_report and report.status != 'ERROR' %}<p><a class="button secondary small" target="_blank" rel="noopener" href="{% url 'webapp:inspection_review_image' inspection.id 'inspection' %}?revision={{ record.id }}&amp;annotation=1{% if active_page == 'history' %}&amp;history=1{% endif %}">Open OpenCV comparison annotation</a></p>{% endif %}
   {% if not hierarchical %}<p class="review-caption">Dashed boxes show projected expected positions. Reference boxes provide context. A yellow marker on a red box indicates an additional attention finding. Select a finding to highlight its available locations.</p>{% endif %}
 </section>
-{% if phase4_report %}
+{% if policy_stale %}
+{% elif phase4_report %}
 <section class="panel">
   <div class="section-heading"><div class="section-index">02</div><div><h2>Device comparison</h2>
     <p>{{ report.summary.inspection_devices }} inspected devices · {{ report.summary.reference_devices }} reference devices</p></div></div>
   {% if presentation.wiring %}
     {% include "webapp/_wiring_rows.html" with wiring=presentation.wiring %}
-    {% if report.diagnostics %}<details><summary>Technical diagnostics</summary><ul>{% for diagnostic in report.diagnostics %}<li>{{ diagnostic.code }} · {{ diagnostic.message }}</li>{% endfor %}</ul></details>{% endif %}
   {% else %}
   {% for device in report.devices %}
   <article class="panel">
@@ -78,14 +79,14 @@
 </section>
 <section class="panel">
   <div class="section-heading"><div class="section-index">03</div><div><h2>Confirmed defects</h2><p>{{ report.summary.defects }} confirmed findings.</p></div></div>
-  {% if report.defects %}{% include "webapp/_review_issues.html" with presentation=presentation category="defect" only %}
+  {% if "defect" in presentation.issue_categories %}{% include "webapp/_review_issues.html" with presentation=presentation category="defect" only %}
   {% else %}<p>No confirmed defects.</p>{% endif %}
 </section>
 <section class="panel">
   <div class="section-heading"><div class="section-index">04</div><div><h2>Attention and processing issues</h2></div></div>
-  {% if report.review_issues %}<h3>Review required</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="review" only %}{% endif %}
-  {% if report.errors %}<h3>Processing errors</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="error" only %}{% endif %}
-  {% if not report.review_issues and not report.errors %}<p>No unresolved findings.</p>{% endif %}
+  {% if "review" in presentation.issue_categories %}<h3>Review required</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="review" only %}{% endif %}
+  {% if "error" in presentation.issue_categories %}<h3>Processing errors</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="error" only %}{% endif %}
+  {% if "review" not in presentation.issue_categories and "error" not in presentation.issue_categories %}<p>No unresolved findings.</p>{% endif %}
   {% for candidate in absence_reviews %}
   <form method="post" action="{% url 'webapp:attest_absence' inspection.id %}" class="panel">
     {% csrf_token %}
@@ -123,12 +124,12 @@
     {% include 'webapp/_hierarchy_devices.html' with perception=hierarchical_evidence.inspection mode='history' %}
   {% else %}<p class="error-banner">Device observations could not be verified.</p>{% endif %}
 </section>
-{% if report.defects or report.review_issues %}
+{% if "defect" in presentation.issue_categories or "review" in presentation.issue_categories %}
 <section class="panel">
   <div class="section-heading"><div class="section-index">03</div><div><h2>Device label findings</h2>
     <p>Label findings use the inspected device evidence. Full hierarchical comparison remains unsupported.</p></div></div>
-  {% if report.defects %}<h3 class="subheading">Confirmed defects</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="defect" only %}{% endif %}
-  {% if report.review_issues %}<h3 class="subheading">Review required</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="review" only %}{% endif %}
+  {% if "defect" in presentation.issue_categories %}<h3 class="subheading">Confirmed defects</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="defect" only %}{% endif %}
+  {% if "review" in presentation.issue_categories %}<h3 class="subheading">Review required</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="review" only %}{% endif %}
 </section>
 {% endif %}
 {% elif report %}
@@ -148,15 +149,15 @@
 <section class="panel">
   <div class="section-heading"><div class="section-index">04</div><div><h2>Confirmed defects</h2>
     <p>{{ report.summary.defects }} confirmed issue records. Related swap findings may describe the same positions.</p></div></div>
-  {% if report.defects %}{% include "webapp/_review_issues.html" with presentation=presentation category="defect" only %}
+  {% if "defect" in presentation.issue_categories %}{% include "webapp/_review_issues.html" with presentation=presentation category="defect" only %}
   {% else %}<p class="review-caption">No confirmed defects in this comparison.</p>{% endif %}
 </section>
 <section class="panel">
   <div class="section-heading"><div class="section-index">05</div><div><h2>Attention and processing issues</h2>
     <p>Uncertain observations and operational errors remain separate from confirmed defects.</p></div></div>
-  {% if report.review_issues %}<h3 class="subheading">Review issues</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="review" only %}{% endif %}
-  {% if report.errors %}<h3 class="subheading">Processing errors</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="error" only %}{% endif %}
-  {% if not report.review_issues and not report.errors %}<p class="review-caption">No unresolved attention or processing issues in this comparison.</p>{% endif %}
+  {% if "review" in presentation.issue_categories %}<h3 class="subheading">Review issues</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="review" only %}{% endif %}
+  {% if "error" in presentation.issue_categories %}<h3 class="subheading">Processing errors</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="error" only %}{% endif %}
+  {% if "review" not in presentation.issue_categories and "error" not in presentation.issue_categories %}<p class="review-caption">No unresolved attention or processing issues in this comparison.</p>{% endif %}
 </section>
 <section class="panel">
   <details><summary class="details-heading">Advanced comparison details</summary>

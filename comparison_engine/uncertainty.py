@@ -16,6 +16,8 @@ from .corrections import ObservationAudit
 from .geometry import box_problem, center, iou
 from statistics import median
 
+from inspection_engine.issue_policy import perception_diagnostic
+
 OCR_CODES = {
     "observation_unreadable", "observation_ambiguous", "verification_conflict", "verification_unresolved",
     "device_name_unreadable",
@@ -99,7 +101,7 @@ def assess_observation(obs, audit_state: ObservationAudit, width: int, height: i
     duplicate = bool(codes & DUPLICATE_CODES)
     structural = sorted(codes & STRUCTURAL_CODES)
     known = OCR_CODES | LOCALIZATION_CODES | DUPLICATE_CODES | STRUCTURAL_CODES | INFO_CODES | {"observation_occluded"}
-    unknown = codes - known
+    unknown = {c for c in codes - known if not perception_diagnostic(c)}
     if unknown or (getattr(obs, "needs_review", False) and not codes):
         structural.append("unclassified_review_flag")
     unaudited = any(p.startswith("unaudited_") or p.startswith("invalid_") or p == "field_not_permitted"

@@ -36,14 +36,23 @@ def test_missing_device_id_location_cannot_pass():
     assert result.device_id.status == "AMBIGUOUS_DEVICE_ID"
 
 
-def test_overlapping_detections_are_rechecked_without_provider_flags():
+def test_identical_overlapping_detections_are_deduplicated_without_provider_flags():
     def alter(perception):
         duplicate = copy.deepcopy(perception["upper"][0])
         duplicate["obs_id"] = "U99"
         perception["upper"].append(duplicate)
     result = compare_case(syn.make_case(insp_edit=alter, insp_original_edit=alter))
-    assert result.status.value == "REVIEW"
-    assert not result.defects
+    assert result.status.value == "PASS"
+    assert not result.defects and not result.review_issues
+
+
+def test_conflicting_overlapping_detections_cannot_pass():
+    def alter(perception):
+        duplicate = copy.deepcopy(perception["upper"][0])
+        duplicate.update(obs_id="U99", text="CONFLICTING-ID")
+        perception["upper"].append(duplicate)
+    result = compare_case(syn.make_case(insp_edit=alter, insp_original_edit=alter))
+    assert result.status.value != "PASS" and not result.defects
 
 
 def test_unexplained_processing_review_cannot_pass():
@@ -55,22 +64,28 @@ def test_unexplained_processing_review_cannot_pass():
 
 
 @pytest.mark.parametrize("obs_id", ["U01", "unknown-observation"])
-def test_scoped_warning_without_matching_observation_flags_requires_review(obs_id):
+def test_scoped_localization_diagnostic_does_not_override_positive_geometry(obs_id):
     def alter(perception):
         perception["issues"].append({"code": "unresolved_localization", "severity": "review",
                                      "message": "Location requires review.", "obs_id": obs_id})
     result = compare_case(syn.make_case(insp_edit=alter, insp_original_edit=alter))
-    assert result.status.value == "REVIEW"
-    assert any(i.code == "PERCEPTION_WARNING" for i in result.review_issues)
+    assert result.status.value == "PASS" and not result.review_issues
 
 
-def test_reference_scoped_warning_without_matching_flags_blocks_pass():
+def test_reference_localization_diagnostic_does_not_override_positive_geometry():
     def alter(perception):
         perception["issues"].append({"code": "unresolved_localization", "severity": "review",
                                      "message": "Location requires review.", "obs_id": "U01"})
     result = compare_case(syn.make_case(ref_edit=alter, ref_original_edit=alter))
-    assert result.status.value == "REVIEW"
-    assert any(i.code == "REFERENCE_INCOMPLETE" for i in result.review_issues)
+    assert result.status.value == "PASS" and not result.review_issues
+
+
+def test_legacy_model_diagnostic_flags_do_not_override_positive_evidence():
+    def alter(perception):
+        perception["status"] = "NEEDS_REVIEW"
+        perception["model_issues"] = ["partial_visibility", "duplicate_detection"]
+    result = compare_case(syn.make_case(insp_edit=alter, insp_original_edit=alter))
+    assert result.status.value == "PASS" and not result.review_issues
 
 
 def test_audited_device_name_correction_resolves_name_only_warning():

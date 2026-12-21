@@ -9,8 +9,10 @@ from django.core.paginator import Paginator
 from django.db.models import Count, Exists, OuterRef, Q
 from django.urls import reverse
 from inspection_engine.v2_labels import label_assessment
+from inspection_engine.issue_policy import perception_attention, is_technical
 
 from ..models import Inspection, InspectionDraft, PanelInspectionBatch
+from .comparison_policy import POLICY_ALGORITHMS, RECOMPARISON, record_policy_current
 from .hierarchy import is_hierarchical, parse_perception
 
 S = InspectionDraft.State
@@ -21,36 +23,31 @@ FILTERS = ("all", "processing", "ready", "attention", "submitted")
 
 def device_summary(draft, result=None):
     p = draft.perception or {}
-    if is_hierarchical(p):
-        observations = [o for d in [*p.get("devices", []), *p.get("partial_devices", [])]
-                        for o in [d["device_id"], *d.get("upper", []), *d.get("lower", []), *d.get("unassigned", [])]]
-        observations.extend(p.get("unassigned", []))
-    else:
-        observations = ([p["device_id"]] if p.get("device_id") else []) + [
-            *p.get("upper", []), *p.get("lower", []), *p.get("unassigned", [])]
-    ocr = [o for o in observations if o.get("status") in ("unreadable", "ambiguous")]
-    warned = {o.get("obs_id") for o in observations + ([p["device"]] if p.get("device") else [])
-              if o.get("needs_review") or o.get("status") == "occluded"}
-    issues = [i for i in p.get("issues", []) if i.get("severity") in ("review", "error")]
-    warned.update(i.get("obs_id") for i in issues)
-    global_warnings = len(p.get("model_issues", [])) + len((p.get("image_quality") or {}).get("warnings", []))
-    warning_count = len(warned - {None}) + int(None in warned) + global_warnings
-    review = p.get("status") == "NEEDS_REVIEW"
+    ocr_count, warning_count = perception_attention(p)
+    stale = bool(result and result.current_comparison_id and not record_policy_current(result.current_comparison))
     if draft.state == S.ERROR:
         priority, label, reason = 0, "Processing Error", draft.last_error or "Processing failed. Retry this device."
     elif draft.state in (S.QUEUED, S.PROCESSING):
         priority, label, reason = 4, "Queued" if draft.state == S.QUEUED else "Processing", ""
-    elif ocr:
+    elif stale:
+        priority, label, reason = 3, "Recomparison required", "Stored evidence needs comparison with the current policy."
+    elif result and result.comparison_status == "FAIL":
+        priority, label, reason = 0, "Defect found", "Confirmed comparison defect"
+    elif result and result.comparison_status in ("REVIEW", "ERROR"):
+        priority, label, reason = 2, "Needs Review", "Comparison requires attention"
+    elif result and result.comparison_status == "PASS":
+        priority, label, reason = 3, "Passed", ""
+    elif ocr_count:
         priority, label, reason = 1, "Needs Review", "Unreadable or ambiguous OCR"
-    elif review or warning_count:
-        priority, label, reason = 2, "Needs Review", "Visibility, image quality or structural warnings"
+    elif warning_count:
+        priority, label, reason = 2, "Needs Review", "Required evidence is occluded or has invalid geometry"
     else:
         priority, label, reason = 3, "Complete", ""
     summary = {
         "id": draft.id, "name": draft.golden_reference.registered_name, "state": draft.state,
         "revision": draft.revision, "label": label, "reason": reason, "priority": priority,
-        "warning_count": warning_count, "ocr_count": len(ocr), "error": draft.last_error,
-        "result_id": result.id if result else None, "comparison": result.comparison_status if result else "",
+        "warning_count": warning_count, "ocr_count": ocr_count, "error": draft.last_error,
+        "result_id": result.id if result else None, "comparison": RECOMPARISON if stale else result.comparison_status if result else "",
         "created_at": draft.created_at, "crop_hash": draft.crop_sha256,
         "has_details": draft.state == S.READY and not result,
     }
@@ -66,16 +63,24 @@ def build_queue(request, projects):
     search = request.GET.get("q", "").strip()[:120]
     base = PanelInspectionBatch.objects.filter(session_key=request.session.session_key,
         created_by=request.user if request.user.is_authenticated else None, project__in=projects)
-    attention_jobs = InspectionDraft.objects.filter(batch_id=OuterRef("pk")).filter(
-        Q(state=S.ERROR) | Q(perception__status="NEEDS_REVIEW") |
-        Q(perception__model_issues__0__isnull=False) | Q(perception__image_quality__warnings__0__isnull=False))
-    comparison_errors = Inspection.objects.filter(panel_batch_id=OuterRef("pk"), comparison_status="ERROR")
+    draft_attention_batches = set()
+    for batch_id, perception in InspectionDraft.objects.filter(batch__in=base, state=S.READY).values_list(
+            "batch_id", "perception").iterator():
+        if any(perception_attention(perception or {})):
+            draft_attention_batches.add(batch_id)
+    attention_jobs = InspectionDraft.objects.filter(batch_id=OuterRef("pk"), state=S.ERROR)
     comparisons = Inspection.objects.filter(panel_batch_id=OuterRef("pk"))
+    current_policy_filter = Q(pk__in=[])
+    for schema, algorithm in POLICY_ALGORITHMS.items():
+        current_policy_filter |= Q(current_comparison__schema_version=schema, current_comparison__algorithm_version=algorithm)
+    stale_comparisons = comparisons.filter(current_comparison_id__isnull=False).exclude(current_policy_filter)
+    comparison_errors = comparisons.filter(comparison_status__in=("ERROR", "REVIEW", "FAIL")).filter(
+        Q(current_comparison_id__isnull=True) | current_policy_filter)
     pending_comparisons = comparisons.filter(comparison_status=Inspection.ComparisonStatus.PENDING)
-    base = base.annotate(has_attention=Exists(attention_jobs), comparison_error=Exists(comparison_errors),
-                         comparison_pending=Exists(pending_comparisons), has_results=Exists(comparisons))
+    base = base.annotate(has_attention=Exists(attention_jobs) | Q(pk__in=draft_attention_batches), comparison_error=Exists(comparison_errors),
+                         comparison_pending=Exists(pending_comparisons), comparison_stale=Exists(stale_comparisons), has_results=Exists(comparisons))
     processing = Q(state__in=[B.QUEUED, B.PROCESSING, B.SUBMITTING]) | Q(state=B.SUBMITTED, comparison_pending=True)
-    submitted = Q(state=B.SUBMITTED, comparison_pending=False, comparison_error=False, has_results=True)
+    submitted = Q(state=B.SUBMITTED, comparison_pending=False, comparison_error=False, comparison_stale=False, has_results=True)
     attention = (Q(state=B.ERROR) | (Q(has_attention=True) & ~Q(state=B.SUBMITTED)) |
                  Q(comparison_error=True) | Q(state=B.SUBMITTED, has_results=False))
     totals = base.aggregate(total=Count("id"), processing=Count("id", filter=processing),
@@ -96,8 +101,9 @@ def build_queue(request, projects):
     drafts = InspectionDraft.objects.filter(batch_id__in=[b.id for b in batches]).select_related("golden_reference").only(
         "id", "batch_id", "golden_reference_id", "golden_reference__device_class", "golden_reference__device_name",
         "state", "revision", "perception", "last_error", "created_at", "crop_sha256").order_by("created_at", "id")
-    results = {i.source_draft_id: i for i in Inspection.objects.filter(panel_batch_id__in=[b.id for b in batches]).only(
-        "id", "source_draft_id", "panel_batch_id", "comparison_status")}
+    results = {i.source_draft_id: i for i in Inspection.objects.filter(panel_batch_id__in=[b.id for b in batches]).select_related("current_comparison").only(
+        "id", "source_draft_id", "panel_batch_id", "comparison_status", "current_comparison_id",
+        "current_comparison__schema_version", "current_comparison__algorithm_version")}
     devices_by_batch = {}
     for draft in drafts:
         devices_by_batch.setdefault(draft.batch_id, []).append(device_summary(draft, results.get(draft.id)))
@@ -111,8 +117,9 @@ def build_queue(request, projects):
                   "pending_comparisons": sum(d["comparison"] == Inspection.ComparisonStatus.PENDING for d in devices),
                   "comparison_errors": sum(d["comparison"] == Inspection.ComparisonStatus.ERROR for d in devices)}
         if batch.state == B.SUBMITTED:
-            label = ("Comparing" if counts["pending_comparisons"] else "Comparison Attention Required"
-                     if counts["comparison_errors"] or not devices else "Submitted")
+            label = ("Comparing" if counts["pending_comparisons"] else "Recomparison required"
+                     if any(d["comparison"] == RECOMPARISON for d in devices) else "Comparison Attention Required"
+                     if counts["comparison_errors"] or any(d["comparison"] in ("REVIEW", "FAIL") for d in devices) or not devices else "Submitted")
         else:
             label = {B.QUEUED: "Queued", B.PROCESSING: "Processing", B.READY: "Ready for Comparison",
                      B.ERROR: "Attention Required", B.SUBMITTING: "Submitting"}.get(batch.state, "Attention Required")
@@ -175,5 +182,6 @@ def review_data(draft):
             boxes.append({**row, "x": box[0], "y": box[1], "width": box[2] - box[0], "height": box[3] - box[1]})
     return {"draft": draft, "hierarchical": hierarchical, "label_findings": label_findings,
             "observations": rows, "boxes": boxes, "image_width": width, "image_height": height,
-            "warnings": p.get("issues", []), "model_warnings": p.get("model_issues", []),
-            "image_warnings": (p.get("image_quality") or {}).get("warnings", [])}
+            "warnings": [i for i in p.get("issues", []) if not is_technical(i.get("code", "")) and
+                         i.get("code") in ("UNREADABLE_LABEL", "UNREADABLE_FERRULE", "INVALID_BOX", "MISSING_BOX")],
+            "model_warnings": [], "image_warnings": []}

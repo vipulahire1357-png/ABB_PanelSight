@@ -14,6 +14,7 @@ from .access import projects_for
 from .services.history import (FOLDERS, IMAGE_ROLES, PREVIEW_LIMIT, HistoryError, availability,
                                file_spec, open_verified, registered_path, _strict_json)
 from .services.review import load_report, _current_headers
+from .services.comparison_policy import RECOMPARISON, current_policy
 
 PAGE_SIZE = 25
 ROLE_LABELS = {"source": "Original source", "canonical": "Canonical crop", "annotated": "Annotated image",
@@ -158,10 +159,11 @@ def _device_attempts(ref, request):
     number = request.GET.get("attempt_page", 1)
     page = Paginator(query, PAGE_SIZE).get_page(number)
     records = list(page.object_list)
-    _, invalid = _current_headers(Inspection.objects.filter(id__in=[r.id for r in records]))
+    headers, invalid = _current_headers(Inspection.objects.filter(id__in=[r.id for r in records]))
     invalid = set(invalid)
     base = folder_url(ref.project_id, ref.id)
-    rows = [{"inspection": r, "status": "ERROR" if r.id in invalid else r.comparison_status,
+    rows = [{"inspection": r, "status": ("ERROR" if r.id in invalid else RECOMPARISON
+             if r.id in headers and not current_policy(headers[r.id]) else r.comparison_status),
              "report": reverse("webapp:inspection_review", args=[r.id]) + "?history=1&device_history=1",
              "evidence": reverse("webapp:history_attempt", args=[ref.project_id, ref.id, r.id])} for r in records]
     def page_url(n):

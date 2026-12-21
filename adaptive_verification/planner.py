@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import math
-from collections import Counter
 from collections.abc import Mapping
 
 from inspection_engine.coordinates import iou
+from inspection_engine.issue_policy import redundant_ferrule_observations
 from inspection_engine.v2_schemas import IssueCode as C
 from spatial_engine.engine import coerce_perception, require_spatial_integrity, source_ref
 from spatial_engine.images import load_bound_image
@@ -49,7 +49,14 @@ def _slots(spatial, model, mapping, expected, spatial_config):
 
 def build_plan(perception, spatial, image, config: AdaptiveConfig | None = None, *,
                orientations: Mapping[str, float] | None = None, reference_model=None,
-               device_mapping=None, expected_reference=None, spatial_config=None) -> Plan:
+               device_mapping=None, expected_reference=None, spatial_config=None,
+               required_tasks: Mapping[str, tuple[str, ...]] | None = None) -> Plan:
+    """Plan OCR automatically and additional tasks explicitly needed by a comparison.
+
+    A caller may request a task for a required observation after checking that
+    its geometry cannot establish the match. Diagnostic flags alone never
+    request a provider call.
+    """
     cfg = config or AdaptiveConfig()
     p = coerce_perception(perception)
     s = require_spatial_integrity(spatial)
@@ -60,14 +67,18 @@ def build_plan(perception, spatial, image, config: AdaptiveConfig | None = None,
     slots, ref_hash = _slots(s, reference_model, device_mapping, expected_reference, spatial_config)
     devices = {d.obs_id: d for d in [*p.devices, *p.partial_devices]}
     observations = {o.obs_id: o for o in p.observations()}
+    redundant = redundant_ferrule_observations(observations.values())
     frames = {f.device_obs_id: f for f in s.frames}
     associations = {a.obs_id: a for a in s.associations}
+    required = dict(required_tasks or {})
+    allowed = {"device_structure", "association", "localization", "duplicate_check"}
+    if any(k not in (observations.keys() | devices.keys()) or not isinstance(v, (tuple, list, set, frozenset))
+           or not v or not set(v) <= allowed for k, v in required.items()):
+        raise ValueError("Required tasks must name known observations and supported tasks")
     hints = dict(orientations or {})
     if any(k not in observations or isinstance(v, bool) or not isinstance(v, (float, int))
            or not math.isfinite(v) or abs(v) > 180 for k, v in hints.items()):
         raise ValueError("Orientation hints require known observation IDs and finite angles within 180 degrees")
-    labels = Counter(d.device_id.text.strip().casefold() for d in devices.values()
-                     if d.device_id.text and d.device_id.status == "ok")
     targets = []
 
     def add(obs_id, tasks, reasons, priority, anchor, region, candidates=(), angle=0, reference_slots=(),
@@ -121,28 +132,25 @@ def build_plan(perception, spatial, image, config: AdaptiveConfig | None = None,
     for d in devices.values():
         o, body = d.device_id, _box(d.device.box_px)
         codes = set(o.issues)
-        reasons = [c.value for c in codes & LABEL_CODES]
-        if o.status != "ok" or not o.text or o.label_visibility in ("uncertain", "not_visible", "absent"):
-            reasons.append("device_label_uncertain")
-        if o.text and labels[o.text.strip().casefold()] > 1:
-            reasons.append(C.DUPLICATE_DEVICE_ID.value)
+        # A visible, explicitly absent label is absence evidence, not an OCR target.
+        absent = o.label_visibility == "absent" and o.absence_evidence and o.expected_area == "visible"
+        reasons = [] if absent or (o.status == "ok" and o.text) else ["device_label_uncertain"]
+        if reasons:
+            reasons.extend(c.value for c in codes & LABEL_CODES)
         if reasons:
             anchor = _box(o.box_px)
             add(o.obs_id, ["device_label"], reasons, 1000, anchor, anchor or body)
-        codes = set(d.issues) & STRUCTURE_CODES
-        reasons = [c.value for c in codes]
-        if d.boundary != "clear":
-            reasons.append(C.AMBIGUOUS_DEVICE_BOUNDARY.value)
-        if d.visibility.status != "visible":
-            reasons.append(C.UNCERTAIN_VISIBILITY.value)
-        if reasons:
+        if "device_structure" in required.get(d.obs_id, ()) and (
+                d.boundary != "clear" or d.visibility.status != "visible"):
             boxes = [body] if body else []
             neighbours = set()
             for zone in s.boundary_zones:
                 if d.obs_id in zone.device_obs_ids:
                     neighbours.update(zone.device_obs_ids)
-                    boxes.append(tuple(math.floor(v) if i < 2 else math.ceil(v) for i, v in enumerate(zone.box_px)))
-            add(d.obs_id, ["device_structure"], reasons, 750, body, union(boxes) if boxes else None, neighbours)
+                    boxes.append(tuple(math.floor(v) if i < 2 else math.ceil(v)
+                                       for i, v in enumerate(zone.box_px)))
+            add(d.obs_id, ["device_structure"], ["required_device_structure"], 750,
+                body, union(boxes) if boxes else None, neighbours)
 
     for o in observations.values():
         if o.kind != "ferrule":
@@ -150,32 +158,30 @@ def build_plan(perception, spatial, image, config: AdaptiveConfig | None = None,
         a = associations.get(o.obs_id)
         tasks, reasons = [], []
         codes = set(o.issues)
-        if o.status != "ok" or not o.text or codes & OCR_CODES:
+        if (o.status != "ok" or not o.text) and o.obs_id not in redundant:
             tasks.append("ferrule_ocr")
             reasons.extend(c.value for c in codes & OCR_CODES)
             reasons.append("ferrule_text_uncertain")
-        if not o.box_px or codes & LOCATION_CODES:
+        if not o.box_px:
             tasks.append("localization")
             reasons.extend(c.value for c in codes & LOCATION_CODES)
             reasons.append("ferrule_geometry_uncertain")
+        requested = required.get(o.obs_id, ())
+        if "association" in requested and a and a.status not in ACCEPTED_STATUSES and o.box_px:
+            tasks.append("association")
+            reasons.append("required_physical_association")
+        if "localization" in requested and o.obs_id in slots and "localization" not in tasks:
+            tasks.append("localization")
+            reasons.append("required_terminal_localization")
         related = []
-        if C.DUPLICATE_DETECTION in codes and o.box_px:
+        if "duplicate_check" in requested and o.box_px:
             overlaps = [(iou(o.box_px, other.box_px), other) for other in observations.values()
                         if other.kind == "ferrule" and other.obs_id != o.obs_id and other.box_px]
             related = [other for overlap, other in sorted(overlaps, key=lambda pair: (-pair[0], pair[1].obs_id))
                        if overlap > 0][:4]
             if related:
                 tasks.append("duplicate_check")
-        if a and a.status not in ACCEPTED_STATUSES:
-            reasons.append("spatial:" + a.status.value)
-            reasons.extend("spatial:" + r.value for r in a.reasons)
-            if o.box_px:
-                tasks.append("association")
-        if o.obs_id in slots:
-            reasons.append("reference_slot_uncertain")
-        slot_only = not tasks and o.obs_id in slots
-        if slot_only:
-            tasks.append("localization")
+                reasons.append("required_detection_disambiguation")
         if not tasks:
             continue
         anchor = _box(o.box_px)
@@ -187,7 +193,6 @@ def build_plan(perception, spatial, image, config: AdaptiveConfig | None = None,
         if parent in frames:
             candidates.add(parent)
         if "association" in tasks:
-            # Include every plausible competitor and the connection area.
             boxes = [anchor] if anchor else []
             boxes.extend(tuple(frames[k].box_px) for k in sorted(candidates) if k in frames and frames[k].box_px)
             region = union(boxes) if len(boxes) > 1 else None
@@ -199,16 +204,9 @@ def build_plan(perception, spatial, image, config: AdaptiveConfig | None = None,
                 region = tuple(math.floor(v) if i < 2 else math.ceil(v) for i, v in enumerate(b))
         if related and region:
             region = union([region, *(tuple(other.box_px) for other in related)])
-        severity = {"conflicting": 50, "ambiguous": 40, "unassigned": 30,
-                    "invalid_geometry": 20, "insufficient_evidence": 10}
-        priority = (900 + severity.get(a.status.value, 0) if "association" in tasks and a
-                    else 800 if "localization" in tasks else 600)
-        no_visual_candidate = ("association" in tasks and a is not None
-                               and not any(c.passed_gates and c.device_eligibility == "eligible" for c in a.candidates))
+        priority = 900 if "association" in tasks else 800 if "localization" in tasks else 600
         add(o.obs_id, tasks, reasons, priority, anchor, region, candidates, reference_slots=slots.get(o.obs_id, ()),
-            related=tuple(other.obs_id for other in related),
-            force_skip=("reference_slot_requires_review" if slot_only else
-                        "no_plausible_association_candidate" if no_visual_candidate and len(tasks) == 1 else None))
+            related=[other.obs_id for other in related])
 
     targets.sort(key=lambda t: (-t.priority, t.obs_id))
     token_estimates = {t.obs_id: t.estimated_output_tokens for t in targets}

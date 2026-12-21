@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+
+from pydantic import BaseModel
+from inspection_engine.issue_policy import operator_category, operator_finding
 
 from .schemas import CATEGORY_OF, Finding
 
@@ -37,7 +41,36 @@ class FindingRegistry:
             self._items[fid] = f.model_copy(update={"related_finding_ids": sorted([*f.related_finding_ids, related])})
 
     def category(self, fid: str) -> str:
-        return self._items[fid].category
+        f = self._items[fid]
+        return operator_category(f.code, f.category)
+
+    def operator_ids(self, ids):
+        return [i for i in ids if i in self._items and self.category(i) != "diagnostic"]
+
+    def diagnostics(self):
+        return [f for f in self._items.values() if not operator_finding(f)]
+
+    def clean_references(self, value):
+        """Remove technical IDs from the public result tree before schema validation."""
+        if isinstance(value, BaseModel):
+            updates = {}
+            for name in type(value).model_fields:
+                child = getattr(value, name)
+                if name in ("finding_ids", "related_finding_ids"):
+                    updates[name] = self.operator_ids(child)
+                elif isinstance(child, (BaseModel, list, tuple)):
+                    updates[name] = self.clean_references(child)
+            return value.model_copy(update=updates)
+        if isinstance(value, list):
+            return [self.clean_references(v) for v in value]
+        if isinstance(value, tuple):
+            return tuple(self.clean_references(v) for v in value)
+        return value
+
+    def log_diagnostics(self):
+        for f in self.diagnostics():
+            logging.getLogger(__name__).debug("Comparison diagnostic %s", f.model_dump(mode="json"))
 
     def sorted(self) -> list[Finding]:
-        return sorted(self._items.values(), key=lambda f: (_ORDER[f.category], f.code, f.finding_id))
+        return sorted((f for f in self._items.values() if operator_finding(f)),
+                      key=lambda f: (_ORDER[f.category], f.code, f.finding_id))

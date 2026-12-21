@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import math
 
+from adaptive_verification.absence import absence_kind
+
 from django.utils import timezone
 from hierarchical_comparison import HierarchicalComparisonResult, create_absence_attestation
 
@@ -17,11 +19,12 @@ def absence_candidates(report):
     for f in report.findings:
         kind = target = None
         box = f.projected_expected_box_px
-        if f.code == "SUSPECTED_MISSING_FERRULE" and len(f.slot_ids) == 1:
+        kind = absence_kind(f)
+        if kind == "ferrule_position" and len(f.slot_ids) == 1:
             kind, target = "ferrule_slot", f.slot_ids[0]
-        elif f.code == "SUSPECTED_MISSING_DEVICE" and f.reference_device_key:
+        elif kind == "device" and f.reference_device_key:
             kind, target = "device", f.reference_device_key
-        elif f.code == "SUSPECTED_MISSING_DEVICE_LABEL" and f.reference_device_key:
+        elif kind == "device_label" and f.reference_device_key:
             kind, target = "device_label", f.reference_device_key
             device = devices.get(target)
             if device and device.expected_box_px and device.observed_box_px and device.label.expected_box_px:

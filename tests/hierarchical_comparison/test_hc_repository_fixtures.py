@@ -69,13 +69,12 @@ def _inputs(edit_text: tuple[str, str] | None = None):
                 inspection_image=png, reference_spatial=ref_spatial, inspection_spatial=insp_spatial, slot_model=model)
 
 
-def test_committed_fixture_identical_crop_has_no_defects_and_no_false_pass():
+def test_committed_fixture_identical_crop_matches():
     r = compare_hierarchical(**_inputs(), created_at="t")
     assert r.status != Verdict.ERROR, r.status_reason
     assert not [f for f in r.findings if f.category == "defect"]
     assert r.summary.matched_devices == 3
-    # Two groups have only provisional (label-derived) slots, so the crop cannot PASS by default.
-    assert r.status == Verdict.REVIEW and "UNVERIFIED_SLOT_POSITIONS" in {f.code for f in r.findings}
+    assert r.status == Verdict.PASS and not r.findings
 
 
 def test_committed_fixture_audited_ocr_change_is_detected_on_admin_device():

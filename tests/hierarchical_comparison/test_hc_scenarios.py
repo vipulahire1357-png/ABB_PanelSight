@@ -1,5 +1,6 @@
 """Scenario tests 1-17 of the Phase 4 specification (synthetic, offline)."""
 from dataclasses import replace
+import pytest
 
 from hierarchical_comparison import Verdict
 from hierarchical_comparison.synthetic import DeviceSpec, FerruleSpec, build_case, terminal_group, transform_devices
@@ -128,7 +129,8 @@ def test_missing_device_suspected_then_attested():
     ref, insp = fuses(texts=("F201", "F202", "F203")), fuses(texts=("F201", "F202"))
     case = build_case(ref, insp, tag="missdev")
     r = run(case)
-    assert codes(r) == ["SUSPECTED_MISSING_DEVICE"] and r.status == Verdict.REVIEW
+    assert codes(r) == ["COMPARISON_INCONCLUSIVE"] and r.status == Verdict.REVIEW
+    assert r.findings[0].reason_code == "required_device_not_observed"
     d = device(r, "REF-D03")
     att = case.attest("device", "REF-D03", d.projected_expected_box_px)
     r2 = run(case, absence_attestations=[att])
@@ -230,7 +232,17 @@ def test_adaptive_verification_resolves_and_conflicts():
     assert r.status == Verdict.PASS and slot(r, "REF-D01-U02").observed[0].text_source == "adaptive_verification"
     r2 = run(case, inspection_verification=verification(case, "D01-U02", text="-X1-2", outcome="conflict",
                                                          review_required=True))
-    assert r2.status == Verdict.REVIEW and codes(r2) == ["CONFLICTING_VERIFICATION_EVIDENCE"]
+    assert r2.status == Verdict.REVIEW and codes(r2) == ["COMPARISON_INCONCLUSIVE"]
+    assert r2.findings[0].reason_code == "terminal_not_fully_matched"
+
+
+@pytest.mark.parametrize("obs_id,task", [("D01-U02", "ferrule_ocr"), ("D01-ID", "device_label")])
+def test_positive_primary_match_survives_conflicting_optional_verification(obs_id, task):
+    case = build_case(two_groups(), two_groups(), tag="positive-conflict-" + task)
+    evidence = verification(case, obs_id, text="OTHER", outcome="conflict", review_required=True, task=task)
+    result = run(case, inspection_verification=evidence)
+    assert result.status == Verdict.PASS, result.status_reason
+    assert not result.findings
 
 
 # 15
@@ -238,7 +250,7 @@ def test_partial_visibility_and_occlusion_never_confirm_absence():
     ref = two_groups()
     partial = [ref[0], replace(ref[1], partial=True, fraction=0.5)]
     r = run(build_case(ref, partial, tag="partial"))
-    assert r.status == Verdict.REVIEW and "PARTIAL_VISIBILITY" in codes(r) and not codes(r, "defect")
+    assert r.status == Verdict.PASS and not codes(r, "defect")
     occluded = [replace(ref[0], label=None, label_state="not_visible"), ref[1]]
     r2 = run(build_case(ref, occluded, tag="occl"))
     assert r2.status == Verdict.REVIEW and codes(r2) == ["OCCLUSION"]
@@ -277,7 +289,7 @@ def test_ambiguous_device_correspondence_is_review():
     insp = fuses(texts=("F201", "F201"))
     r = run(build_case(ref, insp, tag="ambig"))
     assert r.status == Verdict.REVIEW and not codes(r, "defect")
-    assert {"UNRELIABLE_ALIGNMENT"} <= set(codes(r)) or {"AMBIGUOUS_DEVICE_MAPPING"} <= set(codes(r))
+    assert "COMPARISON_INCONCLUSIVE" in codes(r)
 
 
 def test_wrong_device_type_at_corresponding_position():
@@ -287,12 +299,12 @@ def test_wrong_device_type_at_corresponding_position():
     assert codes(r, "defect") == ["WRONG_DEVICE_TYPE"] and r.status == Verdict.FAIL
 
 
-def test_provisional_slots_never_pass_by_default():
+def test_provisional_slots_match_only_when_positive_evidence_agrees():
     ref = two_groups()
     case = build_case(ref, ref, admin=False, tag="prov")
     r = run(case)
-    assert r.status == Verdict.REVIEW and set(codes(r)) == {"UNVERIFIED_SLOT_POSITIONS"}
-    assert {s.status for d in r.devices for s in d.upper.slots} == {"MATCH_PROVISIONAL"}
+    assert r.status == Verdict.PASS and not codes(r)
+    assert {s.status for d in r.devices for s in d.upper.slots} == {"MATCH"}
     insp = two_groups(up2=("-X2-1", "-X2-9"))
     r2 = run(build_case(ref, insp, admin=False, tag="prov2"))
-    assert not codes(r2, "defect") and "SUSPECTED_FERRULE_DEVIATION" in codes(r2)
+    assert not codes(r2, "defect") and "COMPARISON_INCONCLUSIVE" in codes(r2)

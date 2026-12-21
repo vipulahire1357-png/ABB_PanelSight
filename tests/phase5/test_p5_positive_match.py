@@ -26,10 +26,10 @@ def test_clean_multi_device_terminal_blocks_pass_without_admin_terminals():
     assert not r.findings
 
 
-def test_phase4_reviews_the_same_clean_crop_because_slots_are_provisional():
+def test_phase4_matches_clean_crop_with_provisional_slots():
     ref = two()
     r4 = run(build_case(ref, ref, admin=False, tag="tb2-p4"))
-    assert r4.status == Verdict.REVIEW and set(codes(r4)) == {"UNVERIFIED_SLOT_POSITIONS"}
+    assert r4.status == Verdict.PASS and not codes(r4)
 
 
 def test_five_identical_fuse_holders_pass():
@@ -76,7 +76,8 @@ def test_empty_rows_match_only_when_visible_and_empty():
     assert run(v5(ref, ref, tag="empty")).status == Verdict.PASS
     hidden = [replace(ref[0], rows=("present", "not_visible"))]
     r = run(v5(ref, hidden, tag="emptyhidden"))
-    assert r.status == Verdict.REVIEW and "INCOMPLETE_INSPECTION_COVERAGE" in codes(r)
+    assert r.status == Verdict.REVIEW and "COMPARISON_INCONCLUSIVE" in codes(r)
+    assert "INCOMPLETE_INSPECTION_COVERAGE" in {d.code for d in r.diagnostics}
     assert row(r, "REF-D01", "lower").status == "REVIEW"
 
 
@@ -87,14 +88,15 @@ def test_unobserved_row_never_passes_because_both_arrays_are_empty():
     assert r.status == Verdict.REVIEW and not codes(r, "defect")
 
 
-def test_mild_quality_warning_is_diagnostic_but_severe_quality_prevents_pass():
+def test_quality_estimates_do_not_override_complete_positive_evidence():
     ref = two()
     mild = {"blur_score": 45.0, "warnings": ["blur_below_threshold"]}
     r = run(v5(ref, ref, tag="mild", inspection_quality=mild))
     assert r.status == Verdict.PASS and [d.code for d in r.diagnostics].count("IMAGE_QUALITY_NOTE") == 1
     severe = {"blur_score": 5.0, "warnings": ["blur_below_threshold"]}
     r2 = run(v5(ref, ref, tag="severe", inspection_quality=severe))
-    assert r2.status == Verdict.REVIEW and any(f.reason_code == "severe_image_quality" for f in r2.findings)
+    assert r2.status == Verdict.PASS
+    assert "INCOMPLETE_INSPECTION_COVERAGE" in {d.code for d in r2.diagnostics}
 
 
 def test_repeated_ferrule_ids_are_separate_observations():

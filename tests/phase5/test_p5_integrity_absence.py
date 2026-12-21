@@ -142,7 +142,7 @@ def test_historical_reference_without_signature_keeps_phase4_behaviour():
     r = run(case)
     assert isinstance(r, HierarchicalComparisonResult) and not isinstance(r, HierarchicalComparisonResultV2)
     assert r.schema_version == "panelsight.hierarchical_comparison.v1"
-    assert r.algorithm_version == "panelsight.hierarchical_comparison.algorithm.1.0.0"
+    assert r.algorithm_version == "panelsight.hierarchical_comparison.algorithm.1.1.0"
     assert r.status == Verdict.PASS
 
 

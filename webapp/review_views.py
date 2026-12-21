@@ -15,6 +15,7 @@ from .access import projects_for
 from .services.comparison import ComparisonPersistenceError, compare_inspection
 from .services.review import (PENDING, PanelReviewFilters, inspection_scope, load_report,
                               result_listing, review_images, _current_headers)
+from .services.comparison_policy import RECOMPARISON, current_policy, record_policy_current
 from .services.review_presentation import readable, report_presentation, tone
 from .services.hierarchy import is_hierarchical, parse_perception, validate_reviewed
 from .history_views import comparison_export_state, folder_url, navigation_params
@@ -158,6 +159,7 @@ def inspection_review(request, inspection_id):
     inspection = _inspection(inspection_id)
     history = request.GET.get("history") == "1"
     record, report, problem, current = _selected_report(inspection, request.GET.get("revision"), verify_file=not history)
+    policy_stale = bool(current and report and not history and not record_policy_current(record))
     images, image_problems = review_images(inspection, report)
     reference_perception = inspection.golden_reference.metadata.get("perception")
     hierarchical = is_hierarchical(reference_perception) or is_hierarchical(inspection.perception)
@@ -174,11 +176,11 @@ def inspection_review(request, inspection_id):
         except (ValueError, TypeError, KeyError):
             pass
     query = _back_query(request, inspection)
-    presentation = report_presentation(report)
+    presentation = report_presentation(None if policy_stale else report)
     from .services.absence_review import absence_candidates
     from .services.phase4 import project_admin
     from hierarchical_comparison import HierarchicalComparisonResult
-    phase4_report = isinstance(report, HierarchicalComparisonResult)
+    phase4_report = isinstance(report, HierarchicalComparisonResult) and not policy_stale
     absence_reviews = (absence_candidates(report) if phase4_report and current and not history and
                        not inspection.project.is_archived and project_admin(request.user, inspection.project) else [])
     for candidate in absence_reviews:
@@ -206,21 +208,24 @@ def inspection_review(request, inspection_id):
         attempts = attempts.filter(pk__in=inspection_scope(inspection.project, request.user).values("pk"))
     more_attempts = attempts.count() > 50
     attempts = attempts[:50]
-    _, invalid = _current_headers(attempts)
+    attempt_headers, invalid = _current_headers(attempts)
     invalid = set(invalid)
     attempt_links = [{"number": a.attempt_number, "id": a.id,
-                      "status": "ERROR" if a.id in invalid else a.comparison_status,
+                      "status": ("ERROR" if a.id in invalid else RECOMPARISON
+                                 if a.id in attempt_headers and not current_policy(attempt_headers[a.id]) else a.comparison_status),
                       "url": _review_url(a.id, query)} for a in attempts.only("id", "attempt_number", "comparison_status")]
     revisions = list(ComparisonResult.objects.filter(inspection=inspection, golden_reference=inspection.golden_reference)
                      .order_by("-revision").values("id", "revision", "status", "created_at"))
     for item in revisions:
         item["url"] = _review_url(inspection.id, query, item["id"])
     status = report.status.value if report else ("ERROR" if problem else PENDING)
-    if image_problems and report:
+    if policy_stale:
+        display_status = RECOMPARISON
+    elif image_problems and report:
         display_status = "ERROR"
     else:
         display_status = status
-    retry = (current and (inspection.comparison_status == "ERROR" or bool(problem))) or (
+    retry = policy_stale or (current and (inspection.comparison_status == "ERROR" or bool(problem))) or (
         not inspection.current_comparison_id and inspection.comparison_status in (PENDING, "ERROR")) or (
         bool(problem) and not current and not inspection.current_comparison_id)
     return render(request, "webapp/inspection_review.html", {
@@ -229,6 +234,7 @@ def inspection_review(request, inspection_id):
         "image_urls": image_urls, "viewers": viewers, "presentation": presentation, "status": display_status,
         "hierarchical": hierarchical, "hierarchical_evidence": hierarchical_evidence,
         "phase4_report": phase4_report, "absence_reviews": absence_reviews,
+        "policy_stale": policy_stale,
         "status_label": readable(display_status), "status_tone": tone(display_status),
         "back_query": query, "attempt_links": attempt_links, "more_attempts": more_attempts, "revisions": revisions,
         "retry_allowed": can_review and not history and retry and not _active_claim(inspection), "claim_active": _active_claim(inspection),
@@ -255,6 +261,8 @@ def inspection_review_image(request, inspection_id, role):
     image = images[role]
     if request.GET.get("annotation") == "1" and role == "inspection":
         from hierarchical_comparison import HierarchicalComparisonResult, render_comparison
+        if record and not record_policy_current(record) and request.GET.get("history") != "1":
+            return HttpResponse("Recompare stored evidence with the current policy.", status=409)
         if not isinstance(report, HierarchicalComparisonResult) or report.status.value == "ERROR":
             return HttpResponseBadRequest("A valid hierarchical comparison is required.")
         if record and record.annotation_path:
@@ -296,7 +304,8 @@ def attest_absence(request, inspection_id):
     if request.POST.get("visible_empty") != "yes":
         return HttpResponse("Confirm that the projected region is visible and empty.", status=422)
     record, report, problem, current = _selected_report(inspection, None)
-    if problem or not current or not isinstance(report, HierarchicalComparisonResult) or request.POST.get("revision") != str(record.id):
+    if (problem or not current or not record_policy_current(record) or not isinstance(report, HierarchicalComparisonResult)
+            or request.POST.get("revision") != str(record.id)):
         return HttpResponse("The current comparison changed. Reload the report.", status=409)
     try:
         region = [int(v) for v in request.POST.get("region", "").split(",")]
@@ -328,10 +337,11 @@ def retry_comparison(request, inspection_id):
     inspection = _inspection(inspection_id)
     if inspection.project.is_archived:
         return HttpResponse("Archived projects are read-only.", status=403)
-    _, report, problem, _ = _selected_report(inspection, None)
+    record, report, problem, _ = _selected_report(inspection, None)
+    stale = bool(report and not record_policy_current(record))
     if _active_claim(inspection):
         messages.warning(request, "Comparison is already running.")
-    elif not (inspection.comparison_status in (PENDING, "ERROR") or problem):
+    elif not (inspection.comparison_status in (PENDING, "ERROR") or problem or stale):
         return HttpResponse("Only pending or unavailable comparisons can be retried here.", status=409)
     else:
         try:

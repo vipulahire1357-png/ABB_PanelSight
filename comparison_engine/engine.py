@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -19,6 +20,7 @@ from statistics import median
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+from inspection_engine.issue_policy import is_technical, perception_diagnostic
 
 from .alignment import Alignment, level1, register
 from .classification import aggregate, find_relocations, status_reason
@@ -48,8 +50,19 @@ def _unrepresented_issues(perception):
     represented = {o.obs_id: set(o.issues) | set(o.extraction_flags) for o in observations}
     return [issue for issue in perception.issues
             if issue.obs_id is not None and issue.severity in ("review", "error")
+            and (issue.severity == "error" or not perception_diagnostic(issue.code))
             and (issue.severity == "error" or issue.code in INFO_CODES
                  or issue.code not in represented.get(issue.obs_id, set()))]
+
+
+def _structural_flags(reliability):
+    # Provider hints are checked against spatial_flags, which recomputes geometry.
+    return [code for code in reliability.structural if not perception_diagnostic(code)]
+
+
+def _usable_geometry(reliability):
+    return bool(reliability and not reliability.box_problem and not reliability.occluded
+                and not _structural_flags(reliability))
 
 
 class ComparisonOptions(BaseModel):
@@ -235,6 +248,9 @@ class _Run:
         ev = self.ev
         for code, message in ev.review_notes:
             self.add(code, "unavailable", message)
+        if not (ev.reference_digest_verified and ev.ref_image_verified and ev.insp_image_verified):
+            self.add("INTEGRITY_FAILURE", "integrity",
+                     "Provide the original reference metadata and canonical image files to verify evidence hashes.")
         self.ref_audit = audit(ev.ref_original, ev.ref_perception, ev.reference.get("corrections"), "reference",
                                structural_error_code="INVALID_REFERENCE_METADATA")
         self.insp_audit = audit(ev.insp_original, ev.insp_perception, ev.inspection.get("corrections"), "inspection",
@@ -272,7 +288,7 @@ class _Run:
         self.ref_device_ok = bool(dev and box_problem(dev.box_px, self.RW, self.RH) is None and dev.box_valid
                                   and dev.status != "occluded")
         dev_rel = assess_observation(dev, a.obs("DEVICE"), self.RW, self.RH, self.cfg, text_attr="name") if dev else None
-        self.ref_device_name_ok = bool(dev_rel and dev_rel.ocr == "reliable" and dev_rel.localization == "reliable")
+        self.ref_device_name_ok = bool(dev_rel and dev_rel.ocr == "reliable" and _usable_geometry(dev_rel))
         if dev is None:
             flag("device", "Golden Reference has no device observation.")
         else:
@@ -284,7 +300,7 @@ class _Run:
             flag("device", "Golden Reference does not identify exactly one target device.")
         did = p.device_id
         did_rel = assess_observation(did, a.obs("DEVICE_ID"), self.RW, self.RH, self.cfg) if did else None
-        self.ref_device_id_ok = bool(did_rel and did_rel.ocr == "reliable" and did_rel.localization == "reliable"
+        self.ref_device_id_ok = bool(did_rel and did_rel.ocr == "reliable" and _usable_geometry(did_rel)
                                      and not self.ref_spatial.get(did.obs_id))
         if not self.ref_device_id_ok:
             flag("device_id", "Golden Reference device ID is not resolved.", "DEVICE_ID")
@@ -292,10 +308,15 @@ class _Run:
             flag("global", "Golden Reference perception contains blocking validation errors.")
         if set(p.response_flags) & COMPLETENESS_FLAGS:
             flag("global", "Golden Reference extraction may be incomplete.")
-        if p.model_issues or any(i.severity == "review" and i.obs_id is None for i in p.issues):
+        if any(not perception_diagnostic(i) for i in p.model_issues) or any(i.severity == "review" and i.obs_id is None and not perception_diagnostic(i.code)
+                                 for i in p.issues):
             flag("global", "Golden Reference contains unresolved global perception warnings.")
-        if p.status.value == "NEEDS_REVIEW" and not any(i.severity in ("review", "error") for i in p.issues):
+        if p.status.value == "NEEDS_REVIEW" and not p.model_issues and not any(i.severity in ("review", "error") for i in p.issues):
             flag("global", "Golden Reference perception requires review without a documented cause.")
+            self.add("COMPARISON_INCONCLUSIVE", "uncertain", "Golden Reference processing has an unexplained review state.")
+        for issue in p.issues:
+            if issue.severity == "review" and (code := perception_diagnostic(issue.code)):
+                self.add(code, "uncertain", issue.message, diagnostics={"perception_issue_code": issue.code})
         if _unrepresented_issues(p):
             flag("global", "Golden Reference contains unresolved observation warnings.")
         for problem in a.problems:
@@ -312,14 +333,14 @@ class _Run:
                 complete = False
                 flag(row, f"Reference {row} row has no ferrules and is not confirmed empty (state: {state}).")
             positions = []
-            for index, obs in enumerate(items, start=1):
+            for index, obs in enumerate(self._unique_observations(items, a, self.RW, self.RH), start=1):
                 reason = None
                 rel = assess_observation(obs, a.obs(obs.obs_id), self.RW, self.RH, self.cfg)
                 if box_problem(obs.box_px, self.RW, self.RH) is not None or not obs.box_valid:
                     reason = "reference box invalid"
                 elif rel.ocr != "reliable":
                     reason = "reference label unresolved"
-                elif rel.localization != "reliable" or self.ref_spatial.get(obs.obs_id):
+                elif not _usable_geometry(rel) or set(self.ref_spatial.get(obs.obs_id, [])) - {"duplicate_detection"}:
                     reason = "reference observation has unresolved structural flags"
                 elif a.obs(obs.obs_id).problems:
                     reason = "reference correction audit is inconsistent"
@@ -347,6 +368,20 @@ class _Run:
                      row=prob["scope"] if prob["scope"] in ("upper", "lower", "device", "device_id") else "global",
                      expected_obs_id=prob["obs_id"])
 
+    def _unique_observations(self, observations, audit_state, width, height):
+        """Collapse identical overlapping detections while preserving conflicting readings."""
+        kept = []
+        for obs in sorted(observations, key=lambda o: (o.box_px[0] if o.box_px else float("inf"), o.obs_id)):
+            rel = assess_observation(obs, audit_state.obs(obs.obs_id), width, height, self.cfg)
+            duplicate = next((other for other in kept if rel.ocr == "reliable" and not rel.box_problem and
+                other.box_valid and other.status == "ok" and labels_equal(other.text, obs.text, self.cfg.ferrule_label_case_sensitive) and
+                iou(other.box_px, obs.box_px) >= self.cfg.duplicate_iou), None)
+            if duplicate:
+                logging.getLogger(__name__).debug("Duplicate observation %s of %s", obs.obs_id, duplicate.obs_id)
+            else:
+                kept.append(obs)
+        return kept
+
     # ---------------------------------------------------------------- inspection globals
     def _inspection_globals(self) -> None:
         p = self.insp
@@ -356,9 +391,13 @@ class _Run:
         self.target_uncertain = self.multiple_devices or p.devices_reported != 1
         if p.devices_reported is None or p.devices_reported < 1:
             self.add("PERCEPTION_WARNING", "uncertain", "The inspection did not establish exactly one target device.")
-        if p.model_issues:
+        model_warnings = [i for i in p.model_issues if not perception_diagnostic(i)]
+        for note in p.model_issues:
+            if code := perception_diagnostic(note):
+                self.add(code, "uncertain", "Model diagnostic.", diagnostics={"perception_issue_code": note})
+        if model_warnings:
             self.add("PERCEPTION_WARNING", "uncertain", "The inspection contains unresolved model reported issues.",
-                     diagnostics={"model_issues": p.model_issues})
+                     diagnostics={"model_issues": model_warnings})
         if self.multiple_devices:
             self.add("MULTIPLE_CANDIDATE_DEVICES", "uncertain",
                      "More than one device may be visible; the target device is not uniquely identified.",
@@ -369,12 +408,18 @@ class _Run:
                      diagnostics={"warnings": list(p.image_quality.warnings), "thresholds_provisional": p.image_quality.thresholds_provisional})
         self.complete_ok = not (set(p.response_flags) & COMPLETENESS_FLAGS)
         if not self.complete_ok:
-            self.add("PERCEPTION_WARNING", "uncertain", "The inspection response may be incomplete.",
+            self.add("INCOMPLETE_INSPECTION_COVERAGE", "uncertain", "The inspection response may be incomplete.",
                      diagnostics={"response_flags": list(p.response_flags)})
-        if p.status.value == "NEEDS_REVIEW" and not any(i.severity in ("review", "error") for i in p.issues):
+            self.add("COMPARISON_INCONCLUSIVE", "uncertain",
+                     "The inspection extraction may omit required devices or ferrules. Reprocess the crop.",
+                     diagnostics={"response_flags": list(p.response_flags)})
+        if p.status.value == "NEEDS_REVIEW" and not p.model_issues and not any(i.severity in ("review", "error") for i in p.issues):
             self.add("PERCEPTION_WARNING", "uncertain", "The perception requires review without a resolved cause.")
         seen = set()
         for issue in p.issues:
+            if issue.severity == "review" and (code := perception_diagnostic(issue.code)):
+                self.add(code, "uncertain", issue.message, diagnostics={"perception_issue_code": issue.code})
+                continue
             if issue.obs_id is None and issue.severity in ("review", "error") and issue.code not in seen:
                 seen.add(issue.code)
                 self.add("PERCEPTION_WARNING", "uncertain", f"Inspection perception warning: {issue.message}",
@@ -415,7 +460,7 @@ class _Run:
         fc["human_corrected"] = rel.human_corrected
         if self.target_uncertain:
             return self._field("AMBIGUOUS_DEVICE_TYPE", "uncertain", "The target device is not uniquely established.", "device", fc)
-        if rel.box_problem or rel.structural or rel.duplicate or rel.occluded:
+        if not _usable_geometry(rel):
             return self._field("AMBIGUOUS_DEVICE_TYPE", "uncertain", "Device type has unreliable spatial evidence.", "device", fc)
         if rel.unaudited_change:
             return self._field("UNRESOLVED_MANUAL_CORRECTION", "uncertain", "Observed device type was changed without a valid correction audit.", "device", fc)
@@ -443,7 +488,7 @@ class _Run:
         fc["human_corrected"] = rel.human_corrected
         if self.target_uncertain or self.insp_spatial.get(did.obs_id):
             return self._field("AMBIGUOUS_DEVICE_ID", "uncertain", "The target device ID has ambiguous spatial evidence.", "device_id", fc)
-        if rel.box_problem or rel.structural or rel.duplicate or rel.occluded:
+        if not _usable_geometry(rel):
             return self._field("AMBIGUOUS_DEVICE_ID", "uncertain", "Device ID has unreliable spatial evidence.", "device_id", fc)
         if rel.unaudited_change:
             return self._field("UNRESOLVED_MANUAL_CORRECTION", "uncertain", "Observed device ID was changed without a valid correction audit.", "device_id", fc)
@@ -539,7 +584,7 @@ class _Run:
                 exp.append(Element(pos.ref_obs.obs_id, u, v, wn, hn, pos.expected_label))
             ref_pos[pos.ref_obs.obs_id] = pos
         obs_elems, invalid = [], []
-        for obs in getattr(self.insp, row):
+        for obs in self._unique_observations(getattr(self.insp, row), self.insp_audit, self.W, self.H):
             if obs.box_valid and box_problem(obs.box_px, self.W, self.H) is None:
                 u, v, wn, hn = al.insp_rel(obs.box_px) if al.accepted else al.insp_frame.to_rel(obs.box_px)
                 obs_elems.append(Element(obs.obs_id, u, v, wn, hn, obs.text))
@@ -586,6 +631,8 @@ class _Run:
             self.add("UNRELIABLE_ALIGNMENT", "uncertain",
                      "Reliable spatial correspondence between reference and inspection could not be established; position results are provisional.",
                      diagnostics={"reasons": list(self.alignment.reasons) or [a.get("reason") for a in self.alignment.attempts]})
+            self.add("COMPARISON_INCONCLUSIVE", "uncertain",
+                     "The required physical positions could not be established. Check the crop and device geometry.")
         self.positions: dict[str, list[PositionResult]] = {r: [] for r in ROWS}
         self.unmatched_obs: list[ObservedResult] = []
         self.row_summaries: list[RowSummary] = []
@@ -647,6 +694,9 @@ class _Run:
         label_cmp = "match" if equal else ("ocr_confusable" if confusable else ("mismatch" if obs.text else "not_compared"))
         status, code, evidence, msg = None, None, "uncertain", ""
         suspected_wrong = bool(obs.text) and not equal
+        overlapping_conflict = any(o.obs_id != obs.obs_id and o.box_valid and obs.box_valid and
+            o.status == "ok" and o.text and obs.text and not labels_equal(o.text, obs.text, cs) and
+            iou(o.box_px, obs.box_px) >= self.cfg.duplicate_iou for o in self.insp.ferrules())
         if not pos.reliable:
             status = code = "REFERENCE_INCOMPLETE"
             msg = f"Expected {pos.ref_obs.obs_id} is not reliable in the Golden Reference ({pos.reliability_reason})."
@@ -663,13 +713,17 @@ class _Run:
             status = code = "AMBIGUOUS_CORRESPONDENCE"
             msg = ("Competing admissible candidate within the ambiguity margin." if pair.ambiguous
                    else "Matched box size differs strongly from the reference.")
-        elif rel.duplicate or "duplicate_detection" in self.insp_spatial.get(obs.obs_id, []):
+        elif overlapping_conflict:
+            status = code = "AMBIGUOUS_CORRESPONDENCE"
+            msg = "Overlapping observations disagree about the required ferrule identity."
+        elif (rel.duplicate or "duplicate_detection" in self.insp_spatial.get(obs.obs_id, [])) and not (
+                equal and rel.ocr == "reliable" and not rel.occluded and not rel.box_problem and not pair.ambiguous):
             status = code = "DUPLICATE_DETECTION"
             msg = f"{obs.obs_id} may be a duplicate detection."
         elif rel.occluded:
             status = code = "OCCLUDED_OBSERVATION"
             msg = f"{obs.obs_id} is occluded; label and position cannot be confirmed."
-        elif rel.structural or self.insp_spatial.get(obs.obs_id):
+        elif _structural_flags(rel) or set(self.insp_spatial.get(obs.obs_id, [])) - {"duplicate_detection"}:
             corr_level = "uncertain"
             status = code = "AMBIGUOUS_CORRESPONDENCE"
             msg = f"{obs.obs_id} has structural flags ({', '.join(sorted(set(rel.structural) | set(self.insp_spatial.get(obs.obs_id, []))))})."
@@ -810,11 +864,11 @@ class _Run:
             if eid not in matched_ids:
                 code = code or "AMBIGUOUS_CORRESPONDENCE"
                 reasons.append(f"lies {d:.2f} pitch from unmatched expected {eid}")
-            else:
-                reasons.append(f"lies {d:.2f} pitch from occupied expected {eid}")
+            elif any(iou(o.box_px, obs.box_px) > 0.05 for o in all_insp if o.obs_id != obs.obs_id):
+                reasons.append(f"overlaps another observation near expected {eid}")
         if not self.alignment.reliable:
             reasons.append("alignment unreliable")
-        if rel.occluded or rel.structural or obs.status == "ambiguous":
+        if rel.occluded or _structural_flags(rel) or rel.ocr != "reliable":
             reasons.append("observation reliability flags: " + ", ".join(rel.reasons or [obs.status]))
         if not (-self.cfg.extra_device_margin <= elem.u <= 1 + self.cfg.extra_device_margin):
             reasons.append("outside the device extent; may belong to another device")
@@ -926,6 +980,20 @@ class _Run:
     # ---------------------------------------------------------------- finalize
     def _finalize(self) -> ComparisonResult:
         ev, cfg = self.ev, self.cfg
+        # Retain technical diagnostics in the log. Required fields and positions
+        # without positive evidence receive an actionable inconclusive finding.
+        active = []
+        for issue in self.issues:
+            if not is_technical(issue.code):
+                active.append(issue)
+                continue
+            logging.getLogger(__name__).debug("Comparison diagnostic %s: %s %s", issue.code, issue.message, issue.kw)
+            if "_position" in issue.kw or "_field" in issue.kw or (
+                    issue.code == "REFERENCE_INCOMPLETE" and any(not r["complete"] for r in self.ref_rows.values())):
+                issue.kw.setdefault("diagnostics", {})["technical_code"] = issue.code
+                issue.code = "COMPARISON_INCONCLUSIVE"
+                active.append(issue)
+        self.issues = active
         records: list[IssueRecord] = []
         attach: dict[int, list[str]] = {}
         position_issue_ids: dict[tuple, str] = {}
@@ -943,14 +1011,19 @@ class _Run:
             if "_field" in issue.kw:
                 attach[id(issue.kw["_field"])] = [issue_id]
         for row in ROWS:
-            self.positions[row] = [p.model_copy(update={"issue_ids": [position_issue_ids[(row, p.position_index)]]})
+            self.positions[row] = [p.model_copy(update={"issue_ids": [position_issue_ids[(row, p.position_index)]],
+                                   **({"status": "COMPARISON_INCONCLUSIVE"} if
+                                      self.pos_issue[(row, p.position_index)].code == "COMPARISON_INCONCLUSIVE" else {})})
                                    if (row, p.position_index) in position_issue_ids else p for p in self.positions[row]]
         unmatched = [o.model_copy(update={"issue_ids": attach.get(id(o), []), "diagnostics": {k: v for k, v in o.diagnostics.items() if k != "_issue"}})
-                     for o in self.unmatched_obs]
+                     for o in self.unmatched_obs if attach.get(id(o)) or not is_technical(o.status)]
         unmatched.sort(key=lambda o: (o.row, o.observed_obs_id))
         unassigned = [o.model_copy(update={"issue_ids": attach.get(id(o), [])}) for o in self.unassigned_results]
-        device = self.device.model_copy(update={"issue_ids": attach.get(id(self.device), [])})
-        device_id = self.device_id.model_copy(update={"issue_ids": attach.get(id(self.device_id), [])})
+        def field_result(value):
+            issue = next((i for i in self.issues if i.kw.get("_field") is value), None)
+            return value.model_copy(update={"issue_ids": attach.get(id(value), []), **(
+                {"status": "COMPARISON_INCONCLUSIVE"} if issue and issue.code == "COMPARISON_INCONCLUSIVE" else {})})
+        device, device_id = field_result(self.device), field_result(self.device_id)
         defects = [r for r in records if r.category == "defect"]
         reviews = [r for r in records if r.category == "review"]
         errors = [r for r in records if r.category == "error"]

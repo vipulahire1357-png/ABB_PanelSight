@@ -10,6 +10,7 @@ import json
 import logging
 import time
 from pathlib import Path
+from inspection_engine.issue_policy import is_technical, operator_finding
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -26,12 +27,8 @@ OPERATOR_NAMES = {
     "EXTRA_DEVICE": "Extra device", "WRONG_DEVICE_TYPE": "Wrong device type",
     "UNREADABLE_FERRULE_ID": "Ferrule ID not readable", "UNREADABLE_DEVICE_LABEL": "Device ID not readable",
     "OCCLUSION": "Hidden from view", "SUSPECTED_MISSING_FERRULE": "Ferrule not seen - check",
-    "SUSPECTED_MISSING_DEVICE": "Device not seen - check", "SUSPECTED_EXTRA_FERRULE": "Possible extra ferrule",
-    "SUSPECTED_FERRULE_DEVIATION": "Ferrule position needs checking", "INCOMPLETE_INSPECTION_COVERAGE": "Area not fully visible",
-    "UNCERTAIN_FERRULE_ASSOCIATION": "Ferrule ownership unclear", "AMBIGUOUS_DEVICE_MAPPING": "Device match unclear",
-    "UNRELIABLE_ALIGNMENT": "Crop alignment unclear", "DUPLICATE_DETECTION": "Possible duplicate detection",
     "OCR_CONFUSABLE": "ID characters need checking", "CONFLICTING_VERIFICATION_EVIDENCE": "Conflicting evidence",
-    "PARTIAL_VISIBILITY": "Device partly visible", "EVIDENCE_NOT_VERIFIED": "Evidence identity not verified",
+    "COMPARISON_INCONCLUSIVE": "Required evidence could not be matched",
 }
 
 
@@ -143,10 +140,13 @@ def verify_absences(inspection_id, *, requested_by=None, client=None):
     from hierarchical_comparison.schemas_v2 import HierarchicalComparisonResultV2
     from .comparison import _prepare, compare_inspection
     from .reporting import parse_report
+    from .comparison_policy import RECOMPARISON, record_policy_current
     from ..models import AbsenceVerificationRecord, Inspection
     cfg = absence_config()
     inspection = Inspection.objects.select_related("golden_reference__project", "current_comparison").get(pk=inspection_id)
     record = inspection.current_comparison
+    if record and not record_policy_current(record):
+        return RECOMPARISON
     if not cfg.enabled or record is None:
         return inspection.comparison_status
     report = parse_report(record.result)
@@ -231,7 +231,7 @@ def wiring_presentation(report, *, technical=False):
     wiring = getattr(report, "wiring", None)
     if not wiring:
         return None
-    findings = {f.finding_id: f for f in report.findings}
+    findings = {f.finding_id: f for f in report.findings if operator_finding(f)}
     devices = {d.reference_device_key: d for d in report.devices}
     out = []
     for w in wiring:
@@ -239,9 +239,9 @@ def wiring_presentation(report, *, technical=False):
         rows = []
         for r in (w.upper, w.lower):
             reasons = sorted({OPERATOR_NAMES.get(findings[i].code, findings[i].code.replace("_", " ").capitalize())
-                              for i in r.finding_ids if findings[i].category == "review"})
+                              for i in r.finding_ids if i in findings and findings[i].category == "review"})
             defects = sorted({OPERATOR_NAMES.get(findings[i].code, findings[i].code) for i in r.finding_ids
-                              if findings[i].category == "defect"})
+                              if i in findings and findings[i].category == "defect"})
             rows.append({"row": r.row, "status": r.status, "tone": {"MATCH": "pass", "MISMATCH": "defect"}.get(r.status, "review"),
                          "expected_count": r.expected_count, "observed_count": r.observed_count,
                          "expected_sequence": r.expected_sequence, "observed_sequence": r.observed_sequence,
@@ -249,9 +249,11 @@ def wiring_presentation(report, *, technical=False):
                          "ferrules": [{"position": f.position_id, "expected": f.expected_text, "observed": f.observed_text,
                                        "du": f.du, "dv": f.dv, "tol_u": f.tol_u, "tol_v": f.tol_v,
                                        "within": f.within_tolerance, "status": f.status,
-                                       "status_label": OPERATOR_NAMES.get(f.status, f.status.replace("_", " ").capitalize()),
-                                       "tone": {"PASS": "pass", "FAIL": "defect"}.get(f.verdict.value, "review"),
-                                       "why": f.match_reasons} for f in r.ferrules]})
+                                       "status_label": ("Not compared" if is_technical(f.status) else
+                                           OPERATOR_NAMES.get(f.status, f.status.replace("_", " ").capitalize())),
+                                       "tone": ("neutral" if is_technical(f.status) else
+                                           {"PASS": "pass", "FAIL": "defect"}.get(f.verdict.value, "review")),
+                                       "why": [] if is_technical(f.status) else f.match_reasons} for f in r.ferrules]})
         out.append({"device_key": w.reference_device_key, "verdict": dev.verdict.value if dev else "REVIEW",
                     "label": dev.label if dev else None, "rows": rows})
     return {"devices": out, "summary": report.wiring_summary,

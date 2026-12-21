@@ -238,7 +238,7 @@ def test_missing_label_can_be_saved_without_confirming_absence(pilot_env):
     inspection = _inspect_pilot(pilot_env, reference, groups())
     report = parse_report(inspection.current_comparison.result)
     assert report.status.value == "REVIEW", report.status_reason
-    assert "REFERENCE_INCOMPLETE" in {f.code for f in report.findings}
+    assert "COMPARISON_INCONCLUSIVE" in {f.code for f in report.findings}
     assert not any(f.code == "MISSING_DEVICE_LABEL" for f in report.findings)
 
 

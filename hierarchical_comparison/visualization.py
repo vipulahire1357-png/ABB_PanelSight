@@ -15,6 +15,7 @@ import numpy as np
 from PIL import Image
 
 from .schemas import HierarchicalComparisonResult, Verdict
+from inspection_engine.issue_policy import operator_finding
 
 RED, AMBER, GREEN, GREY = (15, 0, 255), (0, 176, 255), (40, 170, 40), (170, 170, 170)
 COLOUR = {Verdict.FAIL: RED, Verdict.REVIEW: AMBER, Verdict.PASS: GREEN, Verdict.ERROR: RED}
@@ -110,7 +111,9 @@ def render_comparison(result: HierarchicalComparisonResult, inspection_image, *,
                     _tag(img, b, f"exp {f.expected_text or '?'}", colour, scale)
     for u in result.unmatched_observations:
         if u.reason != "outside_inspected_regions":
-            _solid(img, u.box_px, AMBER, t)
+            known = {f.finding_id for f in result.findings if operator_finding(f)}
+            if any(i in known for i in u.finding_ids):
+                _solid(img, u.box_px, AMBER, t)
     if legend:
         lines = [(f"{result.status.value}", COLOUR.get(result.status, AMBER)), ("solid: observed", GREY),
                  ("dashed: projected expected", GREY), ("red defect / amber review / green match", GREY)]

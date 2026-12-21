@@ -145,6 +145,67 @@ def test_approved_reference_and_inspection_pass(env, factory, count):
     assert env[0].get(reverse("webapp:history")).status_code == 200
 
 
+def test_old_policy_is_recompared_without_rewriting_history(env):
+    from django.test import RequestFactory
+    from webapp.models import PanelInspectionBatch
+    from webapp.services.comparison import panel_overview, validate_reference_integrity
+    from webapp.services.comparison_policy import RECOMPARISON
+    from webapp.services.panel_output import build_queue
+    from webapp.services.review import result_listing
+
+    specs = groups()
+    ref = create_reference(env, specs)
+    inspection = inspect(env, ref, [replace(specs[0], label="X77"), *specs[1:]])
+    record = ComparisonResult.objects.get(inspection=inspection)
+    assert record.status == "FAIL"
+    original_id, old_id = record.id, uuid4()
+    old = parse_report(record.result).model_copy(update={
+        "comparison_id": str(old_id),
+        "algorithm_version": "panelsight.hierarchical_comparison.algorithm.1.0.0",
+        "fingerprint": hashlib.sha256(b"old policy").hexdigest(),
+    })
+    payload = (old.to_json() + "\n").encode()
+    old_path = validate_reference_integrity(ref).class_folder / record.result_path
+    old_path.write_bytes(payload)
+    record.algorithm_version = old.algorithm_version
+    record.fingerprint = old.fingerprint
+    record.result = old.to_dict()
+    record.result_sha256 = hashlib.sha256(payload).hexdigest()
+    Inspection.objects.filter(pk=inspection.pk).update(current_comparison=None)
+    ComparisonResult.objects.filter(pk=original_id).delete()
+    record.pk = old_id
+    record.save(force_insert=True)
+    Inspection.objects.filter(pk=inspection.pk).update(current_comparison=record)
+
+    client, project, user, _ = env
+    batch = PanelInspectionBatch.objects.create(request_key=uuid4(), session_key=client.session.session_key,
+        created_by=user, project=project, panel_id="P1", inspector_name="Inspector", state="submitted")
+    Inspection.objects.filter(pk=inspection.pk).update(panel_batch=batch)
+    InspectionDraft.objects.filter(pk=inspection.source_draft_id).update(batch=batch, state="submitted")
+    query, summary, _ = result_listing(project, attempts="all", status=RECOMPARISON)
+    assert list(query.values_list("id", flat=True)) == [inspection.id]
+    assert summary == {"total": 1, "failed": 0, "attention": 0, "passed": 0}
+    assert panel_overview(project, "P1")["panel_status"] == RECOMPARISON
+    request = RequestFactory().get("/")
+    request.session, request.user = client.session, user
+    queue = build_queue(request, Project.objects.filter(pk=project.pk))
+    assert queue["panel_rows"][0]["label"] == "Recomparison required"
+    assert queue["panel_rows"][0]["devices"][0]["comparison"] == RECOMPARISON
+    assert queue["panel_rows"][0]["counts"]["review"] == 0
+    detail = reverse("webapp:inspection_review", args=[inspection.id])
+    assert b"Recompare with current policy" in client.get(detail).content
+    image = reverse("webapp:inspection_review_image", args=[inspection.id, "inspection"])
+    assert client.get(image, {"annotation": "1", "revision": str(record.id)}).status_code == 409
+    assert client.get(image, {"annotation": "1", "revision": str(record.id), "history": "1"}).status_code == 200
+    assert b"Fail" in client.get(detail, {"history": "1", "revision": str(record.id)}).content
+    response = client.post(reverse("webapp:inspection_retry", args=[inspection.id]))
+    assert response.status_code == 302
+    inspection.refresh_from_db()
+    assert inspection.current_comparison_id != record.id
+    record.refresh_from_db()
+    assert record.result == old.to_dict() and old_path.read_bytes() == payload
+
+
 def test_defects_review_and_immutable_attestation_history(env):
     specs = groups()
     ref = create_reference(env, specs)
@@ -191,8 +252,8 @@ def test_provisional_and_missing_reference_label_gate(env):
     ref = create_reference(env, specs, verified=False)
     inspection = inspect(env, ref, specs)
     report = parse_report(ComparisonResult.objects.get(inspection=inspection).result)
-    assert report.status.value == "REVIEW"
-    assert any(f.code == "UNVERIFIED_SLOT_POSITIONS" for f in report.findings)
+    assert report.status.value == "PASS"
+    assert not report.findings
     bad = [replace(specs[0], label=None, label_state="absent")]
     with patch("webapp.views.inspect_bytes", side_effect=inference(bad, "missing-label")):
         client, project, _, _ = env

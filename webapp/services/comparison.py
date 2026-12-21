@@ -530,7 +530,11 @@ def compare_inspection_safely(inspection_id) -> str:
     except Exception:
         logger.exception("Comparison failed for inspection %s", inspection_id)
         try:
-            return Inspection.objects.filter(pk=inspection_id).values_list("comparison_status", flat=True).first() or "PENDING_COMPARISON"
+            from .comparison_policy import RECOMPARISON, record_policy_current
+            inspection = Inspection.objects.select_related("current_comparison").filter(pk=inspection_id).first()
+            if inspection and inspection.current_comparison_id and not record_policy_current(inspection.current_comparison):
+                return RECOMPARISON
+            return inspection.comparison_status if inspection else "PENDING_COMPARISON"
         except Exception:
             return "PENDING_COMPARISON"
 
@@ -550,21 +554,25 @@ def latest_comparison(inspection: Inspection) -> ComparisonResult | None:
 def panel_overview(project: Project, panel_id: str) -> dict:
     """Summarize the latest submitted attempt per registered class."""
     from .review import _current_headers
+    from .comparison_policy import RECOMPARISON, current_policy
     devices = []
     latest = Inspection.objects.filter(golden_reference_id=OuterRef("pk"), panel_id=panel_id).order_by("-attempt_number")
     refs = GoldenReference.objects.filter(project=project).annotate(
         latest_id=Subquery(latest.values("id")[:1]), latest_attempt=Subquery(latest.values("attempt_number")[:1]),
         latest_status=Subquery(latest.values("comparison_status")[:1])).order_by("device_class")
     refs = list(refs)
-    _, invalid = _current_headers(Inspection.objects.filter(id__in=[r.latest_id for r in refs if r.latest_id]))
+    headers, invalid = _current_headers(Inspection.objects.filter(id__in=[r.latest_id for r in refs if r.latest_id]))
     invalid = set(invalid)
     for ref in refs:
         devices.append({"device_class": ref.device_class, "golden_reference_id": str(ref.id),
                         "inspection_id": str(ref.latest_id) if ref.latest_id else None,
                         "attempt_number": ref.latest_attempt,
-                        "comparison_status": "ERROR" if ref.latest_id in invalid else ref.latest_status or "NOT_INSPECTED"})
+                        "comparison_status": ("ERROR" if ref.latest_id in invalid else RECOMPARISON
+                            if ref.latest_id in headers and not current_policy(headers[ref.latest_id])
+                            else ref.latest_status or "NOT_INSPECTED")})
     states = {d["comparison_status"] for d in devices}
     status = ("NO_REFERENCES" if not states else "FAIL" if "FAIL" in states else
               "INCOMPLETE" if "NOT_INSPECTED" in states else "ERROR" if "ERROR" in states else
-              "REVIEW" if "REVIEW" in states else "PASS" if states == {"PASS"} else "PENDING_COMPARISON")
+              "REVIEW" if "REVIEW" in states else RECOMPARISON if RECOMPARISON in states else
+              "PASS" if states == {"PASS"} else "PENDING_COMPARISON")
     return {"project_id": str(project.id), "panel_id": panel_id, "panel_status": status, "devices": devices}

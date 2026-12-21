@@ -186,18 +186,17 @@ def test_image_quality_integrity_and_payload_skips(scene):
     assert plan.targets[0].skip_reason == "source_region_too_large"
 
 
-def test_conflicts_and_duplicate_identity_remain_reviewable(scene):
+def test_duplicate_identity_alone_does_not_request_verification(scene):
     p, rgb = scene
     p.devices[1].device_id.text = "X1"
     s, plan = plan_for(p, rgb)
-    assert len(plan.targets) == 2
-    findings = {t.obs_id: finding_for(plan, t, text="X1", ocr_status="ok", visibility="readable")
-                for t in plan.targets}
-    decisions = reconcile(plan, p, s, findings)
-    assert all(d.review_required and d.reason == "duplicate_identity_requires_review" for d in decisions)
-    findings[plan.targets[0].obs_id] = finding_for(plan, plan.targets[0], text="Z9", ocr_status="ok",
-                                                visibility="readable")
-    assert reconcile(plan, p, s, findings)[0].outcome == "conflict"
+    assert not plan.targets and not plan.batches
+    uncertain(p)
+    p.devices[0].device_id.candidates = ["X1"]
+    s, plan = plan_for(p, rgb)
+    target = plan.targets[0]
+    finding = finding_for(plan, target, text="Z9", ocr_status="ok", visibility="readable")
+    assert reconcile(plan, p, s, {target.obs_id: finding})[0].outcome == "conflict"
 
 
 def test_label_absence_requires_visible_area_and_evidence(scene):
@@ -343,6 +342,8 @@ def test_association_uses_context_and_never_text_prefix():
     p.image.sha256 = rgb_sha256(rgb)
     s, plan = plan_for(p, rgb)
     a = s.associations[0]
+    assert not plan.targets
+    plan = build_plan(p, s, rgb, AdaptiveConfig(enabled=True), required_tasks={a.obs_id: ("association",)})
     t = next(t for t in plan.targets if t.obs_id == a.obs_id)
     assert a.status.value == "ambiguous" and "association" in t.tasks
     assert set(t.candidate_devices) == {"D01", "D02"}
@@ -365,6 +366,9 @@ def test_duplicate_checks_keep_both_original_observations():
         upper=[("a", [120, 230, 180, 290]), ("a", [121, 231, 181, 291])]))
     p.image.sha256 = rgb_sha256(rgb)
     s, plan = plan_for(p, rgb)
+    assert not plan.targets
+    plan = build_plan(p, s, rgb, AdaptiveConfig(enabled=True),
+                      required_tasks={p.devices[0].upper[0].obs_id: ("duplicate_check",)})
     t = next(t for t in plan.targets if "duplicate_check" in t.tasks)
     assert len(t.related_observations) == 1
     f = finding_for(plan, t, duplicate_status="distinct", duplicate_of=t.related_observations[0])
@@ -386,6 +390,8 @@ def test_structure_and_missing_label_use_device_context(scene):
     d.device_id.box_valid = False
     s, plan = plan_for(p, rgb)
     label = next(t for t in plan.targets if t.obs_id == d.device_id.obs_id)
+    assert all(t.obs_id != d.obs_id for t in plan.targets)
+    plan = build_plan(p, s, rgb, AdaptiveConfig(enabled=True), required_tasks={d.obs_id: ("device_structure",)})
     structure = next(t for t in plan.targets if t.obs_id == d.obs_id)
     assert label.anchor_px is None and label.region_px[0] <= d.device.box_px[0]
     assert structure.tasks == ("device_structure",)
@@ -426,9 +432,7 @@ def test_verified_slot_only_uncertainty_does_not_trigger_an_ineffective_call():
     s = analyze_spatial(p)
     plan = build_plan(p, s, rgb, AdaptiveConfig(enabled=True), reference_model=model,
                       device_mapping={"REF-D01": "D01"}, expected_reference=("gold", "1"))
-    t = next(t for t in plan.targets if t.obs_id == "D01-U01")
-    assert t.reference_slots and t.skip_reason == "reference_slot_requires_review"
-    assert not plan.batches
+    assert not plan.targets and not plan.batches
 
 
 def test_missing_label_search_has_device_context(scene):

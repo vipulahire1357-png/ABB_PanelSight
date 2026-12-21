@@ -3,6 +3,7 @@ from collections import defaultdict
 
 from comparison_engine.localization import display_geometry
 from comparison_engine.schemas import OBSERVED_DEFECT_STATUSES, POSITION_DEFECT_STATUSES
+from inspection_engine.issue_policy import is_technical, operator_finding
 
 ISSUE_NAMES = {
     "WRONG_DEVICE_TYPE": "Wrong device type", "WRONG_DEVICE_ID": "Wrong device ID",
@@ -23,7 +24,7 @@ def tone(status):
         return "pass"
     if status == "FAIL":
         return "defect"
-    if status in ("ERROR", "PENDING_COMPARISON"):
+    if status in ("ERROR", "PENDING_COMPARISON", "RECOMPARISON_REQUIRED"):
         return "operational"
     if status == "REVIEW":
         return "review"
@@ -40,12 +41,12 @@ def _field_tone(status):
 
 def report_presentation(report):
     if report is None:
-        return {"issues": [], "device_fields": [], "upper": [], "lower": [], "observations": [],
+        return {"issues": [], "issue_categories": set(), "device_fields": [], "upper": [], "lower": [], "observations": [],
                 "boxes": {"reference": [], "inspection": []}}
     from hierarchical_comparison import HierarchicalComparisonResult
     if isinstance(report, HierarchicalComparisonResult):
         return hierarchical_presentation(report)
-    issues = [*report.defects, *report.review_issues, *report.errors]
+    issues = [i for i in [*report.defects, *report.review_issues, *report.errors] if operator_finding(i)]
     expected_links = defaultdict(set)
     observed_links = defaultdict(set)
     related = defaultdict(set)
@@ -59,6 +60,8 @@ def report_presentation(report):
             related[issue.issue_id].add(other)
             related[other].add(issue.issue_id)
     for item in report.localization:
+        if item.issue_id not in {i.issue_id for i in issues}:
+            continue
         if item.obs_id:
             (expected_links if item.image_role == "reference" or item.geometry_source == "projected_expected"
              else observed_links)[item.obs_id].add(item.issue_id)
@@ -73,14 +76,16 @@ def report_presentation(report):
         ids = set(record.issue_ids)
         ids.update(expected_links.get(getattr(record, "expected_obs_id", None), ()))
         ids.update(observed_links.get(getattr(record, "observed_obs_id", None), ()))
-        return {"record": record, "label": label, "tone": _field_tone(record.status),
-                "status_label": readable(record.status), "issue_ids": expanded(ids),
+        return {"record": record, "label": label, "tone": "neutral" if is_technical(record.status) else _field_tone(record.status),
+                "status_label": "Not compared" if is_technical(record.status) else readable(record.status), "issue_ids": expanded(ids),
                 "expected": getattr(record, "expected", getattr(record, "expected_label", None)),
                 "observed": getattr(record, "observed", getattr(record, "observed_label", None))}
 
     boxes = {"reference": {}, "inspection": {}}
     categories = {i.issue_id: i.category for i in issues}
     for item in report.localization:
+        if item.issue_id not in categories:
+            continue
         geometry = display_geometry(item)
         if not geometry:
             continue
@@ -106,8 +111,8 @@ def report_presentation(report):
                                          "reference_expected": "Reference context"}[b["source"]]}
                        for b in boxes[role].values()]
 
-    localized = {i.issue_id for i in report.localization if i.image_role == "inspection"}
-    any_location = {i.issue_id for i in report.localization}
+    localized = {i.issue_id for i in report.localization if i.image_role == "inspection" and i.issue_id in categories}
+    any_location = {i.issue_id for i in report.localization if i.issue_id in categories}
     by_id = {i.issue_id: i for i in issues}
 
     def affected_positions(issue):
@@ -134,7 +139,7 @@ def report_presentation(report):
     def positions(records, prefix):
         return [row(p, f"{prefix}{p.position_index:02d}") for p in records]
     observations = [row(o, o.row.capitalize()) for o in [*report.unmatched_observations, *report.unassigned]]
-    return {"issues": issue_rows, "device_fields": fields, "upper": positions(report.upper, "U"),
+    return {"issues": issue_rows, "issue_categories": set(categories.values()), "device_fields": fields, "upper": positions(report.upper, "U"),
             "lower": positions(report.lower, "L"), "observations": observations, "boxes": boxes}
 
 
@@ -144,6 +149,7 @@ def hierarchical_presentation(report):
     groups = {"reference": {}, "inspection": {}}
     rows = []
     colors = {"defect": "defect", "review": "review", "error": "review"}
+    active_ids = {f.finding_id for f in report.findings if operator_finding(f)}
     def add(role, box, source, tone, finding_id="", label=""):
         if not box or len(box) != 4:
             return
@@ -161,7 +167,7 @@ def hierarchical_presentation(report):
         item["categories"].add(tone)
         if label:
             item["labels"].add(label)
-    for f in report.findings:
+    for f in filter(operator_finding, report.findings):
         if f.expected_box_px:
             add("reference", f.expected_box_px, "reference_expected", colors[f.category], f.finding_id, f.code)
         if f.observed_box_px:
@@ -170,10 +176,10 @@ def hierarchical_presentation(report):
             add("inspection", f.projected_expected_box_px, "projected_expected", colors[f.category], f.finding_id, f.code)
         record = SimpleNamespace(category=f.category, message=f.message, code=f.code, row=f.row,
             position_index=None, expected_label=f.expected_value, observed_label=f.observed_value,
-            related_issue_ids=f.related_finding_ids, issue_id=f.finding_id, reason_code=f.reason_code,
+            related_issue_ids=[i for i in f.related_finding_ids if i in active_ids], issue_id=f.finding_id, reason_code=f.reason_code,
             evidence_json=json.dumps(f.supporting_evidence, indent=2, ensure_ascii=False))
         rows.append({"record": record, "name": readable(f.code), "tone": colors[f.category],
-            "ids": " ".join([f.finding_id, *f.related_finding_ids]), "located": bool(f.observed_box_px or f.projected_expected_box_px),
+            "ids": " ".join([f.finding_id, *(i for i in f.related_finding_ids if i in active_ids)]), "located": bool(f.observed_box_px or f.projected_expected_box_px),
             "has_location": bool(f.expected_box_px or f.observed_box_px or f.projected_expected_box_px),
             "affected_positions": ", ".join(f.slot_ids),
             "location_note": "No reliable inspection location is available."})
@@ -203,5 +209,6 @@ def hierarchical_presentation(report):
             "source_label": {"observed": "Observed location", "projected_expected": "Projected expected position",
                              "reference_expected": "Reference context"}[item["source"]]} for item in items.values()]
     from .phase5 import wiring_presentation
-    return {"issues": rows, "device_fields": [], "upper": [], "lower": [], "observations": [], "boxes": boxes,
+    return {"issues": rows, "issue_categories": {f.category for f in report.findings if operator_finding(f)},
+            "device_fields": [], "upper": [], "lower": [], "observations": [], "boxes": boxes,
             "wiring": wiring_presentation(report)}

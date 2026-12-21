@@ -21,7 +21,7 @@ from pydantic import Field, model_validator
 from .schemas import HierarchicalComparisonResult, Verdict, _Strict
 
 SCHEMA_VERSION_V2 = "panelsight.hierarchical_comparison.v2"
-ALGORITHM_VERSION_V2 = "panelsight.hierarchical_comparison.algorithm.2.0.0"
+ALGORITHM_VERSION_V2 = "panelsight.hierarchical_comparison.algorithm.2.1.0"
 
 FerruleStatus = Literal[
     "MATCH", "WRONG_FERRULE_ID", "SWAPPED_FERRULES", "WRONG_TERMINAL_POSITION", "FERRULE_WRONG_ROW",

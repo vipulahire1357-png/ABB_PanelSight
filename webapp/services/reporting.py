@@ -5,6 +5,7 @@ from hierarchical_comparison import HierarchicalComparisonResult, SCHEMA_VERSION
 from hierarchical_comparison.schemas_v2 import SCHEMA_VERSION_V2, HierarchicalComparisonResultV2
 from comparison_engine.schemas import ComparisonResult as LegacyResult
 from spatial_engine.schemas import sha256_json
+from inspection_engine.issue_policy import operator_finding
 
 
 def parse_report(data):
@@ -51,7 +52,8 @@ def report_header(report):
                 "reference_metadata": e.reference_metadata_sha256, "reference_image": e.reference_image_sha256,
                 "reference_evidence": cols["reference_evidence"], "inspection_evidence": cols["inspection_evidence"],
                 "verified": bool(e.reference_metadata_digest_verified and e.reference_image_sha256 and e.inspection_image_sha256),
-                "defects": report.summary.defects, "reviews": report.summary.review_findings}
+                "defects": sum(f.category == "defect" for f in filter(operator_finding, report.findings)),
+                "reviews": sum(f.category == "review" for f in filter(operator_finding, report.findings))}
     return {"comparison_id": report.comparison_id, "inspection_id": report.inspection_id,
             "reference_id": report.golden_reference_id, "project_id": report.project_id,
             "panel_id": report.panel_id, "device_class": report.device_class, "attempt": report.attempt_number,
@@ -64,4 +66,5 @@ def report_header(report):
             "inspection_evidence": report.evidence.inspection_evidence_sha256,
             "verified": (report.evidence.reference_metadata_digest_verified and report.evidence.reference_image_verified
                          and report.evidence.inspection_image_verified),
-            "defects": report.summary.defects, "reviews": report.summary.review_issues}
+            "defects": sum(operator_finding(f) for f in report.defects),
+            "reviews": sum(operator_finding(f) for f in report.review_issues)}

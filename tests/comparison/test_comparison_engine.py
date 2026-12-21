@@ -143,10 +143,10 @@ def test_18_multiple_extra_ferrules():
     assert r.status == FAIL and r.summary.extra_ferrules == 2 and r.summary.matched_ferrules == 6
 
 
-def test_18b_extra_between_sparse_reference_ferrules_is_not_confirmed():
-    # Reference pitch is two slots; an extra exactly half-way cannot be placed confidently.
+def test_18b_distinct_extra_between_matched_ferrules_is_confirmed():
+    # Both approved ferrules are matched and the additional detection occupies a distinct position.
     r = compare(syn.make_case(ref_spec=slotted([None, "B", None, "C", None]), insp_spec=slotted([None, "B", "Y", "C", None])))
-    assert r.status == REVIEW and not r.defects
+    assert r.status == FAIL and codes(r.defects) == ["EXTRA_FERRULE"]
 
 
 def test_19_72_adjacent_swap_is_fail_not_label_match():
@@ -230,14 +230,13 @@ def add_upper(perc, obs_id, box, text, **extra):
     perc["upper"].append(o)
 
 
-def test_28_duplicate_detection_is_review_not_extra():
+def test_28_duplicate_detection_does_not_create_attention_or_extra():
     def fn(perc):
         b = syn.obs(perc, "U02")["box_px"]
         syn.obs(perc, "U02")["issues"] = ["duplicate_detection"]
         add_upper(perc, "U05", [b[0] + 3, b[1] + 2, b[2] + 3, b[3] + 2], "-BAR1-L2", issues=["duplicate_detection"])
     r = compare(syn.make_case(**both(fn)))
-    assert r.status == REVIEW and not r.defects
-    assert "DUPLICATE_DETECTION" in codes(r.review_issues)
+    assert r.status == PASS and not r.defects and not r.review_issues
 
 
 def test_29_unassigned_ferrule_review():
@@ -258,7 +257,7 @@ def test_31_32_partially_visible_rows_do_not_confirm_absence():
         s = variant(lambda sp: getattr(sp, row).__setitem__(idx, None))
         r = compare(syn.make_case(insp_spec=s, **both(lambda p: p["rows"].__setitem__(row, "partial"))))
         assert r.status == REVIEW and not r.defects
-        assert position(r, row, idx + 1).status == "PARTIAL_VISIBILITY"
+        assert position(r, row, idx + 1).status == "COMPARISON_INCONCLUSIVE"
 
 
 def test_33_row_completely_outside_image_is_review_without_projected_boxes():
@@ -266,7 +265,7 @@ def test_33_row_completely_outside_image_is_review_without_projected_boxes():
     assert case.insp_meta["perception"]["upper"] == []
     r = compare(case)
     assert r.status == REVIEW and not r.defects
-    assert set(statuses(r, "upper")) == {"PARTIAL_VISIBILITY"}
+    assert set(statuses(r, "upper")) == {"COMPARISON_INCONCLUSIVE"}
     assert all(p.projected_expected_box_px is None for p in r.upper)
 
 
@@ -306,7 +305,7 @@ def test_37_unreliable_alignment_review():
         perc["device"].update(box_px=None, box_ai=None, box_valid=False)
     cfg = ComparisonConfig(registration_enabled=False)
     r = compare(syn.make_case(**both(fn)), config=cfg)
-    assert r.status == REVIEW and "UNRELIABLE_ALIGNMENT" in codes(r.review_issues)
+    assert r.status == REVIEW and "COMPARISON_INCONCLUSIVE" in codes(r.review_issues)
     assert r.alignment.reliable is False
 
 
@@ -337,7 +336,7 @@ def test_39_repeated_legitimate_labels():
 def test_40_incomplete_golden_reference_review():
     r = compare(syn.make_case(ref_edit=lambda p: p["rows"].__setitem__("lower", "partial"),
                               ref_original_edit=lambda p: p["rows"].__setitem__("lower", "partial")))
-    assert r.status == REVIEW and "REFERENCE_INCOMPLETE" in codes(r.review_issues)
+    assert r.status == REVIEW and "COMPARISON_INCONCLUSIVE" in codes(r.review_issues)
     assert r.reference_quality["usable_for_pass"] is False
 
 
@@ -345,7 +344,7 @@ def test_40b_reference_unassigned_blocks_pass():
     def fn(perc):
         o = copy.deepcopy(perc["upper"][0]); o.update(obs_id="X01", row="unassigned", box_px=[700, 300, 740, 360]); perc["unassigned"].append(o)
     r = compare(syn.make_case(ref_edit=fn, ref_original_edit=fn))
-    assert r.status == REVIEW and "REFERENCE_INCOMPLETE" in codes(r.review_issues)
+    assert r.status == REVIEW and "COMPARISON_INCONCLUSIVE" in codes(r.review_issues)
 
 
 # ------------------------------------------------------------------ correction provenance
@@ -396,16 +395,16 @@ def test_dict_inputs_without_digest_require_explicit_opt_out():
     assert r.status == ERROR and codes(r.errors) == ["MISSING_EVIDENCE"]
     r = ComparisonEngine().compare(case.ref_meta, case.insp_meta, case.reference_image, case.inspection_image,
                                    ComparisonOptions(verify_reference_digest=False))
-    assert r.status == REVIEW and codes(r.review_issues) == ["EVIDENCE_NOT_VERIFIED"]
+    assert r.status == ERROR and codes(r.errors) == ["INTEGRITY_FAILURE"]
     r = ComparisonEngine().compare(case.ref_meta, case.insp_meta, case.reference_image, case.inspection_image,
                                    reference_metadata_sha256=syn.sha(case.golden_reference))
-    assert r.status == REVIEW
+    assert r.status == ERROR
 
 
 def test_array_images_cannot_produce_pass_without_hash_verification():
     case = syn.make_case()
     r = ComparisonEngine().compare(case.golden_reference, case.inspection, syn.render(syn.default_spec()), case.insp_rgb)
-    assert r.status == REVIEW and set(codes(r.review_issues)) == {"EVIDENCE_NOT_VERIFIED"}
+    assert r.status == ERROR and codes(r.errors) == ["INTEGRITY_FAILURE"]
 
 
 # ------------------------------------------------------------------ determinism and safety
