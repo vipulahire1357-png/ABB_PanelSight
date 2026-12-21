@@ -4,7 +4,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-function createPage(elements) {
+function createPage(elements, responses = []) {
   const requests = [], navigations = [], storage = new Map();
   const document = {
     querySelector: selector => {
@@ -26,7 +26,8 @@ function createPage(elements) {
     },
     fetch: async (url, options) => {
       requests.push({url, body: typeof options.body === 'string' ? JSON.parse(options.body) : options.body});
-      return {ok: true, json: async () => ({ok: true, reference_id: 'reference-1'})};
+      const data = responses.shift() || {ok: true, reference_id: 'reference-1'};
+      return {ok: true, json: async () => data};
     },
   });
   function load(file) {
@@ -44,17 +45,33 @@ function element(properties = {}) {
 test('Submit Golden Reference requires one image review and sends the signed proposal', async () => {
   const button = element({dataset: {url: '/submit/'}, hasAttribute: name => name === 'data-wiring-required'});
   const review = {checked: false};
-  const owner = {dataset: {wiringOwner: 'F01'}, value: 'D01|upper'};
   const page = createPage({'#submit-reference': button, '[data-wiring-token]': {value: 'signed-token'},
-    '[data-reference-image-review]': review, '[data-wiring-owner]': [owner]});
+    '[data-reference-image-review]': review});
   page.load('workflow.js');
   await button.handlers.click({currentTarget: button});
   assert.equal(page.requests.length, 0);
   review.checked = true;
   await button.handlers.click({currentTarget: button});
   assert.deepEqual(page.requests[0].body.wiring_approval, {
-    token: 'signed-token', image_reviewed: true, ownership_decisions: [{obs_id: 'F01', device_obs_id: 'D01', row: 'upper'}],
+    token: 'signed-token', image_reviewed: true,
   });
+  assert.equal(page.navigations.length, 1);
+});
+
+test('Edited OCR and one image review submit without a second review', async () => {
+  const button = element({dataset: {url: '/submit/'}, hasAttribute: () => true});
+  const correction = element({dataset: {url: '/correct/', revision: '1'}});
+  const label = {dataset: {obs: 'D01-U01', field: 'text'}, value: 'X1'};
+  const page = createPage({'#submit-reference': button, '#save-corrections': correction,
+    '.edit-label': [label], '[data-wiring-token]': {value: 'old-token'},
+    '[data-reference-image-review]': {checked: true}}, [{ok: true, revision: 2, wiring_token: 'new-token'}]);
+  page.load('workflow.js');
+  label.value = 'X2';
+  await button.handlers.click({currentTarget: button});
+  assert.equal(page.requests.length, 2);
+  assert.deepEqual(page.requests[0].body.edits, {'D01-U01': {text: 'X2', status: 'ok'}});
+  assert.equal(page.requests[0].body.refresh_wiring_token, true);
+  assert.deepEqual(page.requests[1].body.wiring_approval, {token: 'new-token', image_reviewed: true});
   assert.equal(page.navigations.length, 1);
 });
 

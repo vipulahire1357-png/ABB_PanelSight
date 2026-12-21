@@ -84,7 +84,8 @@ def _hierarchical_result(inspection, ref, evidence, options, revision=1, force=F
     rp, ip = ref.metadata.get("phase4") or {}, json.loads(evidence.metadata_bytes).get("phase4") or {}
     binding = (json.loads(evidence.metadata_bytes).get("golden_reference") or {})
     errors = reference_label_errors(ref.metadata["perception"])
-    if errors:
+    # Signed Phase 5 references carry unresolved labels explicitly for the comparator to review.
+    if errors and not signature_sha(ref.metadata):
         result = engine.error_result("INVALID_REFERENCE_METADATA", "Golden Reference device labels require approval.")
     elif not all(rp.get(k) for k in ("spatial", "slot_model", "spatial_config")) or not ip.get("spatial"):
         result = engine.error_result("MISSING_EVIDENCE", "Phase 4 evidence is missing. Create a new approved reference.")

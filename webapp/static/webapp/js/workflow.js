@@ -281,44 +281,32 @@
     } catch (err) { showNotice(err.message, true); button.disabled = false; button.innerHTML = 'Generate Golden Reference <span>→</span>'; }
   });
 
+  const originalLabels = new Map($$('.edit-label').map(field => [field, field.value]));
   const readCorrections = () => {
     const edits = {};
-    $$('.edit-label').forEach(field => { edits[field.dataset.obs] ||= {}; edits[field.dataset.obs][field.dataset.field] = field.value; });
-    $$('.edit-status').forEach(field => { edits[field.dataset.obs] ||= {}; edits[field.dataset.obs].status = field.value; });
-    const rowDispositions = {};
-    $$('.row-disposition').forEach(field => { if (field.value) rowDispositions[field.dataset.row] = field.value; });
-    return {edits, rowDispositions};
+    originalLabels.forEach((original, field) => {
+      if (field.value !== original) edits[field.dataset.obs] = {
+        text: field.value, status: field.value.trim() ? 'ok' : 'unreadable',
+      };
+    });
+    return {edits, rowDispositions: {}};
   };
   const correctionButton = $('#save-corrections');
-  const rowReview = $('#row-review');
-  if (rowReview) {
-    $$('.row-disposition').forEach(field => {
-      const serverState = rowReview.dataset[field.dataset.row];
-      if (serverState) field.value = serverState;
-    });
-  }
   const initialCorrections = JSON.stringify(readCorrections());
-  const saveCorrections = async (redirectAfter = true) => {
+  const saveCorrections = async (redirectAfter = true, refreshWiringToken = false) => {
     if (!correctionButton) return;
-    const data = await postJSON(correctionButton.dataset.url, {revision: Number(correctionButton.dataset.revision), ...readCorrections()});
+    const data = await postJSON(correctionButton.dataset.url, {revision: Number(correctionButton.dataset.revision), ...readCorrections(), refresh_wiring_token: refreshWiringToken});
     correctionButton.dataset.revision = data.revision;
     if (redirectAfter) { const url = new URL(location.href); url.searchParams.set('project', projectSelect?.value || ''); location.assign(url); }
+    return data;
   };
   correctionButton?.addEventListener('click', async () => {
     correctionButton.disabled = true;
     try { await saveCorrections(); } catch (err) { showNotice(err.message, true); correctionButton.disabled = false; }
   });
   $('#cancel-edits')?.addEventListener('click', () => location.reload());
-  document.addEventListener('click', event => {
-    const add = event.target.closest('[data-add-terminal]');
-    const remove = event.target.closest('[data-remove-terminal]');
-    const review = (add || remove)?.closest('.terminal-review');
-    if (!review) return;
-    if (add) $('[data-terminal-list]', review).append($('#terminal-input-template').content.cloneNode(true));
-    if (remove) remove.closest('[data-terminal]').remove();
-  });
   document.addEventListener('input', event => {
-    if (event.target.matches('.edit-label, .edit-status, [data-wiring-owner]')) {
+    if (event.target.matches('.edit-label')) {
       const review = $('[data-reference-image-review]');
       if (review) review.checked = false;
     }
@@ -331,45 +319,25 @@
       const error = $('[data-wiring-error]')?.textContent.trim();
       return showNotice(error || 'Wiring configuration could not load. Reload the reference before submitting.', true);
     }
-    const correctionsChanged = wiringToken && JSON.stringify(readCorrections()) !== initialCorrections;
-    if (imageReview && !imageReview.checked && !correctionsChanged) {
+    const correctionsChanged = JSON.stringify(readCorrections()) !== initialCorrections;
+    if (imageReview && !imageReview.checked) {
       return showNotice('Review the reference image before submitting.', true);
     }
     button.disabled = true;
     try {
-      if (wiringToken) {
-        if (correctionsChanged) {
-          await saveCorrections(false);
-          const url = new URL(location.href); url.searchParams.set('project', projectSelect?.value || '');
-          navigateWithNotice('Corrections saved. Review the updated reference image before submitting.', url);
-          return;
+      let token = wiringToken?.value;
+      if (correctionsChanged) {
+        const saved = await saveCorrections(false, Boolean(wiringToken));
+        if (wiringToken) {
+          if (!saved?.wiring_token) throw new Error('Corrections were saved. Reload the reference before submitting.');
+          token = saved.wiring_token;
         }
-      } else {
-        await saveCorrections(false);
       }
       const payload = {};
       if (imageReview) payload.image_reviewed = imageReview.checked;
       if (wiringToken) {
-        const ownership = $$('[data-wiring-owner]').filter(field => field.value).map(field => {
-          const [device, row] = field.value.split('|');
-          return {obs_id: field.dataset.wiringOwner, device_obs_id: device, row};
-        });
-        payload.wiring_approval = {token: wiringToken.value, image_reviewed: imageReview.checked, ownership_decisions: ownership};
+        payload.wiring_approval = {token, image_reviewed: imageReview.checked};
       }
-      payload.terminal_reviews = $$('.terminal-review').flatMap(row => {
-        const field = row.querySelector('[data-terminal-row]');
-        const inputs = $$('[data-terminal]', field);
-        if (!inputs.some(terminal => $('[data-capacity]', terminal).value || $('[data-count]', terminal).value)) return [];
-        const terminals = inputs.map(terminal => {
-          const values = ['start', 'end', 'capacity', 'count'].map(key => {
-            const input = $('[data-' + key + ']', terminal);
-            if (!input.value || !input.checkValidity()) throw new Error('Enter every position, capacity and expected count before confirming.');
-            return Number(input.value);
-          });
-          return {start: values[0], end: values[1], capacity: values[2], expected_ferrule_count: values[3]};
-        });
-        return [{reference_device_obs_id: field.dataset.device, row: field.dataset.row, terminals}];
-      });
       const data = await postJSON(button.dataset.url, payload);
       const admin = $('input[name="admin_name"]')?.value || '';
       sessionStorage.setItem('panelsight-admin', admin);

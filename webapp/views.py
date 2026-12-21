@@ -69,10 +69,8 @@ def setup(request):
     if draft and is_hierarchical(draft.perception) and draft.state == "ready":
         from .services.phase5 import signature_required
         context["wiring_required"] = signature_required()
-        from .services.phase4 import project_admin, reference_evidence, terminal_review_proposals
-        context["terminal_admin"] = project_admin(request.user, draft.project)
-        context["terminal_proposals"] = []
-        if not context["terminal_admin"]:
+        from .services.phase4 import project_admin, reference_evidence
+        if not project_admin(request.user, draft.project):
             if context["wiring_required"]:
                 context["wiring_error"] = "An authenticated project administrator is required to review this wiring configuration."
         else:
@@ -89,11 +87,6 @@ def setup(request):
                 logger.warning("Reference wiring preparation failed for draft %s at %s (%s)", draft.id, stage, type(exc).__name__)
                 if context["wiring_required"]:
                     context["wiring_error"] = "Wiring configuration could not be generated. Check the server log and regenerate the reference."
-            else:
-                try:
-                    context["terminal_proposals"] = terminal_review_proposals(draft.perception, crop, evidence=evidence)
-                except (OSError, ValueError, SpatialError) as exc:
-                    logger.warning("Terminal proposal failed for draft %s (%s)", draft.id, type(exc).__name__)
     return render(request, "webapp/inspection_setup.html", context)
 
 @require_GET
@@ -269,7 +262,21 @@ def correct_draft(request, draft_id):
                 raise ValueError("Hierarchical row evidence is read-only.")
             metadata, corrections = edit_hierarchy(draft.perception, edits, corrections=draft.corrections,
                 actor=draft.admin_name, revision=revision, timestamp=timezone.now().isoformat())
-            return _save_reference_corrections(request, draft, revision, metadata, corrections, {})
+            response = _save_reference_corrections(request, draft, revision, metadata, corrections, {})
+            if response.status_code == 200 and payload.get("refresh_wiring_token") is True:
+                from .services.phase4 import project_admin
+                from .services.phase5 import approval_proposal
+                if not project_admin(request.user, draft.project):
+                    return _json_error("A project administrator must review the wiring configuration.", 403)
+                try:
+                    proposal = approval_proposal(draft.perception, draft_path(draft.crop_image_path).read_bytes(), draft=draft)
+                except (OSError, ValueError, SpatialError) as exc:
+                    logger.warning("Updated wiring proposal failed for draft %s (%s)", draft.id, type(exc).__name__)
+                    return _json_error("Corrections were saved. Reload the reference to refresh its wiring evidence.", 409)
+                data = json.loads(response.content)
+                data["wiring_token"] = proposal["token"]
+                return JsonResponse(data)
+            return response
         result = PerceptionResult.model_validate(draft.perception)
         allowed = {"DEVICE": (result.device, "name") if result.device else (None, None)}
         allowed.update({o.obs_id: (o, "text") for o in result.observations()})
@@ -336,8 +343,12 @@ def _submission_errors(draft, payload):
         if is_hierarchical(draft.perception):
             result = parse_perception(draft.perception)
             validate_reviewed(draft.original_perception, draft.perception, draft.corrections)
+            if isinstance(payload.get("wiring_approval"), dict) and payload["wiring_approval"].get("image_reviewed") is True:
+                return []
             return reference_errors(result, payload)
         result = PerceptionResult.model_validate(draft.perception)
+        if payload.get("image_reviewed") is True:
+            return []
     except Exception:
         return ["Generated perception metadata is invalid."]
     errors = []
@@ -400,7 +411,8 @@ def submit_reference(request, draft_id):
                                       version__gte=version).exists():
         return _json_error("A Golden Reference version already exists for this Device Class.", 409)
     errors = _submission_errors(draft, payload)
-    if is_hierarchical(draft.perception):
+    if (is_hierarchical(draft.perception) and not
+            (isinstance(payload.get("wiring_approval"), dict) and payload["wiring_approval"].get("image_reviewed") is True)):
         from .services.phase4 import reference_label_errors
         try:
             errors.extend(reference_label_errors(draft.perception))

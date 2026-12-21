@@ -8,26 +8,8 @@
     {% else %}{{ obs.text|default:'Missing or unavailable' }}{% endif %}
   </td>
   <td>
-    {% if mode == 'reference' and obs.box_valid %}
-    <select class="edit-status" data-obs="{{ obs.obs_id }}" aria-label="Status {{ obs.obs_id }}">
-      <option value="ok" {% if obs.status == 'ok' %}selected{% endif %}>ok</option>
-      <option value="unreadable" {% if obs.status == 'unreadable' %}selected{% endif %}>unreadable</option>
-      <option value="ambiguous" {% if obs.status == 'ambiguous' %}selected{% endif %}>ambiguous</option>
-      <option value="occluded" {% if obs.status == 'occluded' %}selected{% endif %}>occluded</option>
-      <option value="unavailable" {% if obs.status == 'unavailable' %}selected{% endif %}>unavailable</option>
-    </select>
-    {% else %}{{ obs.status }}{% endif %}
-    {% if obs.label_visibility %} · {{ obs.label_visibility }}{% endif %}
-    {% if mode == 'reference' %}
-      {% for item in wiring_proposal.ownership_required %}{% if item.obs_id == obs.obs_id and item.candidates %}
-        <label>Ferrule belongs to
-          <select data-wiring-owner="{{ item.obs_id }}" aria-label="Ferrule ownership {{ item.obs_id }}">
-            <option value="">Select device row</option>
-            {% for c in item.candidates %}<option value="{{ c.device_obs_id }}|{{ c.row }}">{{ c.device_obs_id }} {{ c.row }}</option>{% endfor %}
-          </select>
-        </label>
-      {% endif %}{% endfor %}
-    {% endif %}
+    {% if mode == 'reference' %}{% if obs.status == 'ok' %}OK{% endif %}
+    {% else %}{{ obs.status }}{% if obs.label_visibility %} · {{ obs.label_visibility }}{% endif %}{% endif %}
   </td>
   <td>{{ obs.box_px|default:'Unavailable' }}</td>
 </tr>

@@ -69,7 +69,7 @@ class FerruleWiring(_Strict):
 
 class RowWiring(_Strict):
     row: Literal["upper", "lower"]
-    completeness_expected: Literal["complete", "empty"]
+    completeness_expected: Literal["complete", "empty", "unresolved"]
     row_visibility_inspection: str | None = None
     expected_count: int
     observed_count: int

@@ -133,6 +133,11 @@ class WiringComparator(Comparator):
     # ------------------------------------------------------------------ global
     def _global_findings_v2(self):
         ev = self.ev
+        if not self.sig.approval.completeness_confirmed:
+            self.f.add("REFERENCE_INCOMPLETE", "reference_image_review_with_unresolved_evidence",
+                       "The reviewed reference contains unresolved evidence. A complete wiring match cannot be confirmed.",
+                       evidence="uncertain", supporting_evidence={
+                           "unassigned_reference_observations": list(self.sig.unassigned_reference_observations)})
         for _, message in ev.notes:
             self.f.add("EVIDENCE_NOT_VERIFIED", "evidence_identity_not_recomputed", message, evidence="uncertain")
         if not self.insp_complete:
@@ -238,6 +243,17 @@ class WiringComparator(Comparator):
         self._attach(p, fid)
 
     # ------------------------------------------------------------------ rows
+    def _label(self, p):
+        sd = self.sig_by_obs.get(p.ref.obs_id)
+        if sd and sd.label.state == "unresolved":
+            fid = self.f.add("REFERENCE_INCOMPLETE", "reference_label_unreliable",
+                             "The reference device label is unresolved.", evidence="uncertain",
+                             row="label", **self._ids(p), expected_obs_ids=[sd.label.obs_id])
+            self.label_results[self._dev_key(p)] = LabelComparison(
+                status="REFERENCE_UNRELIABLE", verdict=Verdict.REVIEW, expected_obs_id=sd.label.obs_id, finding_ids=[fid])
+            return
+        super()._label(p)
+
     def _prepare_rows(self, p):
         sd = self.sig_by_obs[p.ref.obs_id]
         fr = self.insp_frames[p.insp.obs_id]
@@ -332,6 +348,16 @@ class WiringComparator(Comparator):
         return ibox(rw.frame.from_rel_box([pos.u_min + rw.offset, v0, pos.u_max + rw.offset, v1]))
 
     def _compare_row(self, rw: RowWork):
+        if rw.sig_row.completeness == "unresolved":
+            rw.path = "not_compared"
+            rw.exp = []
+            rw.members = []
+            rw.coverage_ok = False
+            fid = self.f.add("REFERENCE_INCOMPLETE", "reference_row_unresolved",
+                             f"The reference {rw.row} row of {rw.sig_dev.device_key} is unresolved.",
+                             evidence="uncertain", row=rw.row, **self._ids(rw.p))
+            rw.finding_ids.append(fid)
+            return
         tol = self.tol
         positions = list(rw.sig_row.positions)
         members = sorted(rw.members, key=lambda m: (m.u, m.obs_id))

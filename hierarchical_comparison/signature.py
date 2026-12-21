@@ -26,7 +26,7 @@ from inspection_engine.v2_review import validate_reviewed
 from spatial_engine.config import load_spatial_config
 from spatial_engine.engine import coerce_perception, require_spatial_integrity, source_ref
 from spatial_engine.geometry import DeviceFrame, center, r6
-from spatial_engine.schemas import ACCEPTED_STATUSES, SpatialEvidence, sha256_json
+from spatial_engine.schemas import ACCEPTED_STATUSES, AssociationStatus, Reason, SpatialEvidence, sha256_json
 from spatial_engine.slot_localization import check_reference
 from spatial_engine.slot_schemas import TerminalSlotModel
 
@@ -75,14 +75,14 @@ class OwnershipDecision(_M):
 class RowConfirmation(_M):
     device_obs_id: str
     row: Literal["upper", "lower"]
-    completeness: Literal["complete", "empty"]
+    completeness: Literal["complete", "empty", "unresolved"]
 
 
 class Approval(_M):
     method: Literal["administrator_wiring_approval"] = "administrator_wiring_approval"
     approved_by: str = Field(min_length=1, max_length=200)
     approved_at: str = Field(min_length=1, max_length=64)
-    completeness_confirmed: Literal[True] = True
+    completeness_confirmed: bool = True
     rows: tuple[RowConfirmation, ...]
     ownership_decisions: tuple[OwnershipDecision, ...] = ()
 
@@ -94,7 +94,7 @@ class FerruleSignature(_M):
     u: float
     v: float
     rel_box: tuple[float, float, float, float]
-    association_basis: Literal["phase2_accepted", "administrator_decision"]
+    association_basis: Literal["phase2_accepted", "administrator_decision", "provider_grouped"]
 
 
 class VerifiedTerminal(_M):
@@ -134,7 +134,7 @@ class PositionSignature(_M):
 
 class RowSignature(_M):
     row: Literal["upper", "lower"]
-    completeness: Literal["complete", "empty"]
+    completeness: Literal["complete", "empty", "unresolved"]
     reference_row_visibility: str
     expected_count: int = Field(ge=0)
     band_v: tuple[float, float]
@@ -146,7 +146,7 @@ class RowSignature(_M):
         count = sum(len(p.ferrules) for p in self.positions)
         if count != self.expected_count:
             raise ValueError("Row expected count disagrees with its positions")
-        if (self.completeness == "empty") != (count == 0):
+        if self.completeness != "unresolved" and (self.completeness == "empty") != (count == 0):
             raise ValueError("Row completeness disagrees with its ferrules")
         if any(a.u_center > b.u_center for a, b in zip(self.positions, self.positions[1:])):
             raise ValueError("Row positions must be ordered left to right")
@@ -161,7 +161,7 @@ class RowSignature(_M):
 
 
 class LabelSignature(_M):
-    state: Literal["present", "absent_confirmed"]
+    state: Literal["present", "absent_confirmed", "unresolved"]
     text: str | None
     obs_id: str
     box_px: tuple[int, int, int, int] | None = None
@@ -192,7 +192,7 @@ class WiringSignature(_M):
     approval: Approval
     tolerance_config_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     calibration_sha256: str | None = None
-    devices: tuple[DeviceSignature, ...] = Field(min_length=1, max_length=128)
+    devices: tuple[DeviceSignature, ...] = Field(max_length=128)
     unassigned_reference_observations: tuple[str, ...] = ()
     signature_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
@@ -203,6 +203,10 @@ class WiringSignature(_M):
         obs = [f.obs_id for d in self.devices for p in d.positions() for f in p.ferrules]
         if len(keys) != len(set(keys)) or len(ids) != len(set(ids)) or len(obs) != len(set(obs)):
             raise ValueError("Signature identities must be unique")
+        if self.approval.completeness_confirmed and (self.unassigned_reference_observations or any(
+                d.label.state == "unresolved" or d.upper.completeness == "unresolved" or
+                d.lower.completeness == "unresolved" for d in self.devices)):
+            raise ValueError("Unresolved evidence cannot be marked complete")
         return self
 
     def content_sha256(self) -> str:
@@ -244,10 +248,26 @@ def _stack_groups(items: list[dict], merge: float) -> list[list[dict]]:
     return groups
 
 
+def reference_owner(a, observation, modelled, *, allow_provider_grouping=False):
+    """Retain explicit provider grouping when geometry supports the same row without a conflict."""
+    if a.status in ACCEPTED_STATUSES:
+        return a.selected_parent_device_id, a.selected_row, "phase2_accepted"
+    permitted = {Reason.AMBIGUOUS_DEVICE_BOUNDARY, Reason.UNCERTAIN_DEVICE_VISIBILITY}
+    parent, row = a.provider_parent_device_id, a.provider_row
+    if (allow_provider_grouping and a.status == AssociationStatus.INSUFFICIENT_EVIDENCE and
+            a.phase1_association == "provider_observed" and observation.parent_device_id == parent and
+            observation.row == row and parent in modelled and row in ("upper", "lower") and
+            (a.best_device_obs_id, a.best_row) == (parent, row) and set(a.reasons) <= permitted and
+            any(c.passed_gates and (c.device_obs_id, c.row) == (parent, row) for c in a.candidates)):
+        return parent, row, "provider_grouped"
+    return None
+
+
 def build_wiring_signature(*, reviewed_perception: Mapping, original_perception: Mapping, corrections: list,
                            spatial: Any, slot_model: Any, reference_id: str, reference_version: str | int,
                            approval: Mapping | Approval, spatial_config: Any = None,
-                           wiring_config: Any = None, calibration: ToleranceCalibration | None = None) -> WiringSignature:
+                           wiring_config: Any = None, calibration: ToleranceCalibration | None = None,
+                           allow_unresolved: bool = False) -> WiringSignature:
     """Seal the approved wiring configuration. Raises SignatureError with actionable messages."""
     cfg: WiringConfig = load_wiring_config(wiring_config)
     tol_cfg = cfg.tolerance
@@ -288,9 +308,23 @@ def build_wiring_signature(*, reviewed_perception: Mapping, original_perception:
         errors.append("Each ferrule ownership decision can be recorded once.")
     owner: dict[tuple[str, str], list[tuple[Any, str]]] = {}
     unresolved_global = []
+    unresolved_rows: set[tuple[str, str]] = set()
+    known_devices = {m.reference_device_obs_id for m in model.devices}
+
+    def mark_unresolved(a):
+        related = ({a.best_device_obs_id, a.provider_parent_device_id, *a.candidate_parent_device_ids} - {None}) & known_devices
+        rows = {r for r in (a.best_row, a.provider_row, *a.candidate_rows) if r in ("upper", "lower")}
+        # A rowless observation can affect either row of its possible device.
+        for device_id in related or known_devices:
+            for row in rows or {"upper", "lower"}:
+                unresolved_rows.add((device_id, row))
+        unresolved_global.append(a.obs_id)
+
     for a in sp.associations:
-        if a.status in ACCEPTED_STATUSES and a.obs_id not in decisions:
-            owner.setdefault((a.selected_parent_device_id, a.selected_row), []).append((a, "phase2_accepted"))
+        resolved = reference_owner(a, obs[a.obs_id], known_devices, allow_provider_grouping=allow_unresolved)
+        if resolved and a.obs_id not in decisions:
+            device_id, row, basis = resolved
+            owner.setdefault((device_id, row), []).append((a, basis))
             continue
         d = decisions.get(a.obs_id)
         if d is not None:
@@ -301,6 +335,9 @@ def build_wiring_signature(*, reviewed_perception: Mapping, original_perception:
                 errors.append(f"Ferrule {a.obs_id} cannot be assigned to {d.device_obs_id} {d.row}: not a geometric candidate.")
                 continue
             owner.setdefault((d.device_obs_id, d.row), []).append((a, "administrator_decision"))
+            continue
+        if allow_unresolved:
+            mark_unresolved(a)
             continue
         related = {a.best_device_obs_id, a.provider_parent_device_id, *a.candidate_parent_device_ids} - {None}
         if related & {m.reference_device_obs_id for m in model.devices}:
@@ -321,11 +358,11 @@ def build_wiring_signature(*, reviewed_perception: Mapping, original_perception:
         dev = devices[md.reference_device_obs_id]
         frame = DeviceFrame.from_box(md.box_px, md.frame_angle_deg)
         state = label_assessment(dev, partial=dev.obs_id in partial)
-        if state in ("review", "missing"):
+        if state in ("review", "missing") and not allow_unresolved:
             errors.append(f"Resolve the required device identification label of {md.reference_device_key}.")
             continue
         lbl = dev.device_id
-        label = LabelSignature(state="present" if state is None else "absent_confirmed",
+        label = LabelSignature(state="present" if state is None else "unresolved" if allow_unresolved else "absent_confirmed",
                                text=lbl.text if state is None else None, obs_id=lbl.obs_id,
                                box_px=tuple(lbl.box_px) if lbl.box_px else None,
                                rel_box=tuple(r6(v) for v in frame.to_rel_box(lbl.box_px)) if lbl.box_px else None)
@@ -336,8 +373,15 @@ def build_wiring_signature(*, reviewed_perception: Mapping, original_perception:
             if completeness is None:
                 errors.append(f"Confirm the {row} row of {md.reference_device_key} as complete or empty.")
                 continue
+            if completeness == "unresolved" and not allow_unresolved:
+                errors.append(f"Confirm the {row} row of {md.reference_device_key} as complete or empty.")
+                continue
             visibility = getattr(dev.rows, row)
-            if visibility != ("empty" if completeness == "empty" else "present"):
+            if allow_unresolved and ((md.reference_device_obs_id, row) in unresolved_rows or
+                    completeness == "unresolved" or visibility != ("empty" if completeness == "empty" else "present") or
+                    (completeness == "empty" and members) or (completeness == "complete" and not members)):
+                completeness = "unresolved"
+            if completeness != "unresolved" and visibility != ("empty" if completeness == "empty" else "present"):
                 errors.append(f"Resolve the {row} row visibility of {md.reference_device_key} before approval.")
                 continue
             if completeness == "empty" and members:
@@ -350,6 +394,10 @@ def build_wiring_signature(*, reviewed_perception: Mapping, original_perception:
             for a, basis in members:
                 o = obs[a.obs_id]
                 if o.status != "ok" or not (o.text or "").strip() or o.box_px is None:
+                    if allow_unresolved:
+                        completeness = "unresolved"
+                        unresolved_global.append(a.obs_id)
+                        continue
                     errors.append(f"Resolve the OCR of ferrule {a.obs_id} on {md.reference_device_key} {row}.")
                     continue
                 rel = frame.to_rel_box(o.box_px)
@@ -406,13 +454,17 @@ def build_wiring_signature(*, reviewed_perception: Mapping, original_perception:
                                                device_type=md.device_type, box_px=tuple(md.box_px),
                                                frame_angle_deg=md.frame_angle_deg, label=label,
                                                upper=rows["upper"], lower=rows["lower"]))
-    if model.excluded_devices:
+    if model.excluded_devices and not allow_unresolved:
         errors.extend(f"Device {e.reference_device_obs_id} is excluded from the terminal model ({', '.join(e.reasons)}); "
                       "recapture the reference so that every device is fully visible." for e in model.excluded_devices)
-    if not model.devices:
+    if not model.devices and not allow_unresolved:
         errors.append("No eligible device was found in the reference.")
     if errors:
         raise SignatureError(sorted(dict.fromkeys(errors)))
+    if allow_unresolved and (unresolved_global or model.excluded_devices or not model.devices or
+            any(d.label.state == "unresolved" or d.upper.completeness == "unresolved" or
+                d.lower.completeness == "unresolved" for d in out_devices)):
+        appr = appr.model_copy(update={"completeness_confirmed": False})
     img = reviewed.image
     reference = SignatureReference(
         reference_id=str(reference_id), reference_version=str(reference_version), image_sha256=img.sha256,

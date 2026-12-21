@@ -224,13 +224,22 @@ def test_corrected_reference_requires_fresh_approval_then_passes(pilot_env):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_missing_required_label_cannot_be_approved(pilot_env):
+def test_missing_label_can_be_saved_without_confirming_absence(pilot_env):
     specs = groups()
     specs[0] = replace(specs[0], label=None, label_state="absent")
     draft, payload = _generate_pilot(pilot_env, specs)
     response = post(pilot_env[0], "submit", [draft.id], payload)
-    assert response.status_code == 422
-    assert not GoldenReference.objects.exists()
+    assert response.status_code == 200, response.content
+    signature = GoldenReference.objects.get(pk=response.json()["reference_id"]).metadata["phase5"]["wiring_signature"]
+    assert signature["devices"][0]["label"]["state"] == "unresolved"
+    assert signature["devices"][0]["label"]["text"] is None
+    assert not signature["approval"]["completeness_confirmed"]
+    reference = GoldenReference.objects.get(pk=response.json()["reference_id"])
+    inspection = _inspect_pilot(pilot_env, reference, groups())
+    report = parse_report(inspection.current_comparison.result)
+    assert report.status.value == "REVIEW", report.status_reason
+    assert "REFERENCE_INCOMPLETE" in {f.code for f in report.findings}
+    assert not any(f.code == "MISSING_DEVICE_LABEL" for f in report.findings)
 
 
 @pytest.mark.parametrize("change,expected", [

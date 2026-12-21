@@ -105,12 +105,13 @@ def reference_signature(payload, user, draft, phase4, reference_id, version):
     proposal = wiring_proposal(draft.perception, draft_phase["spatial"], draft_phase["slot_model"], wiring_config=wiring_config())
     if token != _approval_binding(draft, crop, draft_phase, proposal):
         raise ValueError("The wiring review changed. Reload and approve the current configuration.")
-    approval = approval_from_image_review(payload, proposal, approved_by=review_actor(user), approved_at=timezone.now().isoformat())
+    approval = approval_from_image_review(payload, proposal, approved_by=review_actor(user),
+                                          approved_at=timezone.now().isoformat(), allow_unresolved=True)
     signature = build_wiring_signature(
         reviewed_perception=draft.perception, original_perception=draft.original_perception,
         corrections=draft.corrections, spatial=phase4["spatial"], slot_model=phase4["slot_model"],
         reference_id=str(reference_id), reference_version=str(version), approval=approval,
-        spatial_config=phase4["spatial_config"], wiring_config=wiring_config())
+        spatial_config=phase4["spatial_config"], wiring_config=wiring_config(), allow_unresolved=True)
     return {"wiring_signature": signature.model_dump(mode="json")}
 
 

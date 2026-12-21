@@ -13,10 +13,10 @@ from typing import Any, Mapping
 from inspection_engine.v2_labels import label_assessment
 from spatial_engine.engine import coerce_perception
 from spatial_engine.geometry import DeviceFrame, center, r6
-from spatial_engine.schemas import ACCEPTED_STATUSES, SpatialEvidence
+from spatial_engine.schemas import SpatialEvidence
 from spatial_engine.slot_schemas import TerminalSlotModel
 
-from .signature import Approval, _stack_groups
+from .signature import Approval, _stack_groups, reference_owner
 from .tolerance import group_tolerances
 from .wiring_config import load_wiring_config
 
@@ -33,8 +33,10 @@ def wiring_proposal(reviewed_perception: Mapping, spatial: Any, slot_model: Any,
     blocking, ownership = [], []
     members: dict[tuple[str, str], list] = {}
     for a in sp.associations:
-        if a.status in ACCEPTED_STATUSES:
-            members.setdefault((a.selected_parent_device_id, a.selected_row), []).append(a)
+        owner = reference_owner(a, obs[a.obs_id], modelled, allow_provider_grouping=True)
+        if owner:
+            device_id, row, _ = owner
+            members.setdefault((device_id, row), []).append(a)
             continue
         related = {a.best_device_obs_id, a.provider_parent_device_id, *a.candidate_parent_device_ids} - {None}
         if related & modelled:
@@ -49,7 +51,8 @@ def wiring_proposal(reviewed_perception: Mapping, spatial: Any, slot_model: Any,
         dev = devices[md.reference_device_obs_id]
         frame = DeviceFrame.from_box(md.box_px, md.frame_angle_deg)
         state = label_assessment(dev, partial=dev.obs_id in partial)
-        label = {"text": dev.device_id.text, "state": {None: "present", "missing": "absent_confirmed"}.get(state, "unresolved")}
+        label = {"text": dev.device_id.text if state is None else None,
+                 "state": "present" if state is None else "unresolved"}
         if state in ("review", "missing"):
             blocking.append(f"Resolve the required device identification label of {md.reference_device_key}.")
         rows = []
@@ -98,21 +101,28 @@ def wiring_proposal(reviewed_perception: Mapping, spatial: Any, slot_model: Any,
             "ready": not blocking and not ownership}
 
 
-def approval_from_image_review(payload: Mapping, proposal: Mapping, *, approved_by: str, approved_at: str) -> Approval:
+def approval_from_image_review(payload: Mapping, proposal: Mapping, *, approved_by: str, approved_at: str,
+                               allow_unresolved: bool = False) -> Approval:
     """Approve one reviewed image using the server's bound wiring proposal."""
     data = payload.get("wiring_approval") if isinstance(payload, Mapping) else None
     if not isinstance(data, Mapping) or data.get("image_reviewed") is not True:
         raise ValueError("Review the reference image before submitting.")
     if set(data) - {"token", "image_reviewed", "ownership_decisions"}:
         raise ValueError("Unexpected wiring review fields.")
+    if allow_unresolved and data.get("ownership_decisions"):
+        raise ValueError("Individual ferrule ownership decisions are not part of image review.")
     rows = []
     for device in proposal["devices"]:
         for row in device["rows"]:
             visibility = row["reference_row_visibility"]
-            if visibility == "present":
+            if allow_unresolved and row["proposed_completeness"] is None:
+                completeness = "unresolved"
+            elif visibility == "present":
                 completeness = "complete"
             elif visibility == "empty" and row["proposed_completeness"] == "empty":
                 completeness = "empty"
+            elif allow_unresolved:
+                completeness = "unresolved"
             else:
                 raise ValueError(f"Resolve the {row['row']} row visibility and ferrule evidence of {device['device_key']} before submission.")
             rows.append({"device_obs_id": device["device_obs_id"], "row": row["row"], "completeness": completeness})

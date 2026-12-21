@@ -54,7 +54,7 @@ def test_preview_ignore_regions_reach_primary_and_remain_audited():
     assert not fake.calls
 
 
-def test_reference_blocks_missing_and_requires_readable_label(tmp_path):
+def test_reference_image_review_preserves_unresolved_labels(tmp_path):
     project = Project.objects.create(name="Label reference")
     client = Client()
     client.get(reverse("webapp:setup"))
@@ -74,7 +74,16 @@ def test_reference_blocks_missing_and_requires_readable_label(tmp_path):
         assert any("D03-ID" in e for e in rejected.json()["errors"])
         assert not GoldenReference.objects.exists()
         page = client.get(reverse("webapp:setup"), {"project": str(project.id)})
-        assert b"MISSING DEVICE LABEL" in page.content
+        assert b"MISSING DEVICE LABEL" not in page.content
+        proposal = page.context["wiring_proposal"]
+        submitted = post_json(client, "submit", [draft.id], {"wiring_approval": {
+            "token": proposal["token"], "image_reviewed": True}})
+        assert submitted.status_code == 200, submitted.content
+        reference = GoldenReference.objects.get(pk=submitted.json()["reference_id"])
+        signature = reference.metadata["phase5"]["wiring_signature"]
+        assert signature["devices"][1]["label"]["state"] == "unresolved"
+        assert signature["devices"][2]["label"]["state"] == "unresolved"
+        assert not signature["approval"]["completeness_confirmed"]
         p = PerceptionV2.model_validate(draft.perception)
         with patch("inspection_engine.annotation.draw_box", wraps=draw_box) as boxes:
             annotate_v2(np.zeros((600, 900, 3), dtype=np.uint8), p)
