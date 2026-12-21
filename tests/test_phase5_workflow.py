@@ -158,6 +158,34 @@ def test_approval_rejects_stale_tampered_and_unauthorized(pilot_env):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_corrected_reference_requires_fresh_approval_then_passes(pilot_env):
+    client = pilot_env[0]
+    specs = groups()
+    draft, old_payload = _generate_pilot(pilot_env, specs)
+    observation = draft.perception["devices"][0]["upper"][0]["obs_id"]
+    corrected = "-X1-99"
+    response = post(client, "correct", [draft.id], {
+        "revision": draft.revision, "edits": {observation: {"text": corrected, "status": "ok"}}})
+    assert response.status_code == 200, response.content
+    assert post(client, "submit", [draft.id], old_payload).status_code == 422
+    page = client.get(reverse("webapp:setup"))
+    proposal = page.context["wiring_proposal"]
+    assert proposal["token"] != old_payload["wiring_approval"]["token"]
+    payload = {**old_payload, "wiring_approval": {**old_payload["wiring_approval"], "token": proposal["token"]}}
+    response = post(client, "submit", [draft.id], payload)
+    assert response.status_code == 200, response.content
+    reference = GoldenReference.objects.get(pk=response.json()["reference_id"])
+    signature = reference.metadata["phase5"]["wiring_signature"]
+    assert signature["reference"]["corrections"] > 0
+    assert signature["devices"][0]["upper"]["positions"][0]["ferrules"][0]["text"] == corrected
+    observed = list(specs)
+    device = observed[0]
+    observed[0] = replace(device, upper=(replace(device.upper[0], text=corrected), *device.upper[1:]))
+    inspection = _inspect_pilot(pilot_env, reference, observed)
+    assert parse_report(inspection.current_comparison.result).status.value == "PASS"
+
+
+@pytest.mark.django_db(transaction=True)
 def test_missing_required_label_cannot_be_approved(pilot_env):
     specs = groups()
     specs[0] = replace(specs[0], label=None, label_state="absent")
