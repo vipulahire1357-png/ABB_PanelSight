@@ -86,11 +86,6 @@
       const categories = words(box.dataset.categories);
       const visible = mode === 'all' || (mode !== 'original' && categories.has(mode));
       box.style.display = visible ? '' : 'none';
-      if (box.dataset.mixed) {
-        box.classList.toggle('box-review', mode === 'review');
-        box.classList.toggle('box-defect', mode !== 'review');
-        box.querySelector('.mixed-marker').style.display = mode === 'all' ? '' : 'none';
-      }
       box.classList.toggle('selected-box', visible && intersects(words(box.dataset.issueIds), selected));
     });
     document.querySelectorAll('tr[data-issue-ids], .review-issue[data-issue-ids]').forEach(row => {

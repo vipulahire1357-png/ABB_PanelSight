@@ -18,6 +18,12 @@ def codes(result, category=None):
     return sorted(f.code for f in result.findings if category is None or f.category == category)
 
 
+def diagnostic_codes(result, category=None):
+    """Read the original reason for incomplete evidence and public defect codes."""
+    return sorted(f.supporting_evidence.get("diagnostic_code", f.code)
+                  for f in result.findings if category is None or f.category == category)
+
+
 def slot(result, slot_id):
     return next(s for d in result.devices for r in (d.upper, d.lower) if r for s in r.slots if s.slot_id == slot_id)
 

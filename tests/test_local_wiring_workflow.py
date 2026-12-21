@@ -139,9 +139,9 @@ def test_conflicting_row_and_unreadable_ocr_are_saved_as_unresolved(tmp_path):
         assert sig["unassigned_reference_observations"]
         inspection = inspect((client, project, None, None), ref, groups())
         report = parse_report(ComparisonResult.objects.get(inspection=inspection).result)
-        assert report.status.value == "REVIEW", report.status_reason
+        assert report.status.value == "INCOMPLETE", report.status_reason
         assert report.wiring[0].upper.path == "not_compared"
-        assert report.wiring[0].upper.status == "REVIEW"
+        assert report.wiring[0].upper.status == "INCOMPLETE"
 
 
 @pytest.mark.django_db(transaction=True)

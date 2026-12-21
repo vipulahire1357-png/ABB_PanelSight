@@ -356,7 +356,7 @@ def test_queue_progress_attention_order_and_authorized_lazy_evidence(workspace):
         with patch("webapp.services.panels.run_inspection", side_effect=TimeoutError()):
             panels.process_device(ids[3])
         data = client.get(queue_url, {"status": "attention", "q": "pnl-001"}).json()
-        assert "Attention Required" in data["html"]
+        assert "Incomplete evidence" in data["html"]
         assert "Processing Error" in data["html"] and "Retry device" in data["html"]
         positions = [data["html"].index('data-device="' + ids[i] + '"') for i in (3, 1, 2, 0)]
         assert positions == sorted(positions)
@@ -468,4 +468,4 @@ def test_submission_compares_asynchronously_and_results_remain_linked(workspace)
     Inspection.objects.filter(panel_batch_id=batch_id).update(comparison_status=Inspection.ComparisonStatus.ERROR)
     with patch("webapp.panel_views.panels.dispatch"), patch("webapp.panel_views.panels.resume_comparisons"):
         error = client.get(queue_url, {"status": "attention"}).json()["html"]
-    assert "Comparison Attention Required" in error
+    assert "Incomplete inspection" in error

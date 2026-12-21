@@ -29,7 +29,7 @@ FerruleStatus = Literal[
     "EXTRA_FERRULE", "SUSPECTED_EXTRA_FERRULE", "UNREADABLE_FERRULE_ID", "OCCLUSION", "OCR_CONFUSABLE",
     "POSITION_DEVIATION", "DUPLICATE_DETECTION", "UNCERTAIN", "NOT_COMPARED",
 ]
-RowStatus = Literal["MATCH", "MISMATCH", "REVIEW", "NOT_COMPARED"]
+RowStatus = Literal["MATCH", "MISMATCH", "REVIEW", "INCOMPLETE", "NOT_COMPARED"]
 
 
 class WiringCheck(_Strict):
@@ -128,14 +128,21 @@ class WiringSummary(_Strict):
     ferrules_matched: int = 0
 
 
-def wiring_summary(wiring: list[DeviceWiring]) -> WiringSummary:
+def wiring_summary(wiring: list[DeviceWiring], *, modern=False) -> WiringSummary:
     rows = [r for d in wiring for r in (d.upper, d.lower)]
     c = Counter(r.status for r in rows)
-    return WiringSummary(rows=len(rows), rows_match=c["MATCH"], rows_mismatch=c["MISMATCH"], rows_review=c["REVIEW"],
+    summary_type = WiringSummary
+    extra = {}
+    if modern:
+        from .schemas_v3 import WiringSummaryV3
+        summary_type = WiringSummaryV3
+        extra = {"rows_incomplete": c["INCOMPLETE"]}
+    values = dict(**extra, rows=len(rows), rows_match=c["MATCH"], rows_mismatch=c["MISMATCH"], rows_review=c["REVIEW"],
                          rows_not_compared=c["NOT_COMPARED"], rows_positive_path=sum(r.path == "positive" for r in rows),
                          ferrules_expected=sum(r.expected_count for r in rows),
                          ferrules_observed=sum(r.observed_count for r in rows),
                          ferrules_matched=sum(f.status == "MATCH" for r in rows for f in r.ferrules))
+    return summary_type(**{k: v for k, v in values.items() if k in summary_type.model_fields})
 
 
 class HierarchicalComparisonResultV2(HierarchicalComparisonResult):
@@ -163,10 +170,10 @@ class HierarchicalComparisonResultV2(HierarchicalComparisonResult):
                 raise ValueError("A passing device requires two matching rows")
             for r in rows:
                 cats = {f.category for f in self.findings if f.finding_id in set(r.finding_ids)}
-                if r.status == "MATCH" and (cats & {"defect", "review", "error"} or r.verdict != Verdict.PASS):
+                if r.status == "MATCH" and (cats & {"defect", "review", "incomplete", "error"} or r.verdict != Verdict.PASS):
                     raise ValueError("A matching row cannot carry findings")
                 if r.status == "MATCH" and any(f.status != "MATCH" for f in r.ferrules):
                     raise ValueError("A matching row requires matching ferrules")
-        if self.wiring_summary != wiring_summary(self.wiring):
+        if self.wiring_summary != wiring_summary(self.wiring, modern=self.schema_version == "panelsight.hierarchical_comparison.v3"):
             raise ValueError("Wiring summary contradicts the wiring records")
         return self

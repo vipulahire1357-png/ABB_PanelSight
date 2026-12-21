@@ -277,11 +277,11 @@ class InspectionHistoryTests(TestCase):
     def test_fail_review_error_reports_are_accessible(self):
         failing = self.make_inspection("FAIL", case=syn.make_case(insp_spec=syn.Spec(
             upper=["-X", "-Y", "-Z", "-W"], lower=["-1", "-2", "-3"])))
-        review = self.make_inspection("REVIEW", case=syn.make_case(insp_spec=syn.Spec(
+        review = self.make_inspection("INCOMPLETE", case=syn.make_case(insp_spec=syn.Spec(
             upper=["-BAR1-L1", None, "-BAR1-L3", "-BAR1-L4"], lower=["-BAR1-11", "-BAR1-12", "-BAR1-13"])))
         broken = self.make_inspection("ERROR")
         (self.folder / broken.image_path).write_bytes(b"broken")
-        for record, expected in ((self.inspection, "PASS"), (failing, "FAIL"), (review, "REVIEW"), (broken, "ERROR")):
+        for record, expected in ((self.inspection, "PASS"), (failing, "FAIL"), (review, "INCOMPLETE"), (broken, "ERROR")):
             result = compare_inspection(record.id)
             self.assertEqual(result.status.value, expected)
             response = self.client.get(self.url("inspection_review", record.id), {"history": 1, "revision": result.comparison_id})

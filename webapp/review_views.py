@@ -183,14 +183,6 @@ def inspection_review(request, inspection_id):
     phase4_report = isinstance(report, HierarchicalComparisonResult) and not policy_stale
     absence_reviews = (absence_candidates(report) if phase4_report and current and not history and
                        not inspection.project.is_archived and project_admin(request.user, inspection.project) else [])
-    for candidate in absence_reviews:
-        x0, y0, x1, y1 = candidate["region"]
-        if not any(b["source"] == "projected_expected" and (b["x"], b["y"], b["width"], b["height"]) ==
-                   (x0, y0, x1 - x0, y1 - y0) for b in presentation["boxes"]["inspection"]):
-            presentation["boxes"]["inspection"].append({"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0,
-                "source": "projected_expected", "style": "dashed", "tone": "review",
-                "ids": candidate["finding_id"], "categories": "review", "label": candidate["label"],
-                "source_label": "Projected expected position"})
     image_urls = {}
     viewers = []
     for role in ("reference", "inspection"):
@@ -214,6 +206,8 @@ def inspection_review(request, inspection_id):
                       "status": ("ERROR" if a.id in invalid else RECOMPARISON
                                  if a.id in attempt_headers and not current_policy(attempt_headers[a.id]) else a.comparison_status),
                       "url": _review_url(a.id, query)} for a in attempts.only("id", "attempt_number", "comparison_status")]
+    for attempt in attempt_links:
+        attempt["status_label"] = readable(attempt["status"])
     revisions = list(ComparisonResult.objects.filter(inspection=inspection, golden_reference=inspection.golden_reference)
                      .order_by("-revision").values("id", "revision", "status", "created_at"))
     for item in revisions:

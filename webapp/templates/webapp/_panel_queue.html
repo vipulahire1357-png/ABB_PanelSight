@@ -13,7 +13,7 @@
     <div class="panel-progress">
       <progress value="{{ row.counts.processed }}" max="{{ row.counts.total|default:1 }}" aria-label="Devices processed"></progress>
       <span>{{ row.counts.processed }} of {{ row.counts.total }} devices processed</span>
-      <span>{{ row.counts.complete }} complete · {{ row.counts.review }} need review{% if row.counts.failed %} · {{ row.counts.failed }} failed{% endif %}</span>
+      <span>{{ row.counts.matches }} matches · {{ row.counts.defects }} defects{% if row.counts.incomplete %} · {{ row.counts.incomplete }} incomplete{% endif %}{% if row.counts.failed %} · {{ row.counts.failed }} processing errors{% endif %}</span>
       {% if row.batch.state == 'submitted' %}<span>{{ row.counts.pending_comparisons }} comparisons pending{% if row.counts.comparison_errors %} · {{ row.counts.comparison_errors }} comparison errors{% endif %}</span>{% endif %}
     </div>
     {% if row.batch.state == 'ready' %}<p class="action-note">Submit all inspected images to the existing Comparison Engine without reviewing or confirming individual devices.</p>{% endif %}
@@ -25,7 +25,7 @@
       <div class="panel-device-record" data-device="{{ device.id }}" data-revision="{{ device.revision }}" data-head-version="{{ device.head_version }}">
         <div data-device-head class="panel-device-heading">
           <img class="panel-thumb" data-thumb="{% url 'webapp:panel_thumbnail' device.id %}" alt="" hidden>
-          <div class="panel-device-title"><b>{{ device.name }}</b><small>{{ device.label }}{% if device.warning_count %} · {{ device.warning_count }} warning{{ device.warning_count|pluralize }}{% endif %}{% if device.reason %} · {{ device.reason }}{% endif %}</small></div>
+          <div class="panel-device-title"><b>{{ device.name }}</b><small>{{ device.label }}{% if device.reason %} · {{ device.reason }}{% endif %}</small></div>
           {% if device.result_id %}<a class="button secondary small" href="{% url 'webapp:inspection_review' device.result_id %}">View result</a>
           {% elif device.state == 'error' %}<button type="button" class="button secondary small panel-retry">Retry device</button>{% endif %}
         </div>

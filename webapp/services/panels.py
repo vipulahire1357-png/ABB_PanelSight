@@ -191,8 +191,6 @@ def usable(draft):
         raise ValueError("The target device has no usable bounding box. Retry this device.")
     if any(issue.severity == "error" for issue in reviewed.issues):
         raise ValueError("Perception contains blocking errors. Retry this device.")
-    if reviewed.device is None or reviewed.device.name != draft.golden_reference.registered_name:
-        raise ValueError("The device name does not match the selected Golden Reference.")
     return reviewed
 
 

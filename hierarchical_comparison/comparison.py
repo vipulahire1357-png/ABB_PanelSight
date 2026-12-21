@@ -177,12 +177,12 @@ class Comparator:
         return self.f.add("COMPARISON_INCONCLUSIVE", reason, message, evidence="uncertain", **fields)
 
     def _required_device_inconclusive(self, p, fids):
-        if not p.ref or self.comparable(p) or any(self.f.category(i) in ("defect", "error", "review") for i in fids):
+        if not p.ref or self.comparable(p) or any(self.f.category(i) in ("defect", "error", "incomplete") for i in fids):
             return
         technical = next((self.f.get(i) for i in fids if self.f.get(i).code == "SUSPECTED_MISSING_DEVICE"), None)
         proj = self._projected_device(p) if p.ref.has_box and self.alignment and self.alignment.reliable else None
         reason = "required_device_not_observed" if not p.insp else "required_device_correspondence_unresolved"
-        fid = self._inconclusive(reason, "The expected device could not be reliably matched. Review its location and visibility.",
+        fid = self._inconclusive(reason, "The expected device could not be reliably matched. Recapture or reprocess the crop.",
                                  row="device", **self._ids(p), expected_box_px=ibox(p.ref.box),
                                  projected_expected_box_px=ibox(proj),
                                  supporting_evidence=technical.supporting_evidence if technical else {})
@@ -224,14 +224,14 @@ class Comparator:
         if not (p.status == "matched" and p.reliable and p.ref and p.insp):
             return False
         frame = self.insp_frames.get(p.insp.obs_id)
-        return (p.ref.obs_id in self.model_by_obs and p.ref.device_type == p.insp.device_type and frame is not None
+        return (p.ref.obs_id in self.model_by_obs and frame is not None
                 and frame.box_px is not None and (frame.eligibility == "eligible" or self._positive_device_frame(p)))
 
     def _positive_device_frame(self, p):
         fr = self.insp_frames.get(p.insp.obs_id) if p.insp else None
         dev = self.insp_devices.get(p.insp.obs_id) if p.insp else None
         return bool(fr and fr.box_px and fr.reliability != "unusable" and dev and dev.boundary == "clear" and
-                    set(fr.uncertainty_reasons) <= {"partial_visibility", "uncertain_visibility", "device_needs_review"})
+                    set(fr.uncertainty_reasons) <= {"partial_visibility", "uncertain_visibility", "device_needs_review", "uncertain_device_type"})
 
     def orientation_consistent(self, p: Pairing) -> bool:
         if self.sim is None:
@@ -253,7 +253,7 @@ class Comparator:
             if self.comparable(p):
                 self._label(p)
             elif p.ref and p.insp:
-                self.label_results[self._dev_key(p)] = LabelComparison(status="NOT_COMPARED", verdict=Verdict.REVIEW)
+                self.label_results[self._dev_key(p)] = LabelComparison(status="NOT_COMPARED", verdict=Verdict.INCOMPLETE)
         self._label_cross_device()
         for p in self.pairings:
             if self.comparable(p):
@@ -316,17 +316,11 @@ class Comparator:
         if p.status == "matched":
             frame = self.insp_frames.get(p.insp.obs_id)
             if p.ref.device_type != p.insp.device_type:
-                d = self.insp_devices[p.insp.obs_id]
-                reliable_type = (p.insp.device_type in SUPPORTED and p.ref.device_type in SUPPORTED and
-                                 IssueCode.UNCERTAIN_DEVICE_TYPE not in d.issues and d.boundary == "clear" and
-                                 frame is not None and frame.eligibility == "eligible" and frame.reliability == "reliable")
-                code = "WRONG_DEVICE_TYPE" if reliable_type else "AMBIGUOUS_DEVICE_TYPE"
-                self._attach(p, self.f.add(code, "type_differs_at_corresponding_position",
-                                           f"Expected {p.ref.device_type}, observed {p.insp.device_type}.",
-                                           evidence=None if reliable_type else "uncertain", row="device", **ids,
-                                           expected_value=p.ref.device_type, observed_value=p.insp.device_type,
-                                           observed_box_px=ibox(p.insp.box), expected_box_px=ibox(p.ref.box)))
-            elif frame is None or frame.eligibility != "eligible":
+                self.f.add("AMBIGUOUS_DEVICE_TYPE", "type_differs_at_corresponding_position",
+                           "Device type estimate differs from the reference.", evidence="uncertain", row="device", **ids,
+                           expected_value=p.ref.device_type, observed_value=p.insp.device_type,
+                           observed_box_px=ibox(p.insp.box), expected_box_px=ibox(p.ref.box))
+            if frame is None or frame.eligibility != "eligible":
                 self._attach(p, self.f.add("PARTIAL_VISIBILITY", "inspection_device_not_eligible",
                                            "Inspection device is partially visible; terminals are not compared.",
                                            evidence="uncertain", row="device", **ids, observed_box_px=ibox(p.insp.box),
@@ -521,7 +515,7 @@ class Comparator:
                     projected = ibox(inf.from_rel_box(rf.to_rel_box(rl.box_px)))
                 fids.append(self._inconclusive(required_reason, msg, **fcommon,
                             projected_expected_box_px=projected, supporting_evidence=extra or {}))
-            self.label_results[key] = LabelComparison(status=status, verdict=Verdict.REVIEW, finding_ids=fids, **base)
+            self.label_results[key] = LabelComparison(status=status, verdict=Verdict.INCOMPLETE, finding_ids=fids, **base)
 
         if exp_state == "review":
             return review("REFERENCE_INCOMPLETE", "reference_label_unreliable",
@@ -808,7 +802,6 @@ class Comparator:
 
     # ------------------------------------------------------------------ classification (Modules F, G)
     def _classify_slots(self) -> None:
-        policy = self.cfg.ferrules.provisional_slot_policy
         for sw in self.slot_works:
             unreliable_ref = [e for e in sw.expected if not e.reliable]
             count = sw.slot.expected_ferrule_count
@@ -984,20 +977,6 @@ class Comparator:
                     sw.status = "MATCH_PROVISIONAL" if provisional else "MATCH"
                 else:
                     sw.status = "UNCERTAIN"
-        # Provisional slots: one review finding per device row unless explicitly allowed.
-        if policy == "review":
-            rows: dict[tuple, list[SlotWork]] = {}
-            for sw in self.slot_works:
-                if sw.slot.verification_status == "provisional":
-                    rows.setdefault((sw.ref_obs_id, sw.insp_obs_id, sw.row), []).append(sw)
-            for (_, _, row), items in sorted(rows.items()):
-                fid = self.f.add("UNVERIFIED_SLOT_POSITIONS", "provisional_slots_from_observed_ferrules",
-                                 "Terminal positions are derived from observed labels, not verified terminals.",
-                                 evidence="uncertain", row=row, **self._slot_ids(items[0]),
-                                 slot_ids=[s.slot.slot_id for s in items])
-                for sw in items:
-                    if sw.status == "MATCH_PROVISIONAL":
-                        sw.finding_ids.append(fid)
 
     def _slot_ids(self, sw: SlotWork) -> dict:
         return {"reference_device_obs_id": sw.ref_obs_id, "reference_device_key": sw.ref_key,
@@ -1098,24 +1077,23 @@ class Comparator:
             return Verdict.ERROR
         if "defect" in cats:
             return Verdict.FAIL
-        if "review" in cats or not passing:
-            return Verdict.REVIEW
+        if "incomplete" in cats or not passing:
+            return Verdict.INCOMPLETE
         return Verdict.PASS
 
     def _slot_result(self, sw: SlotWork) -> SlotComparison:
         # A provisional slot can support a positive match when the actual OCR and
         # geometric localization agree. It cannot confirm absence or a defect.
-        policy_ok = True
         fids = sorted(dict.fromkeys(sw.finding_ids))
-        passing = sw.status in PASS_SLOT or (sw.status == "MATCH_PROVISIONAL" and policy_ok)
-        if not passing and not any(self.f.category(i) in ("defect", "review", "error") for i in fids):
+        passing = sw.status in PASS_SLOT or sw.status == "MATCH_PROVISIONAL"
+        if not passing and not any(self.f.category(i) in ("defect", "incomplete", "error") for i in fids):
             fids.append(self._inconclusive("terminal_not_fully_matched",
                 "The required terminal evidence could not be reliably matched.", row=sw.row,
                 **self._slot_ids(sw), slot_ids=[sw.slot.slot_id], projected_expected_box_px=sw.projected))
         observed = []
         for o in sorted(sw.observed, key=lambda o: (o.box[0] if o.box else 0, o.obs_id)):
             ofids = sorted(dict.fromkeys(o.finding_ids))
-            ok = bool(o.matched) and (o.placement == "verified" or (o.placement == "provisional" and policy_ok))
+            ok = bool(o.matched) and o.placement in ("verified", "provisional")
             observed.append(ObservedFerrule(obs_id=o.obs_id, text=o.text, status=o.status, text_source=o.source,
                                             human_corrected=o.human, ocr_reliable=o.reliable, box_px=o.box,
                                             association_status=o.association, localization_status=o.localization,
@@ -1142,7 +1120,7 @@ class Comparator:
                                expected=[ExpectedFerrule(**{k: v for k, v in vars(self.ref_expected(i)).items()
                                                             if k in ("obs_id", "text", "status", "reliable")},
                                                          box_px=self.ref_expected(i).box) for i in s.expected_ferrule_obs_ids],
-                               status="NOT_COMPARED", verdict=Verdict.REVIEW) for s in rm.slots]))
+                               status="NOT_COMPARED", verdict=Verdict.INCOMPLETE) for s in rm.slots]))
         return rows[0], rows[1]
 
     def _assemble(self):
@@ -1155,7 +1133,7 @@ class Comparator:
             key = self._dev_key(p)
             model_dev = self.model_by_obs.get(p.ref.obs_id) if p.ref else None
             dev_fids = sorted(dict.fromkeys(self.device_findings.get(key, [])))
-            label = self.label_results.get(key) or LabelComparison(status="NOT_COMPARED", verdict=Verdict.REVIEW)
+            label = self.label_results.get(key) or LabelComparison(status="NOT_COMPARED", verdict=Verdict.INCOMPLETE)
             upper = lower = None
             slot_results: list[SlotComparison] = []
             if key in works_by_dev:

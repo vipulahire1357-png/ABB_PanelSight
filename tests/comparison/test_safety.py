@@ -24,7 +24,7 @@ def test_multiple_target_devices_cannot_confirm_a_wrong_label():
         perception["devices_reported"] = 2
         perception["upper"][0]["text"] = "-WRONG"
     result = compare_case(syn.make_case(insp_edit=alter, insp_original_edit=alter))
-    assert result.status.value == "REVIEW"
+    assert result.status.value == "INCOMPLETE"
     assert not result.defects
 
 
@@ -32,7 +32,7 @@ def test_missing_device_id_location_cannot_pass():
     def alter(perception):
         perception["device_id"].update(box_px=None, box_ai=None, box_valid=False)
     result = compare_case(syn.make_case(insp_edit=alter, insp_original_edit=alter))
-    assert result.status.value == "REVIEW"
+    assert result.status.value == "INCOMPLETE"
     assert result.device_id.status == "AMBIGUOUS_DEVICE_ID"
 
 
@@ -55,12 +55,21 @@ def test_conflicting_overlapping_detections_cannot_pass():
     assert result.status.value != "PASS" and not result.defects
 
 
-def test_unexplained_processing_review_cannot_pass():
+def test_processing_flag_alone_does_not_override_complete_evidence():
     def alter(perception):
         perception["status"] = "NEEDS_REVIEW"
     result = compare_case(syn.make_case(insp_edit=alter, insp_original_edit=alter))
-    assert result.status.value == "REVIEW"
+    assert result.status.value == "PASS"
     assert not result.defects
+
+
+def test_observation_review_flag_alone_does_not_override_complete_evidence():
+    def alter(perception):
+        perception["upper"][0]["needs_review"] = True
+        perception["upper"][0]["issues"] = []
+    result = compare_case(syn.make_case(insp_edit=alter, insp_original_edit=alter))
+    assert result.status.value == "PASS"
+    assert not result.defects and not result.incomplete_issues
 
 
 @pytest.mark.parametrize("obs_id", ["U01", "unknown-observation"])
@@ -120,14 +129,14 @@ def test_reference_status_correction_can_resolve_text_without_changing_geometry(
     assert result.status.value == "PASS"
 
 
-def test_unexplained_reference_review_blocks_pass():
+def test_reference_processing_flag_alone_does_not_override_complete_evidence():
     def alter(perception):
         perception["status"] = "NEEDS_REVIEW"
     result = compare_case(syn.make_case(ref_edit=alter, ref_original_edit=alter))
-    assert result.status.value == "REVIEW"
+    assert result.status.value == "PASS"
 
 
-def test_unrelated_correction_cannot_clear_unexplained_processing_review():
+def test_audited_name_correction_and_processing_flag_leave_valid_evidence_matched():
     def original(perception):
         perception["status"] = "NEEDS_REVIEW"
         perception["device"]["name"] = "Old name"
@@ -141,4 +150,4 @@ def test_unrelated_correction_cannot_clear_unexplained_processing_review():
                     "associate_name": "Operator"}]
     result = compare_case(syn.make_case(insp_original_edit=original, insp_edit=reviewed,
                                         insp_corrections=corrections))
-    assert result.status.value == "REVIEW"
+    assert result.status.value == "PASS"

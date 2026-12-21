@@ -125,12 +125,12 @@ def test_inspection_reports_only_confirmed_missing_label_and_preserves_rows(tmp_
         assert len(record.perception["devices"]) == 5
         assert record.perception["devices"][1]["upper"][0]["text"] == "-F202-1"
         report = ComparisonResult.objects.get(inspection=record).result
-        assert report["schema_version"] == "panelsight.hierarchical_comparison.v1"
+        assert report["schema_version"] == "panelsight.hierarchical_comparison.v3"
         assert report["summary"]["inspection_devices"] == 5
         assert report["status"] != "ERROR"
         assert any(f["code"] == "MISSING_DEVICE_LABEL" and f["inspection_device_obs_id"] == "D02"
                    for f in report["findings"])
-        assert any(f["category"] == "review" for f in report["findings"])
+        assert any(f["category"] == "incomplete" for f in report["findings"])
         page = client.get(reverse("webapp:inspection_review", args=[record.id]))
         assert page.status_code == 200 and b"Expected device label" in page.content
         assert len(fake.calls) == 2
@@ -163,6 +163,6 @@ def test_legacy_reference_uses_legacy_engine_for_new_inspection(tmp_path):
         assert submitted.status_code == 200, submitted.content
         record = Inspection.objects.get(source_draft=draft)
         assert record.perception["device_id"]["text"]
-        assert ComparisonResult.objects.get(inspection=record).schema_version == "panelsight.comparison.v1"
+        assert ComparisonResult.objects.get(inspection=record).schema_version == "panelsight.comparison.v2"
         assert client.get(reverse("webapp:inspection_review", args=[record.id])).status_code == 200
         assert fake.call_count == 1

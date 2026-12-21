@@ -44,7 +44,7 @@ class Command(BaseCommand):
             try:
                 result = compare_inspection(inspection_id, new_revision=options["new_revision"])
                 self.stdout.write(f"{inspection_id}: {result.status.value} ({result.summary.defects} defects, "
-                                  f"{result.summary.review_issues} review issues)")
+                                  f"{getattr(result.summary, 'incomplete_findings', 0)} incomplete findings)")
             except ComparisonPersistenceError as exc:
                 failures += 1
                 self.stderr.write(f"{inspection_id}: not persisted - {exc}")

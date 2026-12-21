@@ -5,13 +5,13 @@ from dataclasses import replace
 from hierarchical_comparison import Verdict
 from hierarchical_comparison.synthetic import build_case, jitter_devices, transform_devices
 
-from .helpers import codes, fuses, mcb, row, run, tb, two, v5
+from .helpers import diagnostic_codes as codes, fuses, mcb, row, run, tb, two, v5
 
 
 def test_clean_single_mcb_passes_on_positive_path():
     r = run(v5([mcb()], [mcb()], tag="mcb"))
     assert r.status == Verdict.PASS, r.status_reason
-    assert r.schema_version == "panelsight.hierarchical_comparison.v2"
+    assert r.schema_version == "panelsight.hierarchical_comparison.v3"
     up = row(r, "REF-D01", "upper")
     assert up.path == "positive" and up.expected_count == up.observed_count == 3
     assert up.expected_sequence == up.observed_sequence == ["-FCM10-1", "-FCM10-3", "-FCM10-5"]
@@ -76,16 +76,16 @@ def test_empty_rows_match_only_when_visible_and_empty():
     assert run(v5(ref, ref, tag="empty")).status == Verdict.PASS
     hidden = [replace(ref[0], rows=("present", "not_visible"))]
     r = run(v5(ref, hidden, tag="emptyhidden"))
-    assert r.status == Verdict.REVIEW and "COMPARISON_INCONCLUSIVE" in codes(r)
+    assert r.status == Verdict.INCOMPLETE and "COMPARISON_INCONCLUSIVE" in codes(r)
     assert "INCOMPLETE_INSPECTION_COVERAGE" in {d.code for d in r.diagnostics}
-    assert row(r, "REF-D01", "lower").status == "REVIEW"
+    assert row(r, "REF-D01", "lower").status == "INCOMPLETE"
 
 
 def test_unobserved_row_never_passes_because_both_arrays_are_empty():
     ref = [tb(100, 400, "X1", ["A", "B"])]
     unseen = [replace(tb(100, 400, "X1", ["A", "B"], skip_up=(0, 1)), rows=("not_visible", "empty"))]
     r = run(v5(ref, unseen, tag="unseen"))
-    assert r.status == Verdict.REVIEW and not codes(r, "defect")
+    assert r.status == Verdict.INCOMPLETE and not codes(r, "defect")
 
 
 def test_quality_estimates_do_not_override_complete_positive_evidence():

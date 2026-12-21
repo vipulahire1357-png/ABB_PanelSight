@@ -1,6 +1,6 @@
 <div class="review-issue-list">
   {% for issue in presentation.issues %}
-    {% if issue.record.category == category %}
+    {% if issue.category == category %}
     <article class="review-issue tone-{{ issue.tone }}" data-issue-ids="{{ issue.ids }}">
       <div class="issue-heading"><strong>{{ issue.name }}</strong>
         <span>{% if issue.record.row != 'global' %}{{ issue.record.row|title }}{% endif %}{% if issue.record.position_index %} · Position {{ issue.record.position_index }}{% endif %}</span></div>

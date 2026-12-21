@@ -26,8 +26,7 @@ def test_annotation_is_deterministic_and_distinguishes_projection():
     s = slot(r, "REF-D02-U02")
     x0, y0, x1, y1 = s.projected_expected_box_px
     edge = a[y0, x0:x1]
-    amber = np.all(edge == (0, 176, 255), axis=1)
-    assert 0 < amber.sum() < len(edge)  # dashed: coloured and uncoloured segments on the projected edge
+    assert not np.any(np.all(edge == (0, 176, 255), axis=1))  # Incomplete evidence is unmarked.
     swapped = slot(r, "REF-D01-U01").observed[0].box_px
     assert tuple(a[swapped[1], swapped[0] + 3]) == (15, 0, 255)  # confirmed defect drawn red, solid
 

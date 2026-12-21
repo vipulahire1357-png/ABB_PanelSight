@@ -43,7 +43,7 @@
 {% if draft and draft.perception %}
 <section class="panel generated-panel" id="generated-output">
   {% if wiring_error %}<p class="error-banner" role="alert" data-wiring-error>{{ wiring_error }}</p>{% endif %}
-  <div class="section-heading"><div class="section-index">03</div><div><h2>Generated Golden Reference</h2><p>Review the reference image and correct any OCR labels before submission.</p></div><span class="result-badge {% if draft.perception.status == 'ERROR' %}error{% elif draft.perception.status == 'COMPLETE' %}complete{% else %}review{% endif %}">{{ draft.perception.status|default:'ERROR' }}</span></div>
+  <div class="section-heading"><div class="section-index">03</div><div><h2>Generated Golden Reference</h2><p>Review the reference image and correct any OCR labels before submission.</p></div><span class="result-badge {% if operator_notes.status == 'ERROR' %}error{% elif operator_notes.status == 'COMPLETE' %}complete{% else %}review{% endif %}">{{ operator_notes.status }}</span></div>
   {% if draft.perception.error %}<div class="error-banner">{{ draft.perception.error.code }}: {{ draft.perception.error.message }}</div>{% endif %}
   {% if draft.perception.schema_version %}
   <div class="result-layout">
@@ -60,7 +60,6 @@
       {% for obs in draft.perception.unassigned %}<tr class="attention-row"><td>Unassigned <code>{{ obs.obs_id }}</code></td><td><input class="edit-label" data-obs="{{ obs.obs_id }}" data-field="text" value="{{ obs.text|default:'' }}" maxlength="200"></td><td>{% if obs.status == 'ok' %}OK{% endif %}</td><td>{{ obs.box_px|default:'Unavailable' }}</td></tr>{% endfor %}
       </tbody></table></div>
       {% endif %}
-      {% if operator_notes.issues or operator_notes.model_warnings %}<div class="issue-list"><b>Engine review notes</b>{% for issue in operator_notes.issues %}<div class="issue-item {{ issue.severity }}"><code>{{ issue.code }}</code> {{ issue.message }}</div>{% endfor %}{% for issue in operator_notes.model_warnings %}<div class="issue-item review">{{ issue }}</div>{% endfor %}</div>{% endif %}
       <div class="result-actions"><button id="save-corrections" class="button secondary" type="button" data-url="{% url 'webapp:correct' draft.id %}" data-revision="{{ draft.revision }}">Save corrections and refresh overlay</button><button id="cancel-edits" class="button secondary" type="button">Cancel unsaved edits</button><button id="submit-reference" class="button primary" type="button" data-url="{% url 'webapp:submit' draft.id %}" {% if wiring_required %}data-wiring-required{% endif %}>Submit Golden Reference</button></div>
     </div>
   </div>

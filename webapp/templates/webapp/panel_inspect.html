@@ -59,7 +59,7 @@
       <option value="all" {% if queue_status == 'all' %}selected{% endif %}>All</option>
       <option value="processing" {% if queue_status == 'processing' %}selected{% endif %}>Processing</option>
       <option value="ready" {% if queue_status == 'ready' %}selected{% endif %}>Ready for Comparison</option>
-      <option value="attention" {% if queue_status == 'attention' %}selected{% endif %}>Attention Required</option>
+      <option value="incomplete" {% if queue_status == 'incomplete' %}selected{% endif %}>Incomplete or failed processing</option>
       <option value="submitted" {% if queue_status == 'submitted' %}selected{% endif %}>Submitted</option>
     </select></label>
     <label>Panel ID search <input id="panel-search" type="search" maxlength="120" value="{{ queue_search }}" placeholder="Search panel ID"></label>

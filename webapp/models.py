@@ -193,9 +193,10 @@ class Inspection(models.Model):
     """Immutable evidence record consumed later by the Phase 4 comparison service."""
     class ComparisonStatus(models.TextChoices):
         PENDING = "PENDING_COMPARISON", "Pending comparison"
-        PASS = "PASS", "Pass"
-        FAIL = "FAIL", "Fail"
-        REVIEW = "REVIEW", "Review"
+        PASS = "PASS", "MATCH"
+        FAIL = "FAIL", "DEFECT"
+        INCOMPLETE = "INCOMPLETE", "Incomplete inspection"
+        REVIEW = "REVIEW", "Historical review"
         ERROR = "ERROR", "Error"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

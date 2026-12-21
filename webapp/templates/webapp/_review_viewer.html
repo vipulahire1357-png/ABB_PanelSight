@@ -11,10 +11,9 @@
     <g class="overlay-layer">
       {% for box in viewer.boxes %}
       <g class="review-box box-{{ box.tone }} {% if box.style == 'dashed' %}projected-box{% endif %}"
-         data-issue-ids="{{ box.ids }}" data-categories="{{ box.categories }}" data-source="{{ box.source }}" {% if box.mixed %}data-mixed="true"{% endif %}>
-        <title>{{ box.source_label }}{% if box.label %} · {{ box.label }}{% endif %}{% if box.mixed %} · Also requires attention{% endif %}</title>
+         data-issue-ids="{{ box.ids }}" data-categories="{{ box.categories }}" data-source="{{ box.source }}">
+        <title>{{ box.source_label }}{% if box.label %} · {{ box.label }}{% endif %}</title>
         <rect x="{{ box.x }}" y="{{ box.y }}" width="{{ box.width }}" height="{{ box.height }}" vector-effect="non-scaling-stroke" />
-        {% if box.mixed %}<circle class="mixed-marker" cx="{{ box.x|add:box.width }}" cy="{{ box.y }}" r="7" />{% endif %}
       </g>
       {% endfor %}
     </g></g>

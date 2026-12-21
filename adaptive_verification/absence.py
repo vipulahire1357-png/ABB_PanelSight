@@ -32,9 +32,10 @@ PixelBox = tuple[int, int, int, int]
 TargetKind = Literal["ferrule_position", "device", "device_label"]
 def absence_kind(f):
     """Only a required, localized absence can request physical verification."""
-    if f.code == "SUSPECTED_MISSING_FERRULE":
+    code = f.supporting_evidence.get("diagnostic_code", f.code) if f.code == "INSPECTION_INCOMPLETE" else f.code
+    if code == "SUSPECTED_MISSING_FERRULE":
         kind = "ferrule_position"
-    elif f.code == "COMPARISON_INCONCLUSIVE":
+    elif code == "COMPARISON_INCONCLUSIVE":
         kind = {"required_device_not_observed": "device",
                 "required_device_label_not_observed": "device_label"}.get(f.reason_code)
     else:

@@ -19,6 +19,7 @@ from django.utils import timezone
 logger = logging.getLogger(__name__)
 
 OPERATOR_NAMES = {
+    "WRONG_DEVICE_ID": "Wrong device ID", "INSPECTION_INCOMPLETE": "Incomplete inspection",
     "WRONG_DEVICE_LABEL": "Wrong device ID", "MISSING_DEVICE_LABEL": "Missing device ID label",
     "SWAPPED_DEVICE_LABELS": "Swapped device ID labels", "WRONG_FERRULE_ID": "Wrong ferrule ID",
     "SWAPPED_FERRULES": "Swapped ferrules", "WRONG_TERMINAL_POSITION": "Incorrect ferrule position",
@@ -150,7 +151,7 @@ def verify_absences(inspection_id, *, requested_by=None, client=None):
     if not cfg.enabled or record is None:
         return inspection.comparison_status
     report = parse_report(record.result)
-    if not isinstance(report, HierarchicalComparisonResultV2) or report.signature is None or report.status.value != "REVIEW":
+    if not isinstance(report, HierarchicalComparisonResultV2) or report.signature is None or report.status.value != "INCOMPLETE":
         return inspection.comparison_status
     ref, evidence = _prepare(inspection)
     e = report.evidence
@@ -212,11 +213,11 @@ def _execute(plan, image_bytes, client, execute):
 
 
 def compare_and_verify_safely(inspection_id) -> str:
-    """Submission hook: comparison, then bounded absence verification only for a REVIEW caused by
+    """Submission hook: comparison, then bounded absence verification only for an incomplete result caused by
     a suspected absence. Failures never change submitted evidence."""
     from .comparison import compare_inspection_safely
     status = compare_inspection_safely(inspection_id)
-    if status != "REVIEW":
+    if status != "INCOMPLETE":
         return status
     try:
         return verify_absences(inspection_id)
@@ -238,23 +239,26 @@ def wiring_presentation(report, *, technical=False):
         dev = devices.get(w.reference_device_key)
         rows = []
         for r in (w.upper, w.lower):
-            reasons = sorted({OPERATOR_NAMES.get(findings[i].code, findings[i].code.replace("_", " ").capitalize())
-                              for i in r.finding_ids if i in findings and findings[i].category == "review"})
+            reasons = sorted({"Recapture or reprocess the affected crop." for i in r.finding_ids
+                              if i in findings and findings[i].category in ("incomplete", "review")})
             defects = sorted({OPERATOR_NAMES.get(findings[i].code, findings[i].code) for i in r.finding_ids
                               if i in findings and findings[i].category == "defect"})
-            rows.append({"row": r.row, "status": r.status, "tone": {"MATCH": "pass", "MISMATCH": "defect"}.get(r.status, "review"),
+            rows.append({"row": r.row, "status": {"MATCH": "MATCH", "MISMATCH": "DEFECT"}.get(r.status, "Incomplete"), "tone": {"MATCH": "pass", "MISMATCH": "defect"}.get(r.status, "operational"),
                          "expected_count": r.expected_count, "observed_count": r.observed_count,
                          "expected_sequence": r.expected_sequence, "observed_sequence": r.observed_sequence,
                          "path": r.path, "defects": defects, "reasons": reasons,
                          "ferrules": [{"position": f.position_id, "expected": f.expected_text, "observed": f.observed_text,
                                        "du": f.du, "dv": f.dv, "tol_u": f.tol_u, "tol_v": f.tol_v,
                                        "within": f.within_tolerance, "status": f.status,
-                                       "status_label": ("Not compared" if is_technical(f.status) else
-                                           OPERATOR_NAMES.get(f.status, f.status.replace("_", " ").capitalize())),
+                                       "status_label": {"PASS": "MATCH", "FAIL": "DEFECT"}.get(f.verdict.value, "Incomplete"),
                                        "tone": ("neutral" if is_technical(f.status) else
-                                           {"PASS": "pass", "FAIL": "defect"}.get(f.verdict.value, "review")),
+                                           {"PASS": "pass", "FAIL": "defect"}.get(f.verdict.value, "operational")),
                                        "why": [] if is_technical(f.status) else f.match_reasons} for f in r.ferrules]})
-        out.append({"device_key": w.reference_device_key, "verdict": dev.verdict.value if dev else "REVIEW",
-                    "label": dev.label if dev else None, "rows": rows})
+        verdict = dev.verdict.value if dev else ""
+        out.append({"device_key": w.reference_device_key, "verdict": {"PASS": "MATCH", "FAIL": "DEFECT"}.get(verdict, "Incomplete"),
+                    "tone": {"PASS": "pass", "FAIL": "defect"}.get(verdict, "operational"),
+                    "label": dev.label if dev else None,
+                    "label_verdict": {"PASS": "MATCH", "FAIL": "DEFECT"}.get(dev.label.verdict.value if dev else "", "Incomplete"),
+                    "rows": rows})
     return {"devices": out, "summary": report.wiring_summary,
             "diagnostics": [d.model_dump(mode="json") for d in report.diagnostics] if technical else []}

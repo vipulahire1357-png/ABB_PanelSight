@@ -31,6 +31,10 @@ def codes(items) -> list[str]:
     return [i.code for i in items]
 
 
+def diagnostic_codes(items) -> list[str]:
+    return [i.diagnostics.get("technical_code", i.diagnostics.get("diagnostic_code", i.code)) for i in items]
+
+
 def position(result, row: str, index: int):
     return next(p for p in getattr(result, row) if p.position_index == index)
 

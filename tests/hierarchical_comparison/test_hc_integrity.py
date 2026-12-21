@@ -8,7 +8,7 @@ import pytest
 from hierarchical_comparison import HierarchicalComparisonResult, Verdict, compare_hierarchical
 from hierarchical_comparison.synthetic import build_case
 
-from .helpers import T, codes, run, slot, two_groups, verification
+from .helpers import T, diagnostic_codes as codes, run, slot, two_groups, verification
 
 
 @pytest.fixture(scope="module")
@@ -117,7 +117,7 @@ def test_no_corrupted_incomplete_or_unsupported_input_produces_pass():
     assert run(build_case(ref, ref, admin=False, tag="provisional")).status == Verdict.PASS
     incomplete = [build_case(ref, [ref[0]], tag="inc1"), build_case(ref, [], tag="inc3")]
     for c in incomplete:
-        assert run(c).status in (Verdict.REVIEW, Verdict.FAIL)
+        assert run(c).status in (Verdict.INCOMPLETE, Verdict.FAIL)
     # A dictionary reference with only a caller-supplied digest is never silently trusted.
     r = run(good, golden_reference=json.loads(good.kwargs["golden_reference"]),
             reference_metadata_sha256=hashlib.sha256(good.kwargs["golden_reference"]).hexdigest())
@@ -134,19 +134,20 @@ def test_deterministic_repeatability_and_zero_mutation(case):
     after = {k: (v.model_dump(mode="json") if hasattr(v, "model_dump") else v) for k, v in case.kwargs.items()}
     assert after == snapshot
     assert case.slot_model.verify_integrity() and case.inspection_spatial.verify_integrity()
-    restored = HierarchicalComparisonResult.model_validate_json(a.to_json())
+    restored = type(a).model_validate_json(a.to_json())
     assert restored.substantive_dict() == a.substantive_dict()
 
 
 def test_result_contract_rejects_inconsistent_status(case):
-    data = run(case).to_dict()
+    report = run(case)
+    data = report.to_dict()
     data["status"] = "PASS"
     with pytest.raises(ValueError):
-        HierarchicalComparisonResult.model_validate(data)
-    data = run(case).to_dict()
+        type(report).model_validate(data)
+    data = report.to_dict()
     data["summary"]["defects"] = 0
     with pytest.raises(ValueError):
-        HierarchicalComparisonResult.model_validate(data)
+        type(report).model_validate(data)
 
 
 def test_paths_are_accepted(tmp_path, case):

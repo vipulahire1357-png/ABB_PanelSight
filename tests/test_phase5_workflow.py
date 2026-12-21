@@ -14,7 +14,7 @@ class WiringPresentationTests(SimpleTestCase):
         report = run(case)
         pres = wiring_presentation(report)
         html = render_to_string("webapp/_wiring_rows.html", {"wiring": pres})
-        self.assertIn("Ferrule not seen - check", html)
+        self.assertIn("Recapture or reprocess", html)
         self.assertEqual(pres["diagnostics"], [])                     # technical diagnostics hidden from operators
 
     def test_v2_report_round_trip_through_reporting(self):
@@ -120,7 +120,7 @@ def test_pilot_reference_and_inspection_lifecycle(pilot_env):
     inspection = _inspect_pilot(pilot_env, ref, specs)
     first = ComparisonResult.objects.get(inspection=inspection)
     report = parse_report(first.result)
-    assert report.schema_version == "panelsight.hierarchical_comparison.v2"
+    assert report.schema_version == "panelsight.hierarchical_comparison.v3"
     assert report.status.value == "PASS", report.status_reason
     assert inspection.metadata["golden_reference"]["wiring_signature_sha256"] == signature["signature_sha256"]
     assert all(r.status == "MATCH" for d in report.wiring for r in (d.upper, d.lower))
@@ -168,7 +168,7 @@ def test_submit_does_not_attest_missing_objects(pilot_env):
     changed[0] = replace(changed[0], upper=changed[0].upper[:1])
     inspection = _inspect_pilot(pilot_env, reference, changed)
     report = parse_report(inspection.current_comparison.result)
-    assert "SUSPECTED_MISSING_FERRULE" in {f.code for f in report.findings}
+    assert any(f.supporting_evidence.get("diagnostic_code") == "SUSPECTED_MISSING_FERRULE" for f in report.findings)
     from webapp.models import AbsenceAttestationRecord
     from webapp.services.absence_review import absence_candidates
     assert not AbsenceAttestationRecord.objects.filter(inspection=inspection).exists()
@@ -237,14 +237,14 @@ def test_missing_label_can_be_saved_without_confirming_absence(pilot_env):
     reference = GoldenReference.objects.get(pk=response.json()["reference_id"])
     inspection = _inspect_pilot(pilot_env, reference, groups())
     report = parse_report(inspection.current_comparison.result)
-    assert report.status.value == "REVIEW", report.status_reason
-    assert "COMPARISON_INCONCLUSIVE" in {f.code for f in report.findings}
+    assert report.status.value == "INCOMPLETE", report.status_reason
+    assert "INSPECTION_INCOMPLETE" in {f.code for f in report.findings}
     assert not any(f.code == "MISSING_DEVICE_LABEL" for f in report.findings)
 
 
 @pytest.mark.parametrize("change,expected", [
     ("wrong", "WRONG_FERRULE_ID"), ("swap", "SWAPPED_FERRULES"),
-    ("missing", "SUSPECTED_MISSING_FERRULE"), ("device", "WRONG_DEVICE_LABEL"),
+    ("missing", "INSPECTION_INCOMPLETE"), ("device", "WRONG_DEVICE_ID"),
 ])
 @pytest.mark.django_db(transaction=True)
 def test_pilot_defects_are_persisted(pilot_env, change, expected):
@@ -301,7 +301,7 @@ def test_absence_claim_prevents_duplicate_paid_requests(pilot_env):
         first = pool.submit(worker)
         try:
             assert entered.wait(10)
-            assert verify_absences(inspection.id) == "REVIEW"
+            assert verify_absences(inspection.id) == "INCOMPLETE"
         finally:
             release.set()
         assert first.result(timeout=15) == "FAIL"
@@ -329,7 +329,7 @@ def test_failed_absence_claim_is_not_retried_and_admin_can_attest(pilot_env):
             patch("webapp.services.phase5._execute", side_effect=TimeoutError) as execute:
         with pytest.raises(TimeoutError):
             verify_absences(inspection.id)
-        assert verify_absences(inspection.id) == "REVIEW"
+        assert verify_absences(inspection.id) == "INCOMPLETE"
         assert execute.call_count == 1
     assert AbsenceVerificationRecord.objects.get(inspection=inspection).state == AbsenceVerificationRecord.State.FAILED
     inspection.refresh_from_db()
@@ -370,4 +370,4 @@ def test_panel_batch_uses_signed_reference(pilot_env):
     from webapp.services.phase5 import compare_and_verify_safely
     assert compare_and_verify_safely(inspection.id) == "PASS"
     inspection.refresh_from_db()
-    assert parse_report(inspection.current_comparison.result).schema_version == "panelsight.hierarchical_comparison.v2"
+    assert parse_report(inspection.current_comparison.result).schema_version == "panelsight.hierarchical_comparison.v3"

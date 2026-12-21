@@ -199,6 +199,7 @@ def test_photo_label_variants_are_reported_without_losing_ferrules(tmp_path, lab
                        for f in report["findings"])
         else:
             assert not any(f["category"] == "defect" for f in report["findings"])
-            assert any(f["code"] == "UNREADABLE_DEVICE_LABEL" and f["inspection_device_obs_id"] == "D02"
+            assert any(f["code"] == "INSPECTION_INCOMPLETE" and f["inspection_device_obs_id"] == "D02"
+                       and f["supporting_evidence"].get("diagnostic_code") == "UNREADABLE_DEVICE_LABEL"
                        for f in report["findings"])
         assert len(fake.calls) == 2

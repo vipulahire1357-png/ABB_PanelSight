@@ -1,7 +1,7 @@
 """Module B - deterministic multi-device correspondence.
 
-Geometry establishes physical correspondence: projected position, size, neighbour
-arrangement and device type form a cost; a Hungarian assignment gives the one-to-one
+Geometry establishes physical correspondence using projected position, size and neighbour
+arrangement. A Hungarian assignment gives the one-to-one
 matching. OCR labels are reported only as corroboration, so swapped or wrong labels
 remain detectable. Matches are never forced: an assignment without a reliable global
 alignment, within the acceptance cost and with a sufficient margin is AMBIGUOUS.
@@ -80,8 +80,9 @@ def match_devices(ref: list[DeviceGeom], insp: list[DeviceGeom], sim: Similarity
                 neigh += min(1.0, math.hypot(dr[0] - di[0], dr[1] - di[1]))
             neigh /= 2.0
             mismatch = 1.0 if r.device_type != i.device_type else 0.0
-            total = (cfg.weight_position * pos + cfg.weight_size * size + cfg.weight_neighbours * neigh +
-                     cfg.weight_type_mismatch * mismatch)
+            # Device type is a diagnostic hint. Physical correspondence and the
+            # required ID and wiring observations determine the classification.
+            total = cfg.weight_position * pos + cfg.weight_size * size + cfg.weight_neighbours * neigh
             breakdown[(a, b)] = CostBreakdown(position=round(pos, 6), size=round(size, 6), neighbours=round(neigh, 6),
                                               type_mismatch=mismatch, total=round(total, 6))
             row.append(round(total, 9))

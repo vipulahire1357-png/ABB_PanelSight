@@ -23,7 +23,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Iterable
 
-DEFECT_EQUIVALENTS = {"FERRULE_WRONG_ROW": "WRONG_TERMINAL_POSITION", "FERRULE_WRONG_DEVICE": "WRONG_TERMINAL_POSITION"}
+DEFECT_EQUIVALENTS = {"FERRULE_WRONG_ROW": "WRONG_TERMINAL_POSITION", "FERRULE_WRONG_DEVICE": "WRONG_TERMINAL_POSITION",
+                      "WRONG_DEVICE_LABEL": "WRONG_DEVICE_ID", "SWAPPED_DEVICE_LABELS": "WRONG_DEVICE_ID"}
 
 
 @dataclass
@@ -41,7 +42,7 @@ class Outcome:
     truth: GroundTruth
     status: str
     defects: list[str]
-    reviews: list[str]
+    incomplete_reasons: list[str]
     latency_ms: float
     ai_calls: int = 1                          # one primary inference per crop; comparison adds none
 
@@ -56,15 +57,15 @@ def evaluate(outcomes: Iterable[Outcome]) -> dict:
     good = [o for o in outcomes if o.truth.expected_verdict == "PASS"]
     bad = [o for o in outcomes if o.truth.expected_verdict == "FAIL"]
     good_obs = [o for o in good if o.truth.observable]
-    status = Counter(o.status for o in outcomes)
+    status = Counter("INCOMPLETE" if o.status == "REVIEW" else o.status for o in outcomes)
     metrics = {
         "cases": len(outcomes), "status_counts": dict(sorted(status.items())),
         "false_pass_rate": _rate(sum(o.status == "PASS" for o in bad), len(bad)),
         "false_fail_rate": _rate(sum(o.status == "FAIL" for o in good), len(good)),
-        "unnecessary_review_rate": _rate(sum(o.status == "REVIEW" for o in good_obs), len(good_obs)),
+        "unnecessary_incomplete_rate": _rate(sum(o.status in ("INCOMPLETE", "REVIEW") for o in good_obs), len(good_obs)),
         "pass_rate_on_correct_observable": _rate(sum(o.status == "PASS" for o in good_obs), len(good_obs)),
         "defect_detection_rate": _rate(sum(o.status == "FAIL" for o in bad), len(bad)),
-        "defect_deferral_rate": _rate(sum(o.status == "REVIEW" for o in bad), len(bad)),
+        "defect_deferral_rate": _rate(sum(o.status in ("INCOMPLETE", "REVIEW") for o in bad), len(bad)),
         "error_rate": _rate(status.get("ERROR", 0), len(outcomes)),
         "ai_calls_per_image": _rate(sum(o.ai_calls for o in outcomes), len(outcomes)),
     }
@@ -100,9 +101,9 @@ def evaluate(outcomes: Iterable[Outcome]) -> dict:
 def _summary(items):
     good = [o for o in items if o.truth.expected_verdict == "PASS"]
     bad = [o for o in items if o.truth.expected_verdict == "FAIL"]
-    return {"cases": len(items), "status_counts": dict(sorted(Counter(o.status for o in items).items())),
+    return {"cases": len(items), "status_counts": dict(sorted(Counter("INCOMPLETE" if o.status == "REVIEW" else o.status for o in items).items())),
             "false_pass": sum(o.status == "PASS" for o in bad), "false_fail": sum(o.status == "FAIL" for o in good),
-            "review_on_correct": sum(o.status == "REVIEW" for o in good)}
+            "incomplete_on_correct": sum(o.status in ("INCOMPLETE", "REVIEW") for o in good)}
 
 
 # ---------------------------------------------------------------- perception metrics for pilot ground truth
@@ -239,7 +240,7 @@ def _catalogue():
 
 def _outcome(truth, result, ms):
     return Outcome(truth, result.status.value, sorted(f.code for f in result.findings if f.category == "defect"),
-                   sorted(f.code for f in result.findings if f.category == "review"), ms)
+                   sorted(f.code for f in result.findings if f.category == "incomplete"), ms)
 
 
 def run_synthetic_suite() -> dict:
@@ -261,7 +262,7 @@ def run_synthetic_suite() -> dict:
             ms = (time.perf_counter() - t0) * 1000
             out = _outcome(truth, result, ms)
             variants[name].append(out)
-            record[name] = {"status": out.status, "defects": out.defects, "reviews": sorted(set(out.reviews))}
+            record[name] = {"status": out.status, "defects": out.defects, "incomplete_reasons": sorted(set(out.incomplete_reasons))}
         rows.append(record)
     return {"scope": "Synthetic engineering regression. Not a measurement of visual accuracy.",
             "variants": {k: evaluate(v) for k, v in variants.items()}, "cases": rows}
@@ -270,7 +271,7 @@ def run_synthetic_suite() -> dict:
 def _markdown(report: dict) -> str:
     lines = ["# Synthetic comparison benchmark", "", report["scope"], "",
              "| Metric | Phase 4 provisional | Phase 4 admin terminals | Phase 5 signature |", "| --- | --- | --- | --- |"]
-    keys = ["cases", "false_pass_rate", "false_fail_rate", "unnecessary_review_rate", "pass_rate_on_correct_observable",
+    keys = ["cases", "false_pass_rate", "false_fail_rate", "unnecessary_incomplete_rate", "pass_rate_on_correct_observable",
             "defect_detection_rate", "defect_deferral_rate", "error_rate", "ai_calls_per_image"]
     v = report["variants"]
     for k in keys:
@@ -290,7 +291,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("synthetic")
     s.add_argument("--out", required=True)
     e = sub.add_parser("evaluate")
-    e.add_argument("--cases", required=True, help="JSON list of {truth: GroundTruth fields, status, defects, reviews, latency_ms, ai_calls}")
+    e.add_argument("--cases", required=True, help="JSON list of {truth: GroundTruth fields, status, defects, incomplete_reasons, latency_ms, ai_calls}")
     e.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     if args.cmd == "synthetic":
@@ -302,7 +303,7 @@ def main(argv=None) -> int:
         print(_markdown(report))
         return 0
     data = json.loads(Path(args.cases).read_text("utf-8"))
-    outcomes = [Outcome(GroundTruth(**c["truth"]), c["status"], c.get("defects", []), c.get("reviews", []),
+    outcomes = [Outcome(GroundTruth(**c["truth"]), c["status"], c.get("defects", []), c.get("incomplete_reasons", c.get("reviews", [])),
                         float(c.get("latency_ms", 0)), int(c.get("ai_calls", 1))) for c in data]
     out = Path(args.out)
     if out.exists():

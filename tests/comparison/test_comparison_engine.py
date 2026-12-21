@@ -7,9 +7,9 @@ import pytest
 
 from comparison_engine import ComparisonConfig, ComparisonEngine, ComparisonOptions, ComparisonStatus
 from comparison_engine import synthetic as syn
-from tests.comparison.helpers import codes, compare, position, statuses, variant
+from tests.comparison.helpers import diagnostic_codes, codes, compare, position, statuses, variant
 
-PASS, FAIL, REVIEW, ERROR = (ComparisonStatus.PASS, ComparisonStatus.FAIL, ComparisonStatus.REVIEW, ComparisonStatus.ERROR)
+PASS, FAIL, REVIEW, ERROR = (ComparisonStatus.PASS, ComparisonStatus.FAIL, ComparisonStatus.INCOMPLETE, ComparisonStatus.ERROR)
 
 
 def edit_obs(obs_id, **fields):
@@ -77,10 +77,10 @@ def test_07_41_46_valid_manual_correction_resolves_ocr_and_passes():
 
 
 # ------------------------------------------------------------------ incorrect configurations
-def test_08_wrong_device_type_fail():
+def test_08_device_type_estimate_does_not_override_matching_id_and_wiring():
     r = compare(syn.make_case(insp_spec=variant(lambda s: setattr(s, "device_name", "MCCB"))))
-    assert r.status == FAIL and codes(r.defects) == ["WRONG_DEVICE_TYPE"]
-    assert r.device.status == "WRONG_DEVICE_TYPE" and r.device.issue_ids
+    assert r.status == PASS and not r.defects and not r.incomplete_issues
+    assert r.device.status == "MATCH" and r.device_id.status == "MATCH"
 
 
 def test_09_wrong_device_id_fail():
@@ -117,14 +117,14 @@ def test_13_14_15_71_missing_ferrule_without_cascading_mismatch(missing, expecte
     # Synthetic detections alone do not prove physical absence.
     assert r.status == REVIEW
     assert statuses(r, "upper") == expected
-    assert codes(r.review_issues) == ["SUSPECTED_MISSING_FERRULE"] and r.summary.wrong_ferrules == 0
+    assert diagnostic_codes(r.incomplete_issues) == ["SUSPECTED_MISSING_FERRULE"] and r.summary.wrong_ferrules == 0
 
 
 def test_16_multiple_missing_ferrules():
     def fn(s):
         s.upper[1] = None; s.upper[2] = None; s.lower[0] = None
     r = compare(syn.make_case(insp_spec=variant(fn)))
-    assert r.status == REVIEW and r.summary.suspected_missing_ferrules == 3 and r.summary.matched_ferrules == 4
+    assert r.status == REVIEW and r.summary.incomplete_positions == 3 and r.summary.matched_ferrules == 4
 
 
 def slotted(upper):
@@ -188,12 +188,12 @@ def test_23_wrong_ferrule_combined_with_missing():
         s.upper[0] = "-ZZ"; s.upper[2] = None
     r = compare(syn.make_case(insp_spec=variant(fn)))
     assert statuses(r, "upper") == ["WRONG_FERRULE_ID", "MATCH", "SUSPECTED_MISSING_FERRULE", "MATCH"]
-    assert codes(r.defects) == ["WRONG_FERRULE_ID"] and codes(r.review_issues) == ["SUSPECTED_MISSING_FERRULE"]
+    assert codes(r.defects) == ["WRONG_FERRULE_ID"] and diagnostic_codes(r.incomplete_issues) == ["SUSPECTED_MISSING_FERRULE"]
 
 
 def test_24_missing_and_extra_in_same_inspection():
     r = compare(syn.make_case(ref_spec=slotted(["A", "B", None, "C"]), insp_spec=slotted(["A", None, "X", "C"])))
-    assert codes(r.defects) == ["EXTRA_FERRULE"] and codes(r.review_issues) == ["SUSPECTED_MISSING_FERRULE"]
+    assert codes(r.defects) == ["EXTRA_FERRULE"] and diagnostic_codes(r.incomplete_issues) == ["SUSPECTED_MISSING_FERRULE"]
 
 
 def test_misplaced_label_into_missing_position_is_wrong_position():
@@ -290,13 +290,13 @@ def test_35_ambiguous_geometric_assignment_is_review():
         o = syn.obs(perc, "U02"); b = o["box_px"]; o["box_px"] = [b[0] + 50, b[1], b[2] + 50, b[3]]
     r = compare(syn.make_case(**both(fn)))
     assert r.status == REVIEW and not r.defects
-    assert "AMBIGUOUS_CORRESPONDENCE" in codes(r.review_issues)
+    assert "AMBIGUOUS_CORRESPONDENCE" in diagnostic_codes(r.incomplete_issues)
 
 
 def test_36_invalid_bounding_box_review():
     r = compare(syn.make_case(**both(edit_obs("U02", box_px=None, box_ai=None, box_valid=False, extraction_flags=["box_missing"]))))
     assert r.status == REVIEW and not r.defects
-    assert "INVALID_BOUNDING_BOX" in codes(r.review_issues)
+    assert "INVALID_BOUNDING_BOX" in diagnostic_codes(r.incomplete_issues)
     assert position(r, "upper", 2).status == "SUSPECTED_MISSING_FERRULE"
 
 
@@ -305,7 +305,7 @@ def test_37_unreliable_alignment_review():
         perc["device"].update(box_px=None, box_ai=None, box_valid=False)
     cfg = ComparisonConfig(registration_enabled=False)
     r = compare(syn.make_case(**both(fn)), config=cfg)
-    assert r.status == REVIEW and "COMPARISON_INCONCLUSIVE" in codes(r.review_issues)
+    assert r.status == REVIEW and "COMPARISON_INCONCLUSIVE" in diagnostic_codes(r.incomplete_issues)
     assert r.alignment.reliable is False
 
 
@@ -321,7 +321,7 @@ def test_38_multiple_candidate_devices_review():
         perc["devices_reported"] = 2
         perc["issues"] = [{"code": "multiple_devices", "severity": "review", "message": "m", "obs_id": None}]
     r = compare(syn.make_case(**both(fn)))
-    assert r.status == REVIEW and "MULTIPLE_CANDIDATE_DEVICES" in codes(r.review_issues)
+    assert r.status == REVIEW and "MULTIPLE_CANDIDATE_DEVICES" in diagnostic_codes(r.incomplete_issues)
 
 
 def test_39_repeated_legitimate_labels():
@@ -336,7 +336,7 @@ def test_39_repeated_legitimate_labels():
 def test_40_incomplete_golden_reference_review():
     r = compare(syn.make_case(ref_edit=lambda p: p["rows"].__setitem__("lower", "partial"),
                               ref_original_edit=lambda p: p["rows"].__setitem__("lower", "partial")))
-    assert r.status == REVIEW and "COMPARISON_INCONCLUSIVE" in codes(r.review_issues)
+    assert r.status == REVIEW and "REFERENCE_INCOMPLETE" in diagnostic_codes(r.incomplete_issues)
     assert r.reference_quality["usable_for_pass"] is False
 
 
@@ -344,7 +344,7 @@ def test_40b_reference_unassigned_blocks_pass():
     def fn(perc):
         o = copy.deepcopy(perc["upper"][0]); o.update(obs_id="X01", row="unassigned", box_px=[700, 300, 740, 360]); perc["unassigned"].append(o)
     r = compare(syn.make_case(ref_edit=fn, ref_original_edit=fn))
-    assert r.status == REVIEW and "COMPARISON_INCONCLUSIVE" in codes(r.review_issues)
+    assert r.status == REVIEW and "REFERENCE_INCOMPLETE" in diagnostic_codes(r.incomplete_issues)
 
 
 # ------------------------------------------------------------------ correction provenance

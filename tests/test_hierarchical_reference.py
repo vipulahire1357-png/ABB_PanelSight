@@ -193,9 +193,9 @@ def test_hierarchical_inspection_history_and_comparison(tmp_path):
         assert record.device_name == "Terminal assembly"
         assert record.perception["devices"][1]["lower"][0]["text"] == "-X2-22"
         assert record.original_perception["devices"][1]["lower"][0]["text"] == "-X2-2"
-        assert record.comparison_status in (Inspection.ComparisonStatus.PASS, Inspection.ComparisonStatus.FAIL, Inspection.ComparisonStatus.REVIEW)
+        assert record.comparison_status in (Inspection.ComparisonStatus.PASS, Inspection.ComparisonStatus.FAIL, Inspection.ComparisonStatus.INCOMPLETE)
         comparison = ComparisonResult.objects.get(inspection=record)
-        assert comparison.result["schema_version"] == "panelsight.hierarchical_comparison.v1"
+        assert comparison.result["schema_version"] == "panelsight.hierarchical_comparison.v3"
         assert comparison.result["summary"]["inspection_devices"] == 3
         assert_verified(ref, record, "inspection")
         review = client.get(reverse("webapp:inspection_review", args=[record.id]))
@@ -263,7 +263,7 @@ def test_panel_queue_preserves_hierarchy_and_history(tmp_path):
         record = Inspection.objects.get(pk=submitted.json()["inspection_ids"][0])
         from webapp.services.comparison import compare_inspection
         comparison = compare_inspection(record.id)
-        assert comparison.schema_version == "panelsight.hierarchical_comparison.v1"
+        assert comparison.schema_version == "panelsight.hierarchical_comparison.v3"
         assert comparison.summary.inspection_devices == 5
         record.refresh_from_db()
         assert record.perception["devices"][3]["upper"][0]["text"] == "-F204-11"

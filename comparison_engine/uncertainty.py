@@ -102,8 +102,8 @@ def assess_observation(obs, audit_state: ObservationAudit, width: int, height: i
     structural = sorted(codes & STRUCTURAL_CODES)
     known = OCR_CODES | LOCALIZATION_CODES | DUPLICATE_CODES | STRUCTURAL_CODES | INFO_CODES | {"observation_occluded"}
     unknown = {c for c in codes - known if not perception_diagnostic(c)}
-    if unknown or (getattr(obs, "needs_review", False) and not codes):
-        structural.append("unclassified_review_flag")
+    if unknown:
+        reasons.append("Unclassified perception diagnostics: " + ", ".join(sorted(unknown)))
     unaudited = any(p.startswith("unaudited_") or p.startswith("invalid_") or p == "field_not_permitted"
                     for p in audit_state.problems)
 

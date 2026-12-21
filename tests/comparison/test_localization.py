@@ -8,23 +8,22 @@ from comparison_engine.localization import draw
 from tests.comparison.helpers import compare, position, variant
 
 
-def test_65_missing_ferrule_gets_dashed_projected_expected_box():
+def test_65_unconfirmed_missing_ferrule_keeps_projection_as_evidence_only():
     H, size = syn.T(30, 20) @ syn.S(1.2), (1150, 780)
     r = compare(syn.make_case(insp_spec=variant(lambda s: s.upper.__setitem__(1, None)), transform=H, out_size=size))
-    item = next(i for i in r.localization if i.image_role == "inspection")
-    assert (item.geometry_source, item.line_style, item.color_role, item.code) == ("projected_expected", "dashed", "review", "SUSPECTED_MISSING_FERRULE")
+    assert not r.localization and r.incomplete_issues
+    box = position(r, "upper", 2).projected_expected_box_px
     truth = syn.to_px(syn.project(H, syn.slot_box("upper", 1, 4)), *size)
-    assert iou(item.box_px, truth) > 0.8
-    assert position(r, "upper", 2).projected_expected_box_px == item.box_px
+    assert iou(box, truth) > 0.8
 
 
 def test_65b_projection_through_registration():
     H = syn.R(3) @ syn.S(0.9)
     r = compare(syn.make_case(insp_spec=variant(lambda s: s.upper.__setitem__(2, None)), transform=H, out_size=(900, 600)),
                 alignment="registration")
-    item = next(i for i in r.localization if i.image_role == "inspection")
+    box = position(r, "upper", 3).projected_expected_box_px
     truth = syn.to_px(syn.project(H, syn.slot_box("upper", 2, 4)), 900, 600)
-    assert item.geometry_source == "projected_expected" and iou(item.box_px, truth) > 0.6
+    assert not r.localization and iou(box, truth) > 0.6
 
 
 def test_66_unreliable_alignment_never_fabricates_projected_boxes():
@@ -34,7 +33,7 @@ def test_66_unreliable_alignment_never_fabricates_projected_boxes():
                 config=ComparisonConfig(registration_enabled=False))
     p = position(r, "upper", 2)
     assert p.status == "SUSPECTED_MISSING_FERRULE" and p.projected_expected_box_px is None
-    issue = next(i for i in r.review_issues if i.code == "SUSPECTED_MISSING_FERRULE")
+    issue = next(i for i in r.incomplete_issues if i.diagnostics.get("diagnostic_code") == "SUSPECTED_MISSING_FERRULE")
     assert issue.localization_unavailable_reason
     assert not any(i.geometry_source == "projected_expected" for i in r.localization)
 
@@ -55,8 +54,7 @@ def test_67_all_boxes_within_image_bounds_and_drawable():
     assert out.shape == case.insp_rgb.shape and not np.array_equal(out[:, :, ::-1], case.insp_rgb)
 
 
-def test_review_items_are_yellow_role():
+def test_unreadable_items_are_not_annotated_as_defects():
     r = compare(syn.make_case(insp_edit=lambda p: p["upper"][0].update(text=None, status="unreadable"),
                               insp_original_edit=lambda p: p["upper"][0].update(text=None, status="unreadable")))
-    item = next(i for i in r.localization if i.image_role == "inspection")
-    assert item.color_role == "review" and item.geometry_source == "observed"
+    assert r.incomplete_issues and not r.localization

@@ -6,8 +6,6 @@
   <p class="table-note">Select an observation or a box to highlight its location. Zoom and drag to inspect the image.</p>
   <div class="panel-observations">
     <h3>Device and ferrule observations</h3>
-    {% for finding in label_findings %}<p class="{% if finding.missing %}error-banner{% else %}notice{% endif %}">
-      {% if finding.missing %}MISSING DEVICE LABEL{% else %}Device label requires review{% endif %} · {{ finding.device }}</p>{% endfor %}
     {% for obs in observations %}
     {% if hierarchical %}{% ifchanged obs.device_group %}<h4>{{ obs.device_group }}</h4>{% endifchanged %}{% endif %}
     <div class="panel-observation status-{{ obs.status }}{% if obs.group == 'Unassigned' %} unassigned-observation{% endif %}" data-observation="{{ obs.id }}">
@@ -19,12 +17,6 @@
     </div>
     {% endfor %}
   </div>
-  {% if warnings or model_warnings or image_warnings %}
-  <div class="issue-list"><b>Warnings and visibility notes</b>
-    {% for issue in warnings %}<div class="issue-item {{ issue.severity }}"><code>{{ issue.code }}</code> {{ issue.message }}</div>{% endfor %}
-    {% for issue in model_warnings %}<div class="issue-item review">{{ issue }}</div>{% endfor %}
-    {% for issue in image_warnings %}<div class="issue-item review">Image · {{ issue }}</div>{% endfor %}
-  </div>{% endif %}
   <div class="edit-actions">
     <button class="button secondary panel-edit" type="button">Edit</button>
     <button class="button primary panel-save" type="button" hidden>Save Changes</button>

@@ -19,6 +19,7 @@ from .schemas import (
     ALGORITHM_VERSION, EvidenceDigests, Finding, HierarchicalComparisonResult, IdentityInfo, ProcessingMetrics, Verdict, compute_summary,
     expected_status,
 )
+from .schemas_v3 import ALGORITHM_VERSION_V3, HierarchicalComparisonResultV3
 
 
 def _geoms(perception, frames: dict, model_by_obs: dict | None, role: str) -> list[DeviceGeom]:
@@ -61,13 +62,13 @@ def _reason(status: Verdict, findings: list[Finding]) -> str:
         e = next(f for f in findings if f.category == "error")
         return f"ERROR: {e.code}: {e.message}"
     defects = sorted({f.code for f in findings if f.category == "defect"})
-    reviews = sorted({f.code for f in findings if f.category == "review"})
+    incomplete = [f for f in findings if f.category == "incomplete"]
     if status == Verdict.FAIL:
         text = f"FAIL: {sum(f.category == 'defect' for f in findings)} confirmed defect(s): {', '.join(defects)}"
-        return text + (f"; review also required: {', '.join(reviews)}" if reviews else "")
-    if status == Verdict.REVIEW:
-        return f"REVIEW: unresolved evidence: {', '.join(reviews) if reviews else 'incomplete device verdicts'}"
-    return "PASS: every expected device, label and terminal was reliably matched and verified."
+        return text + (". Some evidence is incomplete." if incomplete else "")
+    if status == Verdict.INCOMPLETE:
+        return "INCOMPLETE: required evidence could not be matched. Recapture or reprocess the affected crop."
+    return "MATCH: every required device, label and terminal matched."
 
 
 class HierarchicalComparisonEngine:
@@ -120,11 +121,11 @@ class HierarchicalComparisonEngine:
             t3 = time.perf_counter()
             digests = _digests(ev)
             fingerprint = hashlib.sha256(json.dumps(
-                {"algorithm": ALGORITHM_VERSION, "config": cfg.sha256(), "evidence": digests.model_dump(mode="json")}, sort_keys=True).encode()).hexdigest()
-            draft = HierarchicalComparisonResult.model_construct(
+                {"algorithm": ALGORITHM_VERSION_V3, "config": cfg.sha256(), "evidence": digests.model_dump(mode="json")}, sort_keys=True).encode()).hexdigest()
+            draft = HierarchicalComparisonResultV3.model_construct(
                 findings=findings, devices=devices, correspondences=correspondences, unmatched_observations=unmatched)
             status = expected_status(draft)
-            result = HierarchicalComparisonResult(
+            result = HierarchicalComparisonResultV3(
                 comparison_id=comparison_id or f"HC-{fingerprint[:20]}", fingerprint=fingerprint, created_at=created,
                 config_version=cfg.config_version, config_sha256=cfg.sha256(), status=status,
                 status_reason=_reason(status, findings), identity=IdentityInfo(**ev.identity), evidence=digests,
@@ -143,11 +144,11 @@ class HierarchicalComparisonEngine:
     def _error(self, code: str, message: str, created: str, comparison_id: str | None, t0: float):
         finding = Finding(finding_id=f"F-{code}", code=code, category="error", evidence="integrity",
                           reason_code=code.lower(), message=message)
-        fingerprint = hashlib.sha256(json.dumps({"algorithm": ALGORITHM_VERSION, "config": self.config.sha256(), "error": code, "message": message},
+        fingerprint = hashlib.sha256(json.dumps({"algorithm": ALGORITHM_VERSION_V3, "config": self.config.sha256(), "error": code, "message": message},
                                                 sort_keys=True).encode()).hexdigest()
-        draft = HierarchicalComparisonResult.model_construct(findings=[finding], devices=[], correspondences=[],
+        draft = HierarchicalComparisonResultV3.model_construct(findings=[finding], devices=[], correspondences=[],
                                                              unmatched_observations=[])
-        return HierarchicalComparisonResult(
+        return HierarchicalComparisonResultV3(
             comparison_id=comparison_id or f"HC-{fingerprint[:20]}", fingerprint=fingerprint, created_at=created,
             config_version=self.config.config_version, config_sha256=self.config.sha256(), status=Verdict.ERROR,
             status_reason=f"ERROR: {code}: {message}", findings=[finding], summary=compute_summary(draft),

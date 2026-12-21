@@ -124,7 +124,7 @@ def test_approved_reference_and_inspection_pass(env, factory, count):
     inspection = inspect(env, ref, specs)
     record = ComparisonResult.objects.get(inspection=inspection)
     report = parse_report(record.result)
-    assert report.schema_version == "panelsight.hierarchical_comparison.v1"
+    assert report.schema_version == "panelsight.hierarchical_comparison.v3"
     assert report.status.value == "PASS", report.status_reason
     assert report.summary.inspection_devices == count
     assert len(report.devices) == count
@@ -184,20 +184,20 @@ def test_old_policy_is_recompared_without_rewriting_history(env):
     InspectionDraft.objects.filter(pk=inspection.source_draft_id).update(batch=batch, state="submitted")
     query, summary, _ = result_listing(project, attempts="all", status=RECOMPARISON)
     assert list(query.values_list("id", flat=True)) == [inspection.id]
-    assert summary == {"total": 1, "failed": 0, "attention": 0, "passed": 0}
+    assert summary == {"total": 1, "defects": 0, "incomplete": 0, "matches": 0}
     assert panel_overview(project, "P1")["panel_status"] == RECOMPARISON
     request = RequestFactory().get("/")
     request.session, request.user = client.session, user
     queue = build_queue(request, Project.objects.filter(pk=project.pk))
     assert queue["panel_rows"][0]["label"] == "Recomparison required"
     assert queue["panel_rows"][0]["devices"][0]["comparison"] == RECOMPARISON
-    assert queue["panel_rows"][0]["counts"]["review"] == 0
+    assert queue["panel_rows"][0]["counts"]["incomplete"] == 0
     detail = reverse("webapp:inspection_review", args=[inspection.id])
     assert b"Recompare with current policy" in client.get(detail).content
     image = reverse("webapp:inspection_review_image", args=[inspection.id, "inspection"])
     assert client.get(image, {"annotation": "1", "revision": str(record.id)}).status_code == 409
     assert client.get(image, {"annotation": "1", "revision": str(record.id), "history": "1"}).status_code == 200
-    assert b"Fail" in client.get(detail, {"history": "1", "revision": str(record.id)}).content
+    assert b"DEFECT" in client.get(detail, {"history": "1", "revision": str(record.id)}).content
     response = client.post(reverse("webapp:inspection_retry", args=[inspection.id]))
     assert response.status_code == 302
     inspection.refresh_from_db()
@@ -218,7 +218,7 @@ def test_defects_review_and_immutable_attestation_history(env):
     old = ComparisonResult.objects.get(inspection=inspection)
     report = parse_report(old.result)
     codes = {f.code for f in report.findings}
-    assert {"SWAPPED_FERRULES", "WRONG_DEVICE_LABEL", "SUSPECTED_MISSING_FERRULE"} <= codes
+    assert {"SWAPPED_FERRULES", "WRONG_DEVICE_ID", "INSPECTION_INCOMPLETE"} <= codes
     assert report.status.value == "FAIL"
     candidate = next(c for c in absence_candidates(report) if c["kind"] == "ferrule_slot")
     client, _, _, associate = env
@@ -237,7 +237,7 @@ def test_defects_review_and_immutable_attestation_history(env):
     inspection.refresh_from_db()
     assert inspection.current_comparison_id != old.id
     old.refresh_from_db()
-    assert "SUSPECTED_MISSING_FERRULE" in {f.code for f in parse_report(old.result).findings}
+    assert any(f.supporting_evidence.get("diagnostic_code") == "SUSPECTED_MISSING_FERRULE" for f in parse_report(old.result).findings)
     latest = parse_report(inspection.current_comparison.result)
     assert "MISSING_FERRULE" in {f.code for f in latest.findings}
     assert compare_inspection(inspection.id).fingerprint == latest.fingerprint

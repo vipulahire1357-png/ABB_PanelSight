@@ -201,7 +201,8 @@ def diagnose(perception, spatial=None, verification=None, *, annotation_ok=False
                                       if any(getattr(c, key) is not None for c in calls) else None)
                                 for key in ("input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens",
                                             "total_tokens")},
-            "verification_review_rate": (round(sum(d.review_required for d in verification.decisions)
+            "verification_unresolved_rate": (round(sum(d.outcome in ("conflict", "unresolved", "failed", "skipped")
+                                                       for d in verification.decisions)
                                                / len(verification.decisions), 4)
                                          if verification and verification.decisions else None),
         },

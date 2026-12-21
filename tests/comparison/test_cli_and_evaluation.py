@@ -33,7 +33,7 @@ def test_cli_writes_output_visualization_and_refuses_overwrite(tmp_path):
     out, vis = tmp_path / "out" / "comparison.json", tmp_path / "vis.png"
     assert run(paths, "--output", str(out), "--visualize", str(vis)) == 5
     data = json.loads(out.read_text())
-    assert data["schema_version"] == "panelsight.comparison.v1" and data["status"] == "FAIL"
+    assert data["schema_version"] == "panelsight.comparison.v2" and data["status"] == "FAIL"
     assert vis.is_file()
     assert run(paths, "--output", str(out)) == 2
     cfg = tmp_path / "cfg.json"; cfg.write_text('{"unknown_threshold": 1}')

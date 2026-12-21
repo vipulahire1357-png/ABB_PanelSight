@@ -17,7 +17,7 @@ from spatial_engine.images import rgb_sha256
 from tests.spatial_helpers import dev, perception
 from webapp.services.review_presentation import report_presentation
 
-from .helpers import codes, run, tb, two, v5
+from .helpers import diagnostic_codes as codes, run, tb, two, v5
 
 
 def test_all_technical_codes_are_excluded_from_decisions_and_annotations(monkeypatch):
@@ -41,7 +41,8 @@ def test_all_technical_codes_are_excluded_from_decisions_and_annotations(monkeyp
     result = run(case)
     assert result.status == Verdict.PASS and not result.findings
     assert TECHNICAL_CODES <= {d.code for d in result.diagnostics}
-    assert result.summary.review_findings == result.summary.defects == result.wiring_summary.rows_review == 0
+    assert result.summary.incomplete_findings == result.summary.defects == result.wiring_summary.rows_incomplete == 0
+    assert not any("review" in k for k in result.summary.model_dump())
     assert all(not d.finding_ids for d in result.devices)
     assert not report_presentation(result)["issues"]
     assert np.array_equal(render_comparison(baseline, case.inspection_image), render_comparison(result, case.inspection_image))
@@ -61,7 +62,7 @@ def test_required_ocr_and_empty_rows_remain_inconclusive():
     damaged = [replace(ref[0], upper=(replace(ref[0].upper[0], text=None, status="occluded"),
                                       *ref[0].upper[1:])), ref[1]]
     result = run(v5(ref, damaged, tag="policy-occluded"))
-    assert result.status == Verdict.REVIEW and "OCCLUSION" in codes(result)
+    assert result.status == Verdict.INCOMPLETE and "OCCLUSION" in codes(result)
     hidden = [replace(ref[0], rows=("present", "not_visible")), ref[1]]
     # The row is nonempty in the reference and cannot be confirmed from a hidden view.
     assert run(v5(ref, hidden, tag="policy-hidden")).status != Verdict.PASS
@@ -88,7 +89,7 @@ def test_distinct_extra_is_confirmed_even_with_partial_visibility_estimate():
 def test_policy_version_changes_fingerprint_and_preserves_integrity():
     case = v5(two(), two(), tag="policy-fingerprint")
     result = run(case)
-    assert result.algorithm_version.endswith("2.1.0")
+    assert result.algorithm_version.endswith("3.0.0")
     payload = {"algorithm": result.algorithm_version, "config": result.config_sha256,
                "evidence": result.evidence.model_dump(mode="json"), "signature": result.signature.signature_sha256,
                "absence": None}
@@ -116,14 +117,13 @@ def test_diagnostic_flags_do_not_request_abby_or_inflate_panel_attention():
     assert perception_attention(data)[1] == 1
 
 
-def test_review_notes_keep_actionable_ocr_and_exclude_technical_hints():
+def test_processing_notes_do_not_expose_review_flags():
     notes = operator_perception_notes({"issues": [
         {"code": "PARTIAL_DEVICE", "message": "Partial"},
         {"code": "DUPLICATE_DETECTION", "message": "Duplicate"},
         {"code": "UNREADABLE_FERRULE", "message": "Unreadable"}],
         "model_issues": ["partial_visibility", "uncertain_device_type"]})
-    assert [i["code"] for i in notes["issues"]] == ["UNREADABLE_FERRULE"]
-    assert not notes["model_warnings"]
+    assert notes == {"status": "INCOMPLETE"}
 
 
 def test_identical_unreadable_repeat_needs_no_extra_verification():

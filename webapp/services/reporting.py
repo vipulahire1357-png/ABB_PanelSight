@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from hierarchical_comparison import HierarchicalComparisonResult, SCHEMA_VERSION
 from hierarchical_comparison.schemas_v2 import SCHEMA_VERSION_V2, HierarchicalComparisonResultV2
+from hierarchical_comparison.schemas_v3 import SCHEMA_VERSION_V3, HierarchicalComparisonResultV3
 from comparison_engine.schemas import ComparisonResult as LegacyResult
+from comparison_engine.schemas_v2 import COMPARISON_SCHEMA_VERSION_V2, ComparisonResultV2
 from spatial_engine.schemas import sha256_json
 from inspection_engine.issue_policy import operator_finding
 
@@ -14,7 +16,8 @@ def parse_report(data):
         data = json.loads(data)
     version = data.get("schema_version")
     model = {SCHEMA_VERSION: HierarchicalComparisonResult,
-             SCHEMA_VERSION_V2: HierarchicalComparisonResultV2}.get(version, LegacyResult)
+             SCHEMA_VERSION_V2: HierarchicalComparisonResultV2, SCHEMA_VERSION_V3: HierarchicalComparisonResultV3,
+             COMPARISON_SCHEMA_VERSION_V2: ComparisonResultV2}.get(version, LegacyResult)
     return model.model_validate(data)
 
 
@@ -53,7 +56,7 @@ def report_header(report):
                 "reference_evidence": cols["reference_evidence"], "inspection_evidence": cols["inspection_evidence"],
                 "verified": bool(e.reference_metadata_digest_verified and e.reference_image_sha256 and e.inspection_image_sha256),
                 "defects": sum(f.category == "defect" for f in filter(operator_finding, report.findings)),
-                "reviews": sum(f.category == "review" for f in filter(operator_finding, report.findings))}
+                "incomplete": sum(f.category in ("incomplete", "review") for f in filter(operator_finding, report.findings))}
     return {"comparison_id": report.comparison_id, "inspection_id": report.inspection_id,
             "reference_id": report.golden_reference_id, "project_id": report.project_id,
             "panel_id": report.panel_id, "device_class": report.device_class, "attempt": report.attempt_number,
@@ -67,4 +70,4 @@ def report_header(report):
             "verified": (report.evidence.reference_metadata_digest_verified and report.evidence.reference_image_verified
                          and report.evidence.inspection_image_verified),
             "defects": sum(operator_finding(f) for f in report.defects),
-            "reviews": sum(operator_finding(f) for f in report.review_issues)}
+            "incomplete": sum(operator_finding(f) for f in [*report.review_issues, *getattr(report, "incomplete_issues", [])])}

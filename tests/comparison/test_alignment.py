@@ -66,7 +66,7 @@ def test_63_degenerate_and_implausible_transforms_are_rejected(H, reason):
 def test_64_mirrored_image_is_never_aligned_and_never_passes():
     case = syn.make_case(image_edit=lambda im: np.ascontiguousarray(im[:, ::-1]))
     forced = compare(case, alignment="registration")
-    assert forced.status == ComparisonStatus.REVIEW and "COMPARISON_INCONCLUSIVE" in codes(forced.review_issues)
+    assert forced.status == ComparisonStatus.INCOMPLETE and "COMPARISON_INCONCLUSIVE" in [i.diagnostics.get("diagnostic_code", i.code) for i in forced.incomplete_issues]
     assert forced.alignment.accepted is False
     # mirrored metadata (labels reversed left-to-right) under device-relative alignment must FAIL
     mirrored = syn.make_case(insp_spec=syn.Spec(upper=list(reversed(syn.default_spec().upper)), lower=list(reversed(syn.default_spec().lower))))

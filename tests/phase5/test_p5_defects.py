@@ -7,7 +7,7 @@ import pytest
 from hierarchical_comparison import Verdict
 from hierarchical_comparison.sequence import align
 
-from .helpers import codes, fuses, mcb, row, run, tb, two, v5
+from .helpers import diagnostic_codes as codes, fuses, mcb, row, run, tb, two, v5
 
 
 def test_practical_example_swap_and_suspected_missing():
@@ -16,8 +16,8 @@ def test_practical_example_swap_and_suspected_missing():
             tb(200, 300, "X2", ["-X2-1", "-X2-2"], ["-X2-3", "-X2-4"], skip_up=(1,))]
     r = run(v5(ref, insp, tag="example"))
     assert r.status == Verdict.FAIL
-    assert codes(r, "defect") == ["SWAPPED_FERRULES"] and codes(r, "review") == ["SUSPECTED_MISSING_FERRULE"]
-    assert row(r, "REF-D01", "lower").status == "MATCH" and row(r, "REF-D02", "upper").status == "REVIEW"
+    assert codes(r, "defect") == ["SWAPPED_FERRULES"] and codes(r, "incomplete") == ["SUSPECTED_MISSING_FERRULE"]
+    assert row(r, "REF-D01", "lower").status == "MATCH" and row(r, "REF-D02", "upper").status == "INCOMPLETE"
 
 
 def test_deletion_does_not_shift_identities():
@@ -50,28 +50,28 @@ def test_swap_with_unreliable_position_is_not_confirmed():
     a, b, c, e = moved[1].box
     moved[1] = replace(moved[1], box=(a + 45, b, c + 45, e))       # tol_u = 40 px, midpoint 50 px
     r = run(v5(ref, [replace(insp, upper=tuple(moved))], tag="swapunrel"))
-    assert "SWAPPED_FERRULES" not in codes(r) and r.status == Verdict.REVIEW
+    assert "SWAPPED_FERRULES" not in codes(r) and r.status == Verdict.INCOMPLETE
 
 
-def test_sleeve_displacement_to_empty_neighbour_requires_connection_review():
+def test_sleeve_displacement_to_empty_neighbour_confirms_position_only():
     ref = [tb(100, 400, "X1", ["A", "B", "C", None])]
     insp = [tb(100, 400, "X1", ["A", "B", None, "C"])]
     r = run(v5(ref, insp, tag="reloc"))
-    assert codes(r) == ["COMPARISON_INCONCLUSIVE"] and r.status == Verdict.REVIEW
-    assert "SUSPECTED_FERRULE_DEVIATION" in {d.code for d in r.diagnostics}
-    diagnostic = next(d for d in r.diagnostics if d.code == "SUSPECTED_FERRULE_DEVIATION")
-    assert diagnostic.detail["supporting_evidence"]["position_basis"] == "approved_observed_position"
-    assert diagnostic.detail["supporting_evidence"]["connection_verified"] is False
+    assert codes(r) == ["WRONG_TERMINAL_POSITION"] and r.status == Verdict.FAIL
+    finding = r.findings[0]
+    assert finding.reason_code == "position_beyond_tolerance"
+    assert finding.supporting_evidence["position_basis"] == "approved_observed_position"
+    assert finding.supporting_evidence["connection_verified"] is False
 
 
 def test_ferrule_on_wrong_row_and_wrong_device():
     ref = two()
     wrong_row = [tb(100, 200, "X1", ["-X1-1", None], ["-X1-3", "-X1-4", "-X1-2"][:2] + [] if False else ["-X1-3", "-X1-2"]), two()[1]]
     r = run(v5(ref, wrong_row, tag="wrongrow"))
-    assert "FERRULE_WRONG_ROW" in codes(r, "defect")
+    assert "WRONG_TERMINAL_POSITION" in codes(r, "defect")
     wrong_dev = [tb(100, 200, "X1", ["-X1-1", "-X2-2"], ["-X1-3", "-X1-4"]), tb(200, 300, "X2", ["-X2-1", None], ["-X2-3", "-X2-4"])]
     r2 = run(v5(ref, wrong_dev, tag="wrongdev"))
-    assert "FERRULE_WRONG_DEVICE" in codes(r2, "defect") and "WRONG_FERRULE_ID" not in codes(r2)
+    assert "WRONG_TERMINAL_POSITION" in codes(r2, "defect") and "WRONG_FERRULE_ID" not in codes(r2)
 
 
 def test_extra_ferrule_confirmed_at_unapproved_distinct_position():
@@ -89,16 +89,16 @@ def test_extra_ferrule_in_approved_empty_row():
 def test_wrong_missing_and_swapped_device_labels():
     ref = two()
     r = run(v5(ref, [replace(ref[0], label="X7"), ref[1]], tag="lblwrong"))
-    assert codes(r) == ["WRONG_DEVICE_LABEL"]
+    assert codes(r) == ["WRONG_DEVICE_ID"]
     r = run(v5(ref, [replace(ref[0], label=None, label_state="absent"), ref[1]], tag="lblmiss"))
     assert codes(r) == ["MISSING_DEVICE_LABEL"]
     r = run(v5(ref, [replace(ref[0], label="X2"), replace(ref[1], label="X1")], tag="lblswap"))
-    assert codes(r) == ["SWAPPED_DEVICE_LABELS"]
+    assert codes(r) == ["WRONG_DEVICE_ID"]
 
 
 def test_missing_device_suspected_and_extra_device_confirmed():
     r = run(v5(fuses(texts=("F1", "F2", "F3")), fuses(texts=("F1", "F2")), tag="missdev"))
-    assert codes(r) == ["COMPARISON_INCONCLUSIVE"] and r.status == Verdict.REVIEW
+    assert codes(r) == ["COMPARISON_INCONCLUSIVE"] and r.status == Verdict.INCOMPLETE
     assert r.findings[0].reason_code == "required_device_not_observed"
     r2 = run(v5(fuses(texts=("F1", "F2")), fuses(texts=("F1", "F2", "F3")), tag="extradev"))
     assert codes(r2) == ["EXTRA_DEVICE"] and r2.status == Verdict.FAIL
@@ -106,9 +106,10 @@ def test_missing_device_suspected_and_extra_device_confirmed():
 
 def test_wrong_device_type_and_ambiguous_correspondence():
     r = run(v5([mcb()], [replace(mcb(), device_type="fuse")], tag="type"))
-    assert "WRONG_DEVICE_TYPE" in codes(r, "defect")
+    assert r.status == Verdict.PASS and not codes(r, "defect")
+    assert "AMBIGUOUS_DEVICE_TYPE" in {d.code for d in r.diagnostics}
     r2 = run(v5(fuses(texts=("F1",)), fuses(texts=("F1", "F1")), tag="ambig"))
-    assert r2.status == Verdict.REVIEW and not codes(r2, "defect")
+    assert r2.status == Verdict.INCOMPLETE and not codes(r2, "defect")
 
 
 def test_unreadable_and_occluded_ferrules_are_review():
@@ -117,7 +118,7 @@ def test_unreadable_and_occluded_ferrules_are_review():
     f = bad[0].upper[1]
     bad[0] = replace(bad[0], upper=(bad[0].upper[0], replace(f, text=None, status="unreadable")))
     r = run(v5(ref, bad, tag="unread"))
-    assert r.status == Verdict.REVIEW and codes(r) == ["UNREADABLE_FERRULE_ID"]
+    assert r.status == Verdict.INCOMPLETE and codes(r) == ["UNREADABLE_FERRULE_ID"]
     bad[0] = replace(bad[0], upper=(bad[0].upper[0], replace(f, text=None, status="occluded")))
     r = run(v5(ref, bad, tag="occl"))
     assert codes(r) == ["OCCLUSION"]

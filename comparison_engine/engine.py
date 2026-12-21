@@ -29,12 +29,14 @@ from .corrections import audit
 from .exceptions import EvidenceError
 from .geometry import Frame, box_problem, inside_fraction, iou, clip_box
 from .input_validation import Evidence, canonical_json_sha256, load_evidence, load_metadata, use_registered_device_name
-from .labels import compare_device_names, labels_equal, ocr_confusable
+from .labels import labels_equal, ocr_confusable
 from .localization import build_items
 from .matching import Element, align_row, nearest, row_scale
 from .schemas import (ALGORITHM_VERSION, CATEGORY_OF, COMPARISON_SCHEMA_VERSION, AlignmentInfo, ComparisonResult,
                       ComparisonStatus, Correspondence, EvidenceInfo, FieldComparison, IssueRecord, Metrics,
                       LocalizationItem, ObservedResult, PositionResult, Reliability, RowSummary, compute_summary)
+from .schemas_v2 import ALGORITHM_VERSION_V2, COMPARISON_SCHEMA_VERSION_V2
+from .decision import current_result
 from .uncertainty import INFO_CODES, assess_observation, spatial_flags
 
 ROWS = ("upper", "lower")
@@ -107,6 +109,13 @@ class ComparisonEngine:
                 inspection_image: Any = None, options: ComparisonOptions | None = None, *,
                 reference_metadata_sha256: str | None = None,
                 registered_device_name: str | None = None) -> ComparisonResult:
+        return current_result(self._compare_legacy(golden_reference, inspection, reference_image, inspection_image, options,
+            reference_metadata_sha256=reference_metadata_sha256, registered_device_name=registered_device_name))
+
+    def _compare_legacy(self, golden_reference: Any, inspection: Any, reference_image: Any = None,
+                inspection_image: Any = None, options: ComparisonOptions | None = None, *,
+                reference_metadata_sha256: str | None = None,
+                registered_device_name: str | None = None) -> ComparisonResult:
         """Compare one inspection against its exact Golden Reference. Never raises for bad evidence."""
         options = options or ComparisonOptions()
         t0 = time.perf_counter()
@@ -137,7 +146,7 @@ class ComparisonEngine:
         """Build a deterministic ERROR result for evidence that could not even be loaded (adapter use)."""
         if CATEGORY_OF.get(code) != "error":
             raise ValueError(f"{code} is not a processing error code")
-        return self._error(code, message, golden_reference, inspection, options or ComparisonOptions(), time.perf_counter(), details)
+        return current_result(self._error(code, message, golden_reference, inspection, options or ComparisonOptions(), time.perf_counter(), details))
 
     @staticmethod
     def _label_findings(result, findings):
@@ -219,7 +228,7 @@ def _str(v):
 
 def fingerprint(inspection_id, info: EvidenceInfo, config: ComparisonConfig, options: ComparisonOptions, *, error=None) -> str:
     payload = {
-        "schema": COMPARISON_SCHEMA_VERSION, "algorithm": ALGORITHM_VERSION, "config_digest": config.digest(),
+        "schema": COMPARISON_SCHEMA_VERSION_V2, "algorithm": ALGORITHM_VERSION_V2, "config_digest": config.digest(),
         "options": options.model_dump(mode="json"), "inspection_id": inspection_id,
         "reference_metadata_sha256": info.reference_metadata_sha256, "reference_image_sha256": info.reference_image_sha256,
         "inspection_metadata_sha256": info.inspection_metadata_sha256, "inspection_image_sha256": info.inspection_image_sha256,
@@ -288,14 +297,14 @@ class _Run:
         self.ref_device_ok = bool(dev and box_problem(dev.box_px, self.RW, self.RH) is None and dev.box_valid
                                   and dev.status != "occluded")
         dev_rel = assess_observation(dev, a.obs("DEVICE"), self.RW, self.RH, self.cfg, text_attr="name") if dev else None
-        self.ref_device_name_ok = bool(dev_rel and dev_rel.ocr == "reliable" and _usable_geometry(dev_rel))
+        self.ref_device_name_ok = bool(dev_rel and _usable_geometry(dev_rel))
         if dev is None:
             flag("device", "Golden Reference has no device observation.")
         else:
             if not self.ref_device_ok:
                 flag("device", "Golden Reference device box is missing, invalid or occluded.", "DEVICE")
             if not self.ref_device_name_ok:
-                flag("device", "Golden Reference device type is not resolved.", "DEVICE")
+                flag("device", "Golden Reference device geometry is not resolved.", "DEVICE")
         if p.devices_reported != 1:
             flag("device", "Golden Reference does not identify exactly one target device.")
         did = p.device_id
@@ -308,17 +317,9 @@ class _Run:
             flag("global", "Golden Reference perception contains blocking validation errors.")
         if set(p.response_flags) & COMPLETENESS_FLAGS:
             flag("global", "Golden Reference extraction may be incomplete.")
-        if any(not perception_diagnostic(i) for i in p.model_issues) or any(i.severity == "review" and i.obs_id is None and not perception_diagnostic(i.code)
-                                 for i in p.issues):
-            flag("global", "Golden Reference contains unresolved global perception warnings.")
-        if p.status.value == "NEEDS_REVIEW" and not p.model_issues and not any(i.severity in ("review", "error") for i in p.issues):
-            flag("global", "Golden Reference perception requires review without a documented cause.")
-            self.add("COMPARISON_INCONCLUSIVE", "uncertain", "Golden Reference processing has an unexplained review state.")
         for issue in p.issues:
             if issue.severity == "review" and (code := perception_diagnostic(issue.code)):
                 self.add(code, "uncertain", issue.message, diagnostics={"perception_issue_code": issue.code})
-        if _unrepresented_issues(p):
-            flag("global", "Golden Reference contains unresolved observation warnings.")
         for problem in a.problems:
             flag("global", f"Golden Reference correction audit problem: {problem}.")
         self.ref_rows: dict[str, dict] = {}
@@ -413,8 +414,8 @@ class _Run:
             self.add("COMPARISON_INCONCLUSIVE", "uncertain",
                      "The inspection extraction may omit required devices or ferrules. Reprocess the crop.",
                      diagnostics={"response_flags": list(p.response_flags)})
-        if p.status.value == "NEEDS_REVIEW" and not p.model_issues and not any(i.severity in ("review", "error") for i in p.issues):
-            self.add("PERCEPTION_WARNING", "uncertain", "The perception requires review without a resolved cause.")
+        if any(i.severity == "error" for i in p.issues):
+            self.add("COMPARISON_INCONCLUSIVE", "uncertain", "Inspection perception contains validation errors.")
         seen = set()
         for issue in p.issues:
             if issue.severity == "review" and (code := perception_diagnostic(issue.code)):
@@ -464,15 +465,7 @@ class _Run:
             return self._field("AMBIGUOUS_DEVICE_TYPE", "uncertain", "Device type has unreliable spatial evidence.", "device", fc)
         if rel.unaudited_change:
             return self._field("UNRESOLVED_MANUAL_CORRECTION", "uncertain", "Observed device type was changed without a valid correction audit.", "device", fc)
-        if rel.ocr != "reliable":
-            return self._field("AMBIGUOUS_DEVICE_TYPE", "uncertain", f"Observed device type is not reliable ({rel.ocr_reason}).", "device", fc)
-        outcome, reason, ne, no = compare_device_names(expected, dev.name, self.cfg)
-        fc.update(normalized_expected=ne, normalized_observed=no)
-        if outcome == "match":
-            return FieldComparison(status="MATCH", explanation=reason, **fc)
-        if outcome == "possible_equivalent":
-            return self._field("AMBIGUOUS_DEVICE_TYPE", "suspected", f"Device type equivalence cannot be established: {reason}.", "device", fc)
-        return self._field("WRONG_DEVICE_TYPE", "confirmed", f"Expected device type {expected!r} but observed {dev.name!r}.", "device", fc)
+        return FieldComparison(status="MATCH", explanation="Device region established. The device ID is compared separately.", **fc)
 
     def _device_id(self) -> FieldComparison:
         ref_id, did = self.ref.device_id, self.insp.device_id

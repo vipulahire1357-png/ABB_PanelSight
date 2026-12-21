@@ -23,7 +23,7 @@ from .schemas import ComparisonStatus
 
 DEFECT_KINDS = ("none", "wrong", "missing", "extra", "swap", "device_id", "unreadable", "partial", "misdetected_device")
 EXPECTED_STATUS = {"none": "PASS", "wrong": "FAIL", "missing": "FAIL", "extra": "FAIL", "swap": "FAIL", "device_id": "FAIL",
-                   "unreadable": "REVIEW", "partial": "REVIEW", "misdetected_device": "PASS"}
+                   "unreadable": "INCOMPLETE", "partial": "INCOMPLETE", "misdetected_device": "PASS"}
 
 
 @dataclass
@@ -126,7 +126,7 @@ def outcome_metrics(confusion):
         "defect_recall": round(confusion[("FAIL", "FAIL")] / truth_fail, 4) if truth_fail else None,
         "automatic_coverage": round(automatic / n, 4) if n else None,
         "automatic_accuracy": round(correct_automatic / automatic, 4) if automatic else None,
-        "review_rate": round(sum(v for (t, p), v in confusion.items() if p == "REVIEW") / n, 4) if n else None,
+        "incomplete_rate": round(sum(v for (t, p), v in confusion.items() if p in ("INCOMPLETE", "REVIEW")) / n, 4) if n else None,
         "error_rate": round(sum(v for (t, p), v in confusion.items() if p == "ERROR") / n, 4) if n else None,
         "counts": {"genuinely_defective": truth_fail, "genuinely_correct": truth_pass,
                    "false_pass": false_pass, "false_fail": false_fail, "automatic": automatic},

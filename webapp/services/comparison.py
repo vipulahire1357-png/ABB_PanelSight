@@ -573,6 +573,6 @@ def panel_overview(project: Project, panel_id: str) -> dict:
     states = {d["comparison_status"] for d in devices}
     status = ("NO_REFERENCES" if not states else "FAIL" if "FAIL" in states else
               "INCOMPLETE" if "NOT_INSPECTED" in states else "ERROR" if "ERROR" in states else
-              "REVIEW" if "REVIEW" in states else RECOMPARISON if RECOMPARISON in states else
+              "INCOMPLETE" if states & {"INCOMPLETE", "REVIEW"} else RECOMPARISON if RECOMPARISON in states else
               "PASS" if states == {"PASS"} else "PENDING_COMPARISON")
     return {"project_id": str(project.id), "panel_id": panel_id, "panel_status": status, "devices": devices}

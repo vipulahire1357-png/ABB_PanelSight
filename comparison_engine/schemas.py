@@ -18,6 +18,7 @@ class ComparisonStatus(str, Enum):
     PASS = "PASS"
     FAIL = "FAIL"
     REVIEW = "REVIEW"
+    INCOMPLETE = "INCOMPLETE"
     ERROR = "ERROR"
 
 
@@ -45,6 +46,7 @@ CATEGORY_OF: dict[str, str] = {
     **{c: "defect" for c in DEFECT_CODES},
     **{c: "review" for c in REVIEW_CODES},
     **{c: "error" for c in ERROR_CODES},
+    "INSPECTION_INCOMPLETE": "incomplete",
 }
 
 PositionStatus = Literal[
@@ -84,7 +86,7 @@ class Reliability(_Strict):
 class IssueRecord(_Strict):
     issue_id: str
     code: str
-    category: Literal["defect", "review", "error"]
+    category: Literal["defect", "review", "error", "incomplete"]
     evidence: Literal["confirmed", "suspected", "uncertain", "unavailable", "integrity"]
     message: str
     row: Literal["upper", "lower", "unassigned", "device", "device_id", "global"] = "global"
@@ -294,7 +296,7 @@ class ComparisonResult(_Strict):
             raise ValueError("review_issues may only contain review issues")
         if any(i.category != "error" for i in self.errors):
             raise ValueError("errors may only contain error issues")
-        ids = [i.issue_id for i in [*self.defects, *self.review_issues, *self.errors]]
+        ids = [i.issue_id for i in [*self.defects, *self.review_issues, *self.errors, *getattr(self, "incomplete_issues", [])]]
         if len(ids) != len(set(ids)):
             raise ValueError("issue identifiers must be unique")
         known = set(ids)
@@ -333,6 +335,8 @@ def expected_overall_status(result: "ComparisonResult") -> ComparisonStatus:
         return ComparisonStatus.ERROR
     if result.defects:
         return ComparisonStatus.FAIL
+    if getattr(result, "incomplete_issues", []):
+        return ComparisonStatus.INCOMPLETE
     if result.review_issues:
         return ComparisonStatus.REVIEW
     return ComparisonStatus.PASS
@@ -345,7 +349,13 @@ def compute_summary(result: "ComparisonResult") -> Summary:
     observed_total = sum(1 for p in positions if p.observed_obs_id) + len(observed_rows) + len(result.unassigned)
     review_positions = sum(1 for p in positions if p.status not in POSITION_DEFECT_STATUSES and p.status != "MATCH")
     review_observations = sum(1 for o in [*observed_rows, *result.unassigned] if o.status not in OBSERVED_DEFECT_STATUSES)
-    return Summary(
+    summary_type, extra = Summary, {}
+    if getattr(result, "schema_version", None) == "panelsight.comparison.v2":
+        from .schemas_v2 import SummaryV2
+        summary_type = SummaryV2
+        extra = {"incomplete_positions": review_positions, "incomplete_observations": review_observations,
+                 "incomplete_findings": len(getattr(result, "incomplete_issues", []))}
+    values = dict(**extra,
         expected_ferrules=len(positions),
         observed_ferrules=observed_total,
         matched_ferrules=count(positions, "MATCH"),
@@ -362,3 +372,4 @@ def compute_summary(result: "ComparisonResult") -> Summary:
         review_issues=len(result.review_issues),
         errors=len(result.errors),
     )
+    return summary_type(**{k: v for k, v in values.items() if k in summary_type.model_fields})

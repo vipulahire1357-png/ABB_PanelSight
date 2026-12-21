@@ -46,8 +46,9 @@ class IntegrityAuditTests(TestCase):
         record.refresh_from_db()
         self.assertIsNotNone(load_report(self.inspection, record, verify_file=False)[1])
         _, summary, _ = result_listing(self.project)
-        self.assertEqual(summary["passed"], 0)
-        self.assertEqual(summary["attention"], 1)
+        self.assertEqual(summary["matches"], 0)
+        self.assertEqual(summary["total"], 1)
+        self.assertEqual(summary["defects"], 0)
         from webapp.services.comparison import panel_overview
         self.assertEqual(panel_overview(self.project, self.inspection.panel_id)["panel_status"], "ERROR")
 
@@ -59,20 +60,20 @@ class IntegrityAuditTests(TestCase):
         Inspection.objects.filter(pk=self.inspection.pk).update(current_comparison=second.current_comparison)
         self.assertFalse(audit_evidence()["ok"])
         _, summary, _ = result_listing(self.project, panel=self.inspection.panel_id)
-        self.assertEqual(summary["passed"], 0)
+        self.assertEqual(summary["matches"], 0)
 
     def test_modified_report_with_preserved_timestamp_is_not_cached(self):
         compare_inspection(self.inspection.id)
         self.inspection.refresh_from_db()
         _, summary, _ = result_listing(self.project)
-        self.assertEqual(summary["passed"], 1)
+        self.assertEqual(summary["matches"], 1)
         path = self.folder / self.inspection.current_comparison.result_path
         stat = path.stat()
         raw = path.read_bytes()
         path.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
         os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
         _, summary, _ = result_listing(self.project)
-        self.assertEqual(summary["passed"], 0)
+        self.assertEqual(summary["matches"], 0)
 
 
 def test_backup_restore_isolated_and_detects_tampering(tmp_path):
@@ -127,7 +128,7 @@ def test_outcome_denominators_include_review_and_error():
     assert metrics["false_pass_rate"] == .5
     assert metrics["automatic_coverage"] == .5
     assert metrics["automatic_accuracy"] == .5
-    assert metrics["review_rate"] == .25 and metrics["error_rate"] == .25
+    assert metrics["incomplete_rate"] == .25 and metrics["error_rate"] == .25
 
 
 def test_evidence_publication_never_overwrites_concurrent_writers(tmp_path):

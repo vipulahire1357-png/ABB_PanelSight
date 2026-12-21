@@ -9,14 +9,15 @@ import pytest
 
 from adaptive_verification.absence import AbsenceConfig, build_absence_plan, execute_absence_plan
 from hierarchical_comparison import HierarchicalComparisonResult, Verdict
+from hierarchical_comparison.schemas import Summary
 from hierarchical_comparison.approval import approval_from_payload, wiring_proposal
-from hierarchical_comparison.schemas_v2 import HierarchicalComparisonResultV2
+from hierarchical_comparison.schemas_v2 import HierarchicalComparisonResultV2, WiringSummary
 from hierarchical_comparison.signature import SignatureError, build_wiring_signature
 from hierarchical_comparison.synthetic import approval_for, build_case, with_signature
 from hierarchical_comparison.tolerance import calibrate, group_tolerances
 from hierarchical_comparison.wiring_config import ToleranceConfig
 
-from .helpers import FakeClient, codes, fuses, run, tb, two, v5
+from .helpers import FakeClient, diagnostic_codes as codes, fuses, run, tb, two, v5
 
 ABSENT = {"region_visible": "fully_visible", "occupancy": "empty", "obstruction": False}
 
@@ -59,7 +60,7 @@ def test_failed_or_partial_verification_is_never_absence(answer, raw):
     case = _missing_case("abs2")
     evidence = asyncio.run(execute_absence_plan(_plan(case, run(case)), case.inspection_image, FakeClient(answer, raw)))
     r = run(case, absence_verification=evidence)
-    assert "MISSING_FERRULE" not in codes(r) and r.status == Verdict.REVIEW
+    assert "MISSING_FERRULE" not in codes(r) and r.status == Verdict.INCOMPLETE
 
 
 def test_occupied_answer_and_disabled_config_make_no_absence_claim():
@@ -94,7 +95,7 @@ def test_absence_plan_is_bounded_and_batched():
 def test_attestation_fallback_for_signature_positions():
     case = _missing_case("att")
     first = run(case)
-    f = next(x for x in first.findings if x.code == "SUSPECTED_MISSING_FERRULE")
+    f = next(x for x in first.findings if x.supporting_evidence.get("diagnostic_code") == "SUSPECTED_MISSING_FERRULE")
     att = case.attest("ferrule_slot", f.slot_ids[0], f.projected_expected_box_px)
     r = run(case, absence_attestations=[att])
     assert codes(r) == ["MISSING_FERRULE"] and r.findings[0].reason_code == "absence_attestation"
@@ -140,24 +141,40 @@ def test_historical_reference_without_signature_keeps_phase4_behaviour():
     ref = two()
     case = build_case(ref, ref, admin=True, tag="hist")
     r = run(case)
-    assert isinstance(r, HierarchicalComparisonResult) and not isinstance(r, HierarchicalComparisonResultV2)
-    assert r.schema_version == "panelsight.hierarchical_comparison.v1"
-    assert r.algorithm_version == "panelsight.hierarchical_comparison.algorithm.1.1.0"
+    assert r.schema_version == "panelsight.hierarchical_comparison.v3" and r.signature is None
     assert r.status == Verdict.PASS
+
+
+def _historical_data(report, version):
+    data = report.to_dict()
+    data["schema_version"] = f"panelsight.hierarchical_comparison.v{version}"
+    data["algorithm_version"] = f"panelsight.hierarchical_comparison.algorithm.{version}.1.0"
+    data["summary"] = Summary.model_validate({k: v for k, v in data["summary"].items() if k in Summary.model_fields}).model_dump()
+    if version == 1:
+        for key in ("signature", "wiring_evidence", "wiring", "diagnostics", "wiring_summary"):
+            data.pop(key)
+    else:
+        data["wiring_summary"] = WiringSummary.model_validate(
+            {k: v for k, v in data["wiring_summary"].items() if k in WiringSummary.model_fields}).model_dump()
+    return data
 
 
 def test_v1_record_round_trip_is_unchanged():
     ref = two()
     r = run(build_case(ref, ref, admin=True, tag="rt"))
-    raw = r.to_json()
+    historical = HierarchicalComparisonResult.model_validate(_historical_data(r, 1))
+    raw = historical.to_json()
     assert HierarchicalComparisonResult.model_validate_json(raw).to_json() == raw
+    from webapp.services.reporting import parse_report
+    assert parse_report(raw).to_json() == raw
 
 
 def test_v2_contract_rejects_inconsistent_records():
     ref = two()
     r = run(v5(ref, ref, tag="contract"))
-    data = r.to_dict()
-    assert HierarchicalComparisonResultV2.model_validate(data).to_json() == r.to_json()
+    data = _historical_data(r, 2)
+    historical = HierarchicalComparisonResultV2.model_validate(data)
+    assert HierarchicalComparisonResultV2.model_validate_json(historical.to_json()).to_json() == historical.to_json()
     bad = copy.deepcopy(data)
     bad["wiring"][0]["upper"]["status"] = "REVIEW"
     with pytest.raises(ValueError):

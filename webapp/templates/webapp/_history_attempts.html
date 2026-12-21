@@ -5,7 +5,7 @@
       <small>{{ row.inspection.associate_name }} · {{ row.inspection.submitted_at|date:"Y-m-d H:i T" }}</small>
       <small>Inspection {{ row.inspection.id }}</small>
     </div>
-    <span class="review-badge {% if row.status == 'FAIL' %}tone-defect{% elif row.status == 'PASS' %}tone-pass{% else %}tone-operational{% endif %}">{{ row.status }}</span>
+    <span class="review-badge {% if row.status == 'FAIL' %}tone-defect{% elif row.status == 'PASS' %}tone-pass{% else %}tone-operational{% endif %}">{{ row.status_label }}</span>
     <div class="history-actions"><a href="{{ row.report }}">View Report</a><a href="{{ row.evidence }}">View Evidence</a></div>
   </article>
   {% empty %}<div class="empty-state"><b>No panel inspections</b><span>No physical attempts have been submitted for this device.</span></div>{% endfor %}

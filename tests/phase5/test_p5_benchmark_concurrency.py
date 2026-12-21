@@ -10,16 +10,16 @@ def test_synthetic_suite_regression_gates():
     report = run_synthetic_suite()
     p5 = report["variants"]["phase5_signature"]
     assert p5["false_pass_rate"] == 0.0 and p5["false_fail_rate"] == 0.0 and p5["error_rate"] == 0.0
-    assert p5["unnecessary_review_rate"] <= report["variants"]["phase4_admin_terminals"]["unnecessary_review_rate"]
+    assert p5["unnecessary_incomplete_rate"] <= report["variants"]["phase4_admin_terminals"]["unnecessary_incomplete_rate"]
     assert p5["ai_calls_per_image"] == 1.0
 
 
 def test_evaluate_definitions():
     good = GroundTruth("g", ["mcb"], "PASS")
     bad = GroundTruth("b", ["mcb"], "FAIL", ["WRONG_FERRULE_ID"], category="ferrule")
-    m = evaluate([Outcome(good, "PASS", [], [], 1.0), Outcome(good, "REVIEW", [], ["X"], 2.0),
+    m = evaluate([Outcome(good, "PASS", [], [], 1.0), Outcome(good, "INCOMPLETE", [], ["X"], 2.0),
                   Outcome(bad, "PASS", [], [], 1.0), Outcome(bad, "FAIL", ["WRONG_FERRULE_ID"], [], 1.0)])
-    assert m["false_pass_rate"] == 0.5 and m["unnecessary_review_rate"] == 0.5 and m["false_fail_rate"] == 0.0
+    assert m["false_pass_rate"] == 0.5 and m["unnecessary_incomplete_rate"] == 0.5 and m["false_fail_rate"] == 0.0
     assert m["defects"]["WRONG_FERRULE_ID"]["recall"] == 0.5 and m["defects"]["WRONG_FERRULE_ID"]["precision"] == 1.0
     assert evaluate([])["false_pass_rate"] is None
 

@@ -43,7 +43,7 @@
 
 {% if draft and draft.perception %}
 <section class="panel inspection-output-panel" id="inspection-output">
-  <div class="section-heading"><div class="section-index">03</div><div><h2>Inspection Output</h2><p>Review the visible observations. The selected Golden Reference is retained for the later comparison phase.</p></div><span class="result-badge {% if draft.perception.status == 'COMPLETE' %}complete{% elif draft.perception.status == 'ERROR' %}error{% else %}review{% endif %}">{{ draft.perception.status }}</span></div>
+  <div class="section-heading"><div class="section-index">03</div><div><h2>Inspection Output</h2><p>Review the visible observations. The selected Golden Reference is retained for the later comparison phase.</p></div><span class="result-badge {% if operator_notes.status == 'COMPLETE' %}complete{% elif operator_notes.status == 'ERROR' %}error{% else %}review{% endif %}">{{ operator_notes.status }}</span></div>
   {% if draft.last_error %}<div class="error-banner">{{ draft.last_error }}</div>{% endif %}
   {% if draft.perception.schema_version %}
   <div class="inspect-result-layout">
@@ -74,7 +74,6 @@
       {% if draft.perception.unassigned %}<div class="unassigned-list"><b>Unassigned observations · read-only</b>{% for obs in draft.perception.unassigned %}<div><code>{{ obs.obs_id }}</code><span>{{ obs.text|default:'Unreadable label' }}</span><small>{{ obs.status }} · {{ obs.box_px|default:'No valid coordinates' }}</small></div>{% endfor %}</div>{% endif %}
         {% endif %}
       <div class="inspection-status-notes"><b>Processing status: {{ operator_notes.status }}</b><span>Processing uncertainty is not a manufacturing result. No PASS or FAIL comparison has been performed.</span></div>
-      {% if operator_notes.issues or operator_notes.model_warnings %}<div class="issue-list"><b>Warnings and structural notes</b>{% for issue in operator_notes.issues %}<div class="issue-item {{ issue.severity }}"><code>{{ issue.code }}</code> {{ issue.message }}</div>{% endfor %}{% for issue in operator_notes.model_warnings %}<div class="issue-item review">{{ issue }}</div>{% endfor %}</div>{% endif %}
       <div class="edit-actions"><button id="edit-inspection" class="button secondary" type="button" {% if draft.state != 'ready' %}disabled{% endif %}>Edit</button><button id="save-inspection-edits" class="button primary" type="button" data-url="{% url 'webapp:inspection_correct' draft.id %}" data-revision="{{ draft.revision }}" hidden>Save Changes</button><button id="cancel-inspection-edits" class="button secondary" type="button" hidden>Cancel</button></div>
       {% if draft.state == 'ready' %}<div class="inspection-submit-row"><button id="submit-inspection" class="button primary" type="button" data-url="{% url 'webapp:inspection_submit' draft.id %}" data-revision="{{ draft.revision }}">Submit Inspection</button></div>{% endif %}
     </div>

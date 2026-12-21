@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from .exceptions import ConfigurationError
 
@@ -51,7 +51,12 @@ class CorrespondenceConfig(_Strict):
 
 
 class FerruleConfig(_Strict):
-    provisional_slot_policy: Literal["review", "compare"] = "review"
+    provisional_slot_policy: Literal["compare"] = "compare"
+
+    @field_validator("provisional_slot_policy", mode="before")
+    @classmethod
+    def _legacy_policy(cls, value):
+        return "compare" if value == "review" else value
     v_band_padding: float = Field(0.05, ge=0, le=1, description="Projected ferrule band padding, device heights")
     default_upper_band_v: list[float] = Field(default_factory=lambda: [-0.35, -0.02], min_length=2, max_length=2,
                                               description="Fallback projected ferrule band (v) for upper rows")

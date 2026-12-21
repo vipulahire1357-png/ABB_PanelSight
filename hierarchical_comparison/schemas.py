@@ -20,6 +20,7 @@ class Verdict(str, Enum):
     PASS = "PASS"
     FAIL = "FAIL"
     REVIEW = "REVIEW"
+    INCOMPLETE = "INCOMPLETE"
     ERROR = "ERROR"
 
 
@@ -36,7 +37,7 @@ REVIEW_CODES = (
     "SUSPECTED_EXTRA_FERRULE", "SUSPECTED_EXTRA_DEVICE", "SUSPECTED_FERRULE_DEVIATION",
     "SUSPECTED_LABEL_DEVIATION", "DUPLICATE_DETECTION", "DUPLICATE_DEVICE_LABEL", "DUPLICATE_FERRULE_ID",
     "CONFLICTING_VERIFICATION_EVIDENCE", "INCOMPLETE_INSPECTION_COVERAGE", "UNVERIFIED_SLOT_POSITIONS",
-    "REFERENCE_INCOMPLETE", "IMAGE_QUALITY_WARNING", "EVIDENCE_NOT_VERIFIED", "COMPARISON_INCONCLUSIVE",
+    "REFERENCE_INCOMPLETE", "IMAGE_QUALITY_WARNING", "EVIDENCE_NOT_VERIFIED", "COMPARISON_INCONCLUSIVE", "PERCEPTION_WARNING",
 )
 ERROR_CODES = (
     "INVALID_REFERENCE_METADATA", "INVALID_INSPECTION_METADATA", "REFERENCE_IDENTITY_MISMATCH",
@@ -45,7 +46,8 @@ ERROR_CODES = (
     "CORRECTION_AUDIT_INVALID", "PERCEPTION_ERROR", "INVALID_ATTESTATION", "COMPARISON_INTERNAL_ERROR",
 )
 CATEGORY_OF: dict[str, str] = {**{c: "defect" for c in DEFECT_CODES}, **{c: "review" for c in REVIEW_CODES},
-                               **{c: "error" for c in ERROR_CODES}}
+                               **{c: "error" for c in ERROR_CODES}, "WRONG_DEVICE_ID": "defect",
+                               "INSPECTION_INCOMPLETE": "incomplete"}
 
 SlotStatus = Literal[
     "MATCH", "MATCH_PROVISIONAL", "EMPTY_AS_EXPECTED", "WRONG_FERRULE_ID", "WRONG_TERMINAL_POSITION",
@@ -68,7 +70,7 @@ class _Strict(BaseModel):
 class Finding(_Strict):
     finding_id: str
     code: str
-    category: Literal["defect", "review", "error"]
+    category: Literal["defect", "review", "error", "incomplete"]
     evidence: Literal["confirmed", "suspected", "uncertain", "integrity"]
     reason_code: str
     message: str
@@ -367,8 +369,8 @@ def expected_status(result: HierarchicalComparisonResult) -> Verdict:
         return Verdict.ERROR
     if "defect" in cats or any(d.verdict == Verdict.FAIL for d in result.devices):
         return Verdict.FAIL
-    if "review" in cats or not result.devices or any(d.verdict != Verdict.PASS for d in result.devices):
-        return Verdict.REVIEW
+    if "review" in cats or "incomplete" in cats or not result.devices or any(d.verdict != Verdict.PASS for d in result.devices):
+        return Verdict.INCOMPLETE if result.schema_version == "panelsight.hierarchical_comparison.v3" else Verdict.REVIEW
     return Verdict.PASS
 
 
@@ -376,7 +378,15 @@ def compute_summary(result: HierarchicalComparisonResult) -> Summary:
     slots = [s for d in result.devices for r in (d.upper, d.lower) if r for s in r.slots]
     by = lambda cat: dict(sorted(__import__("collections").Counter(f.code for f in result.findings if f.category == cat).items()))
     cs = [c.status for c in result.correspondences]
-    return Summary(
+    summary_type = Summary
+    extra = {}
+    if getattr(result, "schema_version", None) == "panelsight.hierarchical_comparison.v3":
+        from .schemas_v3 import SummaryV3
+        summary_type = SummaryV3
+        extra = {"devices_incomplete": sum(d.verdict == Verdict.INCOMPLETE for d in result.devices),
+                 "slots_incomplete": sum(s.verdict == Verdict.INCOMPLETE for s in slots),
+                 "incomplete_findings": sum(f.category == "incomplete" for f in result.findings)}
+    values = dict(**extra,
         reference_devices=sum(1 for d in result.devices if d.reference_device_obs_id),
         inspection_devices=sum(1 for d in result.devices if d.inspection_device_obs_id),
         matched_devices=cs.count("matched"), ambiguous_devices=cs.count("ambiguous"),
@@ -393,3 +403,4 @@ def compute_summary(result: HierarchicalComparisonResult) -> Summary:
         review_findings=sum(f.category == "review" for f in result.findings),
         errors=sum(f.category == "error" for f in result.findings),
         defects_by_code=by("defect"), review_by_code=by("review"))
+    return summary_type(**{k: v for k, v in values.items() if k in summary_type.model_fields})

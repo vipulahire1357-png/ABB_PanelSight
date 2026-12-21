@@ -106,7 +106,7 @@ def _reconcile_task(task, t, f, box, obs, associations, frames):
             return _task(task, "unresolved", "structure_evidence_incomplete")
         if f.device_visibility != "visible" or f.boundary != "clear":
             return _task(task, "unresolved", "device_structure_remains_uncertain", box)
-        return _task(task, "resolved", "visual_structure_supported", box, review=True)
+        return _task(task, "resolved", "visual_structure_supported", box)
     if task == "device_label":
         if f.visibility == "empty" and f.expected_area == "visible" and f.absence_evidence and not f.text and not f.box:
             parent = (o.parent_device_id or o.candidate_parent_device_id) if o else None
@@ -130,7 +130,7 @@ def _reconcile_task(task, t, f, box, obs, associations, frames):
             return _task(task, "unresolved", "localization_not_supported")
         if "DUPLICATE_DETECTION" in t.reasons:
             if f.duplicate_status == "distinct" and t.related_observations == (f.duplicate_of,):
-                return _task(task, "confirmed", "distinct_localization_requires_review", box, review=True)
+                return _task(task, "confirmed", "distinct_localization_supported", box)
             return _task(task, "unresolved", "duplicate_localization_requires_review", box)
         if "reference_slot_uncertain" in t.reasons:
             return _task(task, "unresolved", "duplicate_or_slot_requires_review", box)
@@ -139,7 +139,7 @@ def _reconcile_task(task, t, f, box, obs, associations, frames):
         if not aligned or f.duplicate_of not in t.related_observations or f.duplicate_status not in ("same", "distinct"):
             return _task(task, "unresolved", "duplicate_relationship_uncertain")
         return _task(task, "confirmed" if f.duplicate_status == "same" else "resolved",
-                     "visual_duplicate_relationship_requires_review", box, review=True)
+                     "visual_duplicate_relationship_supported", box)
     elif task == "association":
         a = associations.get(t.obs_id)
         if not a or not f.connection_visible or not f.parent_device_obs_id or not f.row:
@@ -154,12 +154,12 @@ def _reconcile_task(task, t, f, box, obs, associations, frames):
                 a.provider_parent_device_id and a.provider_parent_device_id != parent):
             return _task(task, "conflict", "visual_and_primary_association_disagree")
         return _task(task, "confirmed" if a.status in ACCEPTED_STATUSES else "resolved",
-                     "visual_connection_and_geometry_support_candidate", review=True)
+                     "visual_connection_and_geometry_support_candidate")
     if o and o.text and o.status == "ok" and _text(o.text) != _text(f.text):
         return _task(task, "conflict", "visual_text_disagrees_with_primary", box)
     if o and o.candidates and _text(f.text) not in {_text(v) for v in o.candidates}:
         return _task(task, "conflict", "visual_text_outside_primary_candidates", box)
     same = o and o.status == "ok" and _text(o.text) == _text(f.text)
     if task == "device_label" and "DUPLICATE_DEVICE_ID" in t.reasons:
-        return _task(task, "confirmed" if same else "resolved", "duplicate_identity_requires_review", box, review=True)
+        return _task(task, "confirmed" if same else "resolved", "duplicate_identity_supported", box)
     return _task(task, "confirmed" if same else "resolved", "visual_text_agrees" if same else "visual_text_read", box)

@@ -120,7 +120,7 @@ class WiringComparator(Comparator):
             if self.comparable(p):
                 self._label(p)
             elif p.ref and p.insp:
-                self.label_results[self._dev_key(p)] = LabelComparison(status="NOT_COMPARED", verdict=Verdict.REVIEW)
+                self.label_results[self._dev_key(p)] = LabelComparison(status="NOT_COMPARED", verdict=Verdict.INCOMPLETE)
         self._label_cross_device()
         wired = [p for p in self.pairings if self.comparable(p) and p.ref.obs_id in self.sig_by_obs]
         for p in wired:
@@ -285,7 +285,7 @@ class WiringComparator(Comparator):
             required = self._inconclusive("required_label_unresolved", "The required reference device label is unresolved.",
                                           row="label", **self._ids(p), expected_obs_ids=[sd.label.obs_id])
             self.label_results[self._dev_key(p)] = LabelComparison(
-                status="REFERENCE_UNRELIABLE", verdict=Verdict.REVIEW, expected_obs_id=sd.label.obs_id, finding_ids=[fid, required])
+                status="REFERENCE_UNRELIABLE", verdict=Verdict.INCOMPLETE, expected_obs_id=sd.label.obs_id, finding_ids=[fid, required])
             return
         super()._label(p)
 
@@ -716,10 +716,13 @@ class WiringComparator(Comparator):
                     self._missing(rw, e, ids)
                 elif e.state == "matched" and not e.within and self._displaced(rw, e):
                     pitch = self._pitch(rw, e.pos)
-                    fid = self.f.add("SUSPECTED_FERRULE_DEVIATION", "sleeve_displacement_connection_unverified",
+                    reliable = self.images_verified and sum(normalize(x.ferrule.text) == normalize(e.ferrule.text)
+                                                             for x in rw.exp) == 1
+                    fid = self.f.add("WRONG_TERMINAL_POSITION" if reliable else "SUSPECTED_FERRULE_DEVIATION",
+                                     "position_beyond_tolerance",
                                      f"Ferrule {e.ferrule.text!r} appears away from its approved position. "
-                                     "Check the physical connection.",
-                                     evidence="uncertain", row=rw.row, **ids, slot_ids=[e.pos.position_id], expected_value=e.ferrule.text,
+                                     "The physical connection is not inferred.",
+                                     evidence=None if reliable else "uncertain", row=rw.row, **ids, slot_ids=[e.pos.position_id], expected_value=e.ferrule.text,
                                      observed_value=e.member.obs.text, expected_obs_ids=[e.ferrule.obs_id],
                                      observed_obs_ids=[e.member.obs_id], observed_box_px=e.member.obs.box,
                                      projected_expected_box_px=self._projection(rw, e.pos),
@@ -728,19 +731,24 @@ class WiringComparator(Comparator):
                                                           "relocation_fraction": self.tol.relocation_fraction,
                                                           "position_basis": e.pos.verified_terminal.basis if e.pos.verified_terminal
                                                           else "approved_observed_position"})
-                    e.status = "POSITION_DEVIATION"
+                    e.status = "WRONG_TERMINAL_POSITION" if reliable else "POSITION_DEVIATION"
                     e.finding_ids.append(fid)
                     rw.finding_ids.append(fid)
                 elif e.state == "matched" and not e.within:
-                    fid = self.f.add("SUSPECTED_FERRULE_DEVIATION", "position_beyond_tolerance",
+                    reliable = (self.images_verified and self._positive_coverage(rw) and rw.oriented
+                                and e.member.obs.reliable and not e.member.duplicate and not rw.blockers
+                                and e.member.basis in ("phase2_accepted", "signature_constrained", "geometry_constrained")
+                                and sum(normalize(x.ferrule.text) == normalize(e.ferrule.text) for x in rw.exp) == 1
+                                and sum(normalize(x.obs.text) == normalize(e.ferrule.text) for x in rw.members) == 1)
+                    fid = self.f.add("WRONG_TERMINAL_POSITION" if reliable else "SUSPECTED_FERRULE_DEVIATION", "position_beyond_tolerance",
                                      f"Ferrule {e.ferrule.text!r} is outside its validated position tolerance.",
-                                     evidence="uncertain", row=rw.row, **ids, slot_ids=[e.pos.position_id],
+                                     evidence=None if reliable else "uncertain", row=rw.row, **ids, slot_ids=[e.pos.position_id],
                                      expected_value=e.ferrule.text, observed_value=e.member.obs.text,
                                      observed_obs_ids=[e.member.obs_id], observed_box_px=e.member.obs.box,
                                      projected_expected_box_px=self._projection(rw, e.pos),
                                      supporting_evidence={"du": e.du, "dv": e.dv, "tol_u": e.pos.tol_u, "tol_v": e.pos.tol_v,
                                                           "orientation_consistent": rw.oriented})
-                    e.status = "POSITION_DEVIATION"
+                    e.status = "WRONG_TERMINAL_POSITION" if reliable else "POSITION_DEVIATION"
                     e.finding_ids.append(fid)
                     rw.finding_ids.append(fid)
                 elif e.state == "matched" and e.member.duplicate:
@@ -896,12 +904,12 @@ class WiringComparator(Comparator):
         if rw is None:
             ferrules = [FerruleWiring(position_id=pos.position_id, expected_obs_id=f.obs_id, expected_text=f.text,
                                       expected_u=f.u, expected_v=f.v, tol_u=pos.tol_u, tol_v=pos.tol_v,
-                                      status="NOT_COMPARED", verdict=Verdict.REVIEW)
+                                      status="NOT_COMPARED", verdict=Verdict.INCOMPLETE)
                         for pos in srow.positions for f in pos.ferrules]
             return RowWiring(row=srow.row, completeness_expected=srow.completeness, row_visibility_inspection=inspection_state,
                              expected_count=srow.expected_count, observed_count=0, expected_sequence=srow.sequence(),
                              observed_sequence=[], path="not_compared", terminal_basis=srow.terminal_basis,
-                             status="NOT_COMPARED", verdict=Verdict.REVIEW, ferrules=ferrules)
+                             status="NOT_COMPARED", verdict=Verdict.INCOMPLETE, ferrules=ferrules)
         ferrules = []
         for e in rw.exp:
             m = e.member
@@ -948,20 +956,20 @@ class WiringComparator(Comparator):
                 fid = self.f.add("INCOMPLETE_INSPECTION_COVERAGE", "empty_row_not_confirmed_visible",
                                  f"The approved empty {rw.row} row of {rw.sig_dev.device_key} is not confirmed visible and empty.",
                                  evidence="uncertain", row=rw.row, **self._ids(rw.p), projected_expected_box_px=rw.region)
-                fids = [fid]; cats = {"review"}
+                fids = [fid]; cats = {"incomplete"}
         if "defect" in cats:
             status = "MISMATCH"
-        elif cats & {"review", "error"} or not all_match or not self._positive_coverage(rw) or not rw.oriented:
-            status = "REVIEW"
+        elif cats & {"incomplete", "error"} or not all_match or not self._positive_coverage(rw) or not rw.oriented:
+            status = "INCOMPLETE"
         else:
             status = "MATCH"
-        if status == "REVIEW" and not cats & {"review", "error"}:
+        if status == "INCOMPLETE" and not cats & {"incomplete", "error"}:
             fid = self._inconclusive("row_not_fully_matched",
                                      f"The {rw.row} row of {rw.sig_dev.device_key} could not be reliably matched. "
-                                     "Review the required positions and visibility.",
+                                     "Recapture or reprocess the affected crop.",
                                      row=rw.row, **self._ids(rw.p), projected_expected_box_px=rw.region)
             fids = sorted({*fids, fid})
-        verdict = {"MATCH": Verdict.PASS, "MISMATCH": Verdict.FAIL}.get(status, Verdict.REVIEW)
+        verdict = {"MATCH": Verdict.PASS, "MISMATCH": Verdict.FAIL}.get(status, Verdict.INCOMPLETE)
         public_ids = {f.observed_obs_id for f in ferrules if f.observed_obs_id}
         public_members = [m for m in rw.members if m.obs_id in public_ids]
         observed_seq = [m.obs.text if m.obs.reliable else None for m in sorted(public_members, key=lambda m: (m.u, m.obs_id))]
@@ -984,7 +992,7 @@ class WiringComparator(Comparator):
                     message="An unpaired inspection detection has no confirmed surplus evidence.",
                     detail={"obs_id": p.insp.obs_id, "reasons": p.reasons}))
                 continue
-            label = self.label_results.get(key) or LabelComparison(status="NOT_COMPARED", verdict=Verdict.REVIEW)
+            label = self.label_results.get(key) or LabelComparison(status="NOT_COMPARED", verdict=Verdict.INCOMPLETE)
             rows = []
             if sd is not None:
                 state = self.insp_devices[p.insp.obs_id].rows if p.insp else None

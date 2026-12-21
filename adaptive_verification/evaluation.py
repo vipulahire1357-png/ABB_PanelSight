@@ -35,8 +35,10 @@ def diagnostics(evidence: VerificationEvidence) -> dict:
         "call_outcomes": dict(sorted(Counter(c.outcome for c in evidence.calls).items())),
         "task_outcomes": dict(sorted(Counter(f"{t.task}:{t.outcome}" for d in evidence.decisions
                                             for t in d.tasks).items())),
-        "token_usage": usage, "source_review_reasons": list(evidence.source_review_reasons),
-        "stage_seconds": evidence.metrics.model_dump(mode="json"), "needs_review": evidence.needs_review,
+        "token_usage": usage, "source_diagnostics": list(evidence.source_review_reasons),
+        "stage_seconds": evidence.metrics.model_dump(mode="json"),
+        "incomplete_evidence": any(d.outcome in ("conflict", "unresolved", "failed", "skipped")
+                                   for d in evidence.decisions),
     }
 
 

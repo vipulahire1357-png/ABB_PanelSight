@@ -14,8 +14,10 @@ from django.db.models.functions import Cast
 from pydantic import ValidationError
 
 from comparison_engine.schemas import COMPARISON_SCHEMA_VERSION, ComparisonResult as Report
+from comparison_engine.schemas_v2 import COMPARISON_SCHEMA_VERSION_V2
 from hierarchical_comparison import SCHEMA_VERSION as HIERARCHICAL_SCHEMA_VERSION
 from hierarchical_comparison.schemas_v2 import SCHEMA_VERSION_V2
+from hierarchical_comparison.schemas_v3 import SCHEMA_VERSION_V3
 from .comparison_policy import RECOMPARISON, current_policy
 from .reporting import parse_report, report_header
 from comparison_engine.exceptions import EvidenceError
@@ -27,8 +29,7 @@ from ..models import GoldenReference, Inspection
 from ..observability import measured
 
 PENDING = Inspection.ComparisonStatus.PENDING
-STATUSES = ("FAIL", "REVIEW", "ERROR", PENDING, RECOMPARISON, "PASS")
-ATTENTION = ("REVIEW", "ERROR", PENDING)
+STATUSES = ("FAIL", "INCOMPLETE", "ERROR", PENDING, RECOMPARISON, "PASS")
 _headers = OrderedDict()
 _headers_lock = Lock()
 
@@ -37,7 +38,7 @@ class ReviewFilters(forms.Form):
     project = forms.ModelChoiceField(queryset=active_projects().none(), required=False, empty_label="Select project")
     reference = forms.ModelChoiceField(queryset=GoldenReference.objects.none(), required=False, empty_label="All device names")
     panel = forms.CharField(required=False, max_length=120, strip=False)
-    status = forms.ChoiceField(required=False, choices=[("", "All statuses"), *((s, s.replace("_", " ").title()) for s in STATUSES)])
+    status = forms.ChoiceField(required=False, choices=[("", "All statuses"), *((s, {"PASS": "MATCH", "FAIL": "DEFECT"}.get(s, s.replace("_", " ").title())) for s in STATUSES)])
     attempts = forms.ChoiceField(required=False, choices=[("latest", "Latest attempts"), ("all", "All attempts")])
 
     def __init__(self, data=None, *, project=None, projects=None):
@@ -144,7 +145,7 @@ def _matches(header, *, inspection_id, reference_id, project_id, panel_id, devic
                 header["project_id"] == str(project_id) and header["panel_id"] == panel_id and
                 header["device_class"] == device_class and header["attempt"] == attempt and
                 header["status"] == status and header["schema"] == schema and
-                schema in (COMPARISON_SCHEMA_VERSION, HIERARCHICAL_SCHEMA_VERSION, SCHEMA_VERSION_V2) and
+                schema in (COMPARISON_SCHEMA_VERSION, COMPARISON_SCHEMA_VERSION_V2, HIERARCHICAL_SCHEMA_VERSION, SCHEMA_VERSION_V2, SCHEMA_VERSION_V3) and
                 header["fingerprint"] == fingerprint and header["revision"] == revision and
                 header["algorithm"] == algorithm and header["config"] == config and
                 header["config_version"] == config_version and
@@ -215,7 +216,7 @@ def inspection_scope(project, owner=None):
 def result_listing(project, reference=None, panel="", status="", attempts="latest", *, panel_owner=None, exact_panel=False):
     query = inspection_scope(project, panel_owner)
     if not project:
-        return query, {"total": 0, "failed": 0, "attention": 0, "passed": 0}, {}
+        return query, {"total": 0, "defects": 0, "incomplete": 0, "matches": 0}, {}
     if reference:
         query = query.filter(golden_reference=reference)
     if panel:
@@ -238,9 +239,9 @@ def result_listing(project, reference=None, panel="", status="", attempts="lates
         query = query.filter(effective_status=status)
     counts = {row["effective_status"]: row["count"] for row in
               query.order_by().values("effective_status").annotate(count=Count("id"))}
-    summary = {"total": sum(counts.values()), "failed": counts.get("FAIL", 0),
-               "attention": sum(counts.get(s, 0) for s in ATTENTION), "passed": counts.get("PASS", 0)}
-    priority = Case(When(effective_status="FAIL", then=Value(0)), When(effective_status="REVIEW", then=Value(1)),
+    summary = {"total": sum(counts.values()), "defects": counts.get("FAIL", 0),
+               "incomplete": counts.get("INCOMPLETE", 0), "matches": counts.get("PASS", 0)}
+    priority = Case(When(effective_status="FAIL", then=Value(0)), When(effective_status="INCOMPLETE", then=Value(1)),
                     When(effective_status__in=("ERROR", PENDING), then=Value(2)), default=Value(3),
                     output_field=IntegerField())
     query = query.annotate(priority=priority).select_related("golden_reference__project", "panel_batch").defer(

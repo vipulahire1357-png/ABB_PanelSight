@@ -15,6 +15,7 @@ from .services.history import (FOLDERS, IMAGE_ROLES, PREVIEW_LIMIT, HistoryError
                                file_spec, open_verified, registered_path, _strict_json)
 from .services.review import load_report, _current_headers
 from .services.comparison_policy import RECOMPARISON, current_policy
+from .services.review_presentation import readable
 
 PAGE_SIZE = 25
 ROLE_LABELS = {"source": "Original source", "canonical": "Canonical crop", "annotated": "Annotated image",
@@ -166,6 +167,8 @@ def _device_attempts(ref, request):
              if r.id in headers and not current_policy(headers[r.id]) else r.comparison_status),
              "report": reverse("webapp:inspection_review", args=[r.id]) + "?history=1&device_history=1",
              "evidence": reverse("webapp:history_attempt", args=[ref.project_id, ref.id, r.id])} for r in records]
+    for row in rows:
+        row["status_label"] = readable(row["status"])
     def page_url(n):
         return base + "?" + urlencode({"attempt_page": n})
     return {"attempt_rows": rows, "attempt_page": page, "reference": ref,
@@ -187,7 +190,7 @@ def history_attempt(request, project_id, reference_id, inspection_id):
     for record in revisions:
         url = _file_url(ref, "comparison", record.id, "json", "view")
         present = availability(file_spec(ref, record, "comparison", "json")) == "Present · unchecked"
-        revision_rows.append({"record": record,
+        revision_rows.append({"record": record, "status_label": readable(record.status),
             "report": reverse("webapp:inspection_review", args=[inspection.id]) +
                       "?" + urlencode({"history": "1", "device_history": "1", "revision": str(record.id)}),
             "json": url if present else "", "database_json": url + "?database=1",
@@ -231,7 +234,7 @@ def history_folder(request, project_id, reference_id, folder):
             inspection = record.inspection
             json_url = _file_url(ref, "comparison", record.id, "json", "view", params)
             entries.append({"panel": inspection.panel_id, "attempt": inspection.attempt_number, "inspection_id": inspection.id,
-                            "revision": record.revision, "status": record.status, "algorithm": record.algorithm_version,
+                            "revision": record.revision, "status": record.status, "status_label": readable(record.status), "algorithm": record.algorithm_version,
                             "associate": inspection.associate_name, "submitted": inspection.submitted_at,
                             "config": record.config_version, "date": record.created_at, "state": state,
                             "fingerprint": record.fingerprint, "sha256": record.result_sha256,

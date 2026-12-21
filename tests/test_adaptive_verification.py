@@ -353,7 +353,7 @@ def test_association_uses_context_and_never_text_prefix():
     assert reconcile(plan, p, s, {t.obs_id: f})[0].outcome == "unresolved"
     f = f.model_copy(update={"connection_visible": True})
     decision = reconcile(plan, p, s, {t.obs_id: f})[0]
-    assert decision.outcome == "resolved" and decision.review_required
+    assert decision.outcome == "resolved" and not decision.review_required
     f = f.model_copy(update={"parent_device_obs_id": "D02"})
     assert reconcile(plan, p, s, {t.obs_id: f})[0].outcome == "conflict"
     f = f.model_copy(update={"parent_device_obs_id": "D99"})
@@ -374,7 +374,7 @@ def test_duplicate_checks_keep_both_original_observations():
     f = finding_for(plan, t, duplicate_status="distinct", duplicate_of=t.related_observations[0])
     decision = next(d for d in reconcile(plan, p, s, {t.obs_id: f}) if d.obs_id == t.obs_id)
     duplicate = next(task for task in decision.tasks if task.task == "duplicate_check")
-    assert duplicate.outcome == "resolved" and duplicate.review_required
+    assert duplicate.outcome == "resolved" and not duplicate.review_required
     assert len(p.devices[0].upper) == 2
 
 
@@ -397,7 +397,7 @@ def test_structure_and_missing_label_use_device_context(scene):
     assert structure.tasks == ("device_structure",)
     f = finding_for(plan, structure, device_visibility="visible", boundary="clear")
     decision = next(d for d in reconcile(plan, p, s, {structure.obs_id: f}) if d.obs_id == structure.obs_id)
-    assert decision.outcome == "resolved" and decision.review_required
+    assert decision.outcome == "resolved" and not decision.review_required
 
 
 def test_slot_reference_must_be_valid_and_mapped(scene):

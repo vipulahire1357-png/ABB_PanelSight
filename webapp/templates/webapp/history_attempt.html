@@ -16,7 +16,7 @@
 </section>
 <section class="panel"><div class="section-heading"><div class="section-index">02</div><div><h2>Comparison revisions</h2>
   <p>Each revision belongs to this inspection attempt.</p></div></div>
-  {% for item in revisions %}<article class="history-revision"><div><strong>Revision {{ item.record.revision }} · {{ item.record.status }}</strong>
+  {% for item in revisions %}<article class="history-revision"><div><strong>Revision {{ item.record.revision }} · {{ item.status_label }}</strong>
     <small>{{ item.record.created_at|date:"Y-m-d H:i T" }}</small></div>
     <div class="history-actions"><a href="{{ item.report }}">View Report</a>
       {% if item.json %}<a href="{{ item.json }}">View JSON</a>{% endif %}

@@ -1,11 +1,11 @@
 {% extends "webapp/base.html" %}
 {% load static %}
-{% block title %}Inspection Result and Review | ABB PanelSight{% endblock %}
+{% block title %}Inspection Results | ABB PanelSight{% endblock %}
 {% block body_class %}phase5-review{% endblock %}
 {% block content %}
 <section class="page-heading">
-  <div><div class="eyebrow red">QUALITY REVIEW</div><h1>Inspection Result and Review</h1>
-    <p>Review device inspections in priority order and open the supporting evidence.</p></div>
+  <div><div class="eyebrow red">QUALITY RESULTS</div><h1>Inspection Results</h1>
+    <p>View inspection classifications and supporting evidence.</p></div>
 </section>
 <section class="panel review-filters">
   <div class="section-heading"><div class="section-index">01</div><div><h2>Filter inspections</h2>
@@ -24,22 +24,21 @@
 {% if page %}
 <section class="panel review-results">
   <div class="section-heading"><div class="section-index">02</div><div><h2>Inspection results</h2>
-    <p>Failures first, followed by attention and passed inspections.</p></div></div>
+    <p>Defects appear first, followed by incomplete and matching inspections.</p></div></div>
   {% if rows %}
   <div class="review-table-scroll">
     <table class="review-table">
-      <thead><tr><th>Panel inspection</th><th>Device name</th><th>Device ID</th><th>Inspector</th><th>Attempt</th><th>Inspected</th><th>Defects</th><th>Attention</th><th>Status</th><th>Action</th></tr></thead>
+      <thead><tr><th>Panel inspection</th><th>Device name</th><th>Device ID</th><th>Inspector</th><th>Attempt</th><th>Inspected</th><th>Defects</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>{% for row in rows %}
         <tr class="result-row-{{ row.tone }}">
           <td><strong>{{ row.inspection.panel_id }}</strong><small class="status-note" title="{{ row.inspection.panel_batch_id|default:row.inspection.id }}">{% if row.inspection.panel_batch_id %}Batch{% else %}Legacy{% endif %} {{ row.batch_label }}</small></td><td>{{ row.inspection.golden_reference.registered_name }}</td>
           <td>{{ row.inspection.device_id|default:"Unavailable" }}</td><td>{{ row.inspection.associate_name }}</td>
           <td>{{ row.inspection.attempt_number }}</td><td>{{ row.inspection.submitted_at|date:"Y-m-d H:i" }}</td>
           <td>{% if row.header %}{{ row.header.defects }}{% else %}—{% endif %}</td>
-          <td>{% if row.header %}{{ row.header.reviews }}{% else %}—{% endif %}</td>
           <td><span class="review-badge tone-{{ row.tone }}">{{ row.label }}</span>
             {% if row.invalid %}<small class="status-note">Report unavailable</small>{% endif %}
             {% if row.claim %}<small class="status-note">Comparison running</small>{% endif %}</td>
-          <td><a class="button secondary small" href="{{ row.url }}" aria-label="Review {{ row.inspection.panel_id }}, {{ row.inspection.golden_reference.registered_name }}, attempt {{ row.inspection.attempt_number }}">Review</a></td>
+          <td><a class="button secondary small" href="{{ row.url }}" aria-label="View {{ row.inspection.panel_id }}, {{ row.inspection.golden_reference.registered_name }}, attempt {{ row.inspection.attempt_number }}">View</a></td>
         </tr>
       {% endfor %}</tbody>
     </table>

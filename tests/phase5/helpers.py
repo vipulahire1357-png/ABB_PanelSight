@@ -21,6 +21,12 @@ def codes(result, category=None):
     return sorted(f.code for f in result.findings if category is None or f.category == category)
 
 
+def diagnostic_codes(result, category=None):
+    """Read the original reason for incomplete evidence and public defect codes."""
+    return sorted(f.supporting_evidence.get("diagnostic_code", f.code)
+                  for f in result.findings if category is None or f.category == category)
+
+
 def row(result, key, name):
     w = next(d for d in result.wiring if d.reference_device_key == key)
     return getattr(w, name)

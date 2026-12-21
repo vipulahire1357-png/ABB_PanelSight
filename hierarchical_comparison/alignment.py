@@ -1,7 +1,7 @@
 """Module D (global part) - reference-to-inspection similarity from device geometry.
 
 A similarity transform x' = s R(theta) x + t is estimated from device box centres and
-sizes. Hypotheses come from same-type device pairs; each is refined by a least-squares
+sizes. Hypotheses come from geometrically compatible device pairs and are refined by a least-squares
 (Umeyama) fit on its inliers. OCR is not used, except to break an exact geometric tie
 between periodic arrangements when label agreement is decisive. Perspective is not
 modelled globally; moderate local perspective is absorbed by device-relative frames.
@@ -86,17 +86,11 @@ def size_log_ratio(r: DeviceGeom, i: DeviceGeom, scale: float) -> float:
     return max(abs(math.log(i.w / (scale * r.w))), abs(math.log(i.h / (scale * r.h))))
 
 
-def _compatible(r: DeviceGeom, i: DeviceGeom, any_type: bool) -> bool:
-    return any_type or r.device_type == i.device_type
-
-
-def _inliers(sim: Similarity, ref, insp, cfg, any_type) -> list[tuple[int, int, float]]:
+def _inliers(sim: Similarity, ref, insp, cfg) -> list[tuple[int, int, float]]:
     cands = []
     for a, r in enumerate(ref):
         px, py = sim.point(r.cx, r.cy)
         for b, i in enumerate(insp):
-            if not _compatible(r, i, any_type):
-                continue
             res = math.hypot(px - i.cx, py - i.cy) / (sim.scale * r.w)
             if res <= cfg.inlier_tolerance and size_log_ratio(r, i, sim.scale) <= cfg.max_size_log_ratio:
                 cands.append((res, a, b))
@@ -125,7 +119,7 @@ def umeyama(src: np.ndarray, dst: np.ndarray) -> Similarity:
     return Similarity(scale, math.atan2(rot[1, 0], rot[0, 0]), float(t[0]), float(t[1]))
 
 
-def _refine(h: _Hypothesis, ref, insp, cfg, any_type) -> _Hypothesis:
+def _refine(h: _Hypothesis, ref, insp, cfg) -> _Hypothesis:
     for _ in range(3):
         if h.inliers < 2:
             return h
@@ -134,7 +128,7 @@ def _refine(h: _Hypothesis, ref, insp, cfg, any_type) -> _Hypothesis:
         sim = umeyama(src, dst)
         if not math.isfinite(sim.scale) or not cfg.min_scale <= sim.scale <= cfg.max_scale:
             return h
-        new = _Hypothesis(sim, _inliers(sim, ref, insp, cfg, any_type))
+        new = _Hypothesis(sim, _inliers(sim, ref, insp, cfg))
         if new.inliers > h.inliers or (new.inliers == h.inliers and new.rms < h.rms - 1e-12):
             h = new
         else:
@@ -151,19 +145,17 @@ def estimate_alignment(ref: list[DeviceGeom], insp: list[DeviceGeom], cfg) -> tu
     base = dict(reference_devices=len(ref), inspection_devices=len(insp))
     if not ref or not insp:
         return None, AlignmentResult(method="none", reliable=False, reasons=["no_devices_to_align"], **base)
-    any_type = len(ref) == 1 and len(insp) == 1
+    single_device = len(ref) == 1 and len(insp) == 1
     hyps: dict[tuple, _Hypothesis] = {}
     evaluated = 0
     for a, r in enumerate(ref):
         for b, i in enumerate(insp):
-            if not _compatible(r, i, any_type):
-                continue
             scale = math.sqrt((i.w * i.h) / (r.w * r.h))
             if not cfg.min_scale <= scale <= cfg.max_scale or size_log_ratio(r, i, scale) > cfg.max_size_log_ratio:
                 continue
             evaluated += 1
             sim = Similarity(scale, 0.0, i.cx - scale * r.cx, i.cy - scale * r.cy)
-            h = _refine(_Hypothesis(sim, _inliers(sim, ref, insp, cfg, any_type)), ref, insp, cfg, any_type)
+            h = _refine(_Hypothesis(sim, _inliers(sim, ref, insp, cfg)), ref, insp, cfg)
             if h.inliers:
                 sig = h.signature()
                 if sig not in hyps or h.rms < hyps[sig].rms:
@@ -175,7 +167,7 @@ def estimate_alignment(ref: list[DeviceGeom], insp: list[DeviceGeom], cfg) -> tu
     best = ranked[0]
     ties = [h for h in ranked[1:] if h.inliers == best.inliers and h.rms <= best.rms + cfg.tie_residual_margin]
     reasons: list[str] = []
-    method = "single_device" if any_type else "similarity_from_devices"
+    method = "single_device" if single_device else "similarity_from_devices"
     if ties:
         group = [best, *ties]
         votes = sorted(((label_votes(h, ref, insp), idx) for idx, h in enumerate(group)), key=lambda t: (-t[0], t[1]))

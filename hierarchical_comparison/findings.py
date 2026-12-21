@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from inspection_engine.issue_policy import operator_category, operator_finding
 
 from .schemas import CATEGORY_OF, Finding
+from .schemas_v3 import ESSENTIAL_DEFECTS
 
 _ORDER = {"error": 0, "defect": 1, "review": 2}
 
@@ -42,13 +43,14 @@ class FindingRegistry:
 
     def category(self, fid: str) -> str:
         f = self._items[fid]
-        return operator_category(f.code, f.category)
+        category = operator_category(f.code, f.category)
+        return "incomplete" if category == "review" or f.code == "WRONG_DEVICE_TYPE" else category
 
     def operator_ids(self, ids):
         return [i for i in ids if i in self._items and self.category(i) != "diagnostic"]
 
     def diagnostics(self):
-        return [f for f in self._items.values() if not operator_finding(f)]
+        return [f for f in self._items.values() if not operator_finding(f) or self.category(f.finding_id) == "incomplete"]
 
     def clean_references(self, value):
         """Remove technical IDs from the public result tree before schema validation."""
@@ -72,5 +74,17 @@ class FindingRegistry:
             logging.getLogger(__name__).debug("Comparison diagnostic %s", f.model_dump(mode="json"))
 
     def sorted(self) -> list[Finding]:
-        return sorted((f for f in self._items.values() if operator_finding(f)),
-                      key=lambda f: (_ORDER[f.category], f.code, f.finding_id))
+        result = []
+        aliases = {"WRONG_DEVICE_LABEL": "WRONG_DEVICE_ID", "SWAPPED_DEVICE_LABELS": "WRONG_DEVICE_ID",
+                   "FERRULE_WRONG_DEVICE": "WRONG_TERMINAL_POSITION", "FERRULE_WRONG_ROW": "WRONG_TERMINAL_POSITION"}
+        for f in self._items.values():
+            category = self.category(f.finding_id)
+            if category == "diagnostic":
+                continue
+            code = aliases.get(f.code, f.code)
+            if category == "incomplete" or (category == "defect" and code not in ESSENTIAL_DEFECTS):
+                result.append(f.model_copy(update={"code": "INSPECTION_INCOMPLETE", "category": "incomplete",
+                    "evidence": "uncertain", "supporting_evidence": {**f.supporting_evidence, "diagnostic_code": f.code}}))
+            else:
+                result.append(f.model_copy(update={"code": code}))
+        return sorted(result, key=lambda f: ({"error": 0, "defect": 1, "incomplete": 2}[f.category], f.code, f.finding_id))

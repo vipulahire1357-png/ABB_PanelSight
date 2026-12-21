@@ -24,7 +24,7 @@
     "region_overlap_conflict": 0.1
   },
   "ferrules": {
-    "provisional_slot_policy": "review",
+    "provisional_slot_policy": "compare",
     "v_band_padding": 0.05,
     "default_upper_band_v": [
       -0.35,

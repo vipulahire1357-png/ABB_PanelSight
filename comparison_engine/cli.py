@@ -1,6 +1,6 @@
 """Standalone comparison CLI (offline; no Django, no ABBY, no credentials).
 
-Exit codes: 0 PASS, 3 REVIEW, 5 FAIL (manufacturing mismatch - not a software failure),
+Exit codes: 0 PASS, 3 INCOMPLETE, 5 FAIL (manufacturing mismatch - not a software failure),
 4 ERROR result (evidence invalid / comparison not performed), 2 usage or configuration error,
 1 unexpected failure.
 """
@@ -13,7 +13,7 @@ import sys
 import uuid
 from pathlib import Path
 
-EXIT = {"PASS": 0, "REVIEW": 3, "FAIL": 5, "ERROR": 4}
+EXIT = {"PASS": 0, "REVIEW": 3, "INCOMPLETE": 3, "FAIL": 5, "ERROR": 4}
 
 
 def _write(path: Path, data: bytes, overwrite: bool) -> None:
@@ -82,17 +82,17 @@ def main(argv: list[str] | None = None) -> int:
             text = result.to_json()
             if args.output:
                 _write(Path(args.output), (text + "\n").encode("utf-8"), args.overwrite)
-            if args.visualize and result.schema_version == "panelsight.hierarchical_comparison.v1" and result.status.value != "ERROR":
+            if args.visualize and result.schema_version.startswith("panelsight.hierarchical_comparison.") and result.status.value != "ERROR":
                 import cv2
                 from hierarchical_comparison import render_comparison
                 ok, buf = cv2.imencode(".png", render_comparison(result, args.inspection_image))
                 if ok:
                     _write(Path(args.visualize), buf.tobytes(), args.overwrite)
-            elif args.visualize and getattr(result, "localization", None):
+            elif args.visualize and result.status.value != "ERROR":
                 import cv2
                 from .input_validation import load_image
-                from .localization import draw
-                img = draw(load_image(Path(args.inspection_image), role="Inspection").rgb, result.localization)
+                from .localization import draw_comparison
+                img = draw_comparison(load_image(Path(args.inspection_image), role="Inspection").rgb, result)
                 ok, buf = cv2.imencode(".png", img)
                 if ok:
                     _write(Path(args.visualize), buf.tobytes(), args.overwrite)
@@ -101,10 +101,10 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 s = result.summary
                 print(f"{result.status.value}: {result.status_reason}")
-                if result.schema_version == "panelsight.hierarchical_comparison.v1":
-                    print(f"defects={s.defects} review_findings={s.review_findings} errors={s.errors} devices={s.inspection_devices}")
+                if result.schema_version.startswith("panelsight.hierarchical_comparison."):
+                    print(f"defects={s.defects} incomplete={getattr(s, 'incomplete_findings', 0)} errors={s.errors} devices={s.inspection_devices}")
                 else:
-                    print(f"defects={s.defects} review_issues={s.review_issues} errors={s.errors} matched={s.matched_ferrules}/{s.expected_ferrules}")
+                    print(f"defects={s.defects} incomplete={getattr(s, 'incomplete_findings', 0)} errors={s.errors} matched={s.matched_ferrules}/{s.expected_ferrules}")
             return EXIT[result.status.value]
         if args.command == "evaluate":
             from .evaluation import evaluate, standard_scenarios

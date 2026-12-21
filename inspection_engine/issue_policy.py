@@ -9,7 +9,7 @@ TECHNICAL_CODES = frozenset({
     "SUSPECTED_EXTRA_FERRULE", "SUSPECTED_FERRULE_DEVIATION", "SUSPECTED_EXTRA_DEVICE",
     "SUSPECTED_LABEL_DEVIATION", "DUPLICATE_DETECTION", "DUPLICATE_DEVICE_LABEL",
     "DUPLICATE_FERRULE_ID", "CONFLICTING_VERIFICATION_EVIDENCE", "INCOMPLETE_INSPECTION_COVERAGE",
-    "UNVERIFIED_SLOT_POSITIONS", "REFERENCE_INCOMPLETE", "IMAGE_QUALITY_WARNING", "EVIDENCE_NOT_VERIFIED",
+    "UNVERIFIED_SLOT_POSITIONS", "REFERENCE_INCOMPLETE", "IMAGE_QUALITY_WARNING", "EVIDENCE_NOT_VERIFIED", "PERCEPTION_WARNING",
 })
 
 # Phase 1 uses these extraction names before comparison assigns issue codes.
@@ -69,13 +69,10 @@ def redundant_ferrule_observations(observations) -> dict[str, str]:
 
 
 def operator_perception_notes(perception: dict) -> dict:
-    """Prepare review notes without exposing technical diagnostics to operators."""
-    issues = [i for i in perception.get("issues", []) if not perception_diagnostic(i.get("code", ""))]
-    warnings = [i for i in perception.get("model_issues", []) if not perception_diagnostic(i)]
-    status = perception.get("status", "")
-    if status == "NEEDS_REVIEW" and not issues and not warnings and _positive_perception(perception):
-        status = "COMPLETE"
-    return {"issues": issues, "model_warnings": warnings, "status": status}
+    """Show processing completeness without turning diagnostic flags into classifications."""
+    status = ("ERROR" if perception.get("status") == "ERROR" else
+              "COMPLETE" if _positive_perception(perception) else "INCOMPLETE")
+    return {"status": status}
 
 
 def _positive_perception(perception: dict) -> bool:

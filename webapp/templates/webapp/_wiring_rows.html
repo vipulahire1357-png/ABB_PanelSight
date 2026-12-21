@@ -2,10 +2,10 @@
 {% if wiring %}
 <section class="wiring-results" aria-label="Wiring comparison">
   {% for device in wiring.devices %}
-  <article class="wiring-device tone-{{ device.verdict|lower }}">
+  <article class="wiring-device tone-{{ device.tone }}">
     <h3>{{ device.device_key }} <small>{{ device.verdict }}</small></h3>
     {% if device.label %}<p class="wiring-label">Device ID: expected <strong>{{ device.label.expected_text|default:"no label" }}</strong>,
-      observed <strong>{{ device.label.observed_text|default:"—" }}</strong> ({{ device.label.status }})</p>{% endif %}
+      observed <strong>{{ device.label.observed_text|default:"—" }}</strong> ({{ device.label_verdict }})</p>{% endif %}
     {% for row in device.rows %}
     <p>{{ row.row|title }} expected sequence: {{ row.expected_sequence|join:", "|default:"Empty" }} · observed: {{ row.observed_sequence|join:", "|default:"Empty" }}</p>
     <div class="observation-table-wrap">
@@ -27,7 +27,7 @@
         </tbody>
       </table>
       {% if row.defects %}<p class="wiring-defects">Defects: {{ row.defects|join:", " }}</p>{% endif %}
-      {% if row.reasons %}<p class="wiring-reasons">Review needed: {{ row.reasons|join:", " }}</p>{% endif %}
+      {% if row.reasons %}<p class="wiring-reasons">{{ row.reasons|join:" " }}</p>{% endif %}
     </div>
     {% endfor %}
   </article>

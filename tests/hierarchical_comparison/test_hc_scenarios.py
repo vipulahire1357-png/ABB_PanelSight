@@ -5,7 +5,7 @@ import pytest
 from hierarchical_comparison import Verdict
 from hierarchical_comparison.synthetic import DeviceSpec, FerruleSpec, build_case, terminal_group, transform_devices
 
-from .helpers import codes, device, fuses, mcb, run, slot, two_groups, verification
+from .helpers import diagnostic_codes as codes, device, fuses, mcb, run, slot, two_groups, verification
 
 
 # 1
@@ -45,7 +45,7 @@ def test_missing_and_wrong_device_labels():
     assert device(r, "REF-D01").label.status == "MISSING"
     wrong = [replace(ref[0], label="X7"), ref[1]]
     r = run(build_case(ref, wrong, tag="lblwrong"))
-    assert codes(r, "defect") == ["WRONG_DEVICE_LABEL"] and device(r, "REF-D01").label.observed_text == "X7"
+    assert codes(r, "defect") == ["WRONG_DEVICE_ID"] and device(r, "REF-D01").label.observed_text == "X7"
 
 
 def test_device_without_label_remains_compared():
@@ -60,7 +60,7 @@ def test_swapped_device_labels_reported_once():
     ref = two_groups()
     swapped = [replace(ref[0], label="X2"), replace(ref[1], label="X1")]
     r = run(build_case(ref, swapped, tag="lblswap"))
-    assert codes(r, "defect") == ["SWAPPED_DEVICE_LABELS"]
+    assert codes(r, "defect") == ["WRONG_DEVICE_ID"]
     assert {d.label.status for d in r.devices} == {"SWAPPED"}
     assert all(c.label_corroboration == "disagrees" for c in r.correspondences)  # geometry, not OCR, matched devices
 
@@ -75,12 +75,12 @@ def _example():
 def test_suspected_missing_ferrule_without_absence_evidence():
     r = run(_example())
     assert r.status == Verdict.FAIL
-    assert codes(r, "defect") == ["SWAPPED_FERRULES"] and codes(r, "review") == ["SUSPECTED_MISSING_FERRULE"]
+    assert codes(r, "defect") == ["SWAPPED_FERRULES"] and codes(r, "incomplete") == ["SUSPECTED_MISSING_FERRULE"]
     s = slot(r, "REF-D02-U02")
     assert s.status == "SUSPECTED_MISSING_FERRULE" and s.observed == [] and s.projected_expected_box_px
-    f = next(f for f in r.findings if f.code == "SUSPECTED_MISSING_FERRULE")
+    f = next(f for f in r.findings if f.supporting_evidence.get("diagnostic_code") == "SUSPECTED_MISSING_FERRULE")
     assert f.reason_code == "no_positive_absence_evidence" and f.observed_box_px is None
-    assert device(r, "REF-D01").verdict == Verdict.FAIL and device(r, "REF-D02").verdict == Verdict.REVIEW
+    assert device(r, "REF-D01").verdict == Verdict.FAIL and device(r, "REF-D02").verdict == Verdict.INCOMPLETE
 
 
 def test_missing_ferrule_confirmed_with_attestation():
@@ -88,7 +88,7 @@ def test_missing_ferrule_confirmed_with_attestation():
     base = run(case)
     att = case.attest("ferrule_slot", "REF-D02-U02", slot(base, "REF-D02-U02").projected_expected_box_px)
     r = run(case, absence_attestations=[att])
-    assert codes(r, "defect") == ["MISSING_FERRULE", "SWAPPED_FERRULES"] and codes(r, "review") == []
+    assert codes(r, "defect") == ["MISSING_FERRULE", "SWAPPED_FERRULES"] and codes(r, "incomplete") == []
     assert device(r, "REF-D02").verdict == Verdict.FAIL
     assert r.evidence.attestation_sha256 == [att.attestation_sha256]
 
@@ -97,7 +97,7 @@ def test_attestation_not_covering_projection_stays_suspected():
     case = _example()
     att = case.attest("ferrule_slot", "REF-D02-U02", (0, 900, 50, 950))
     r = run(case, absence_attestations=[att])
-    f = next(f for f in r.findings if f.code == "SUSPECTED_MISSING_FERRULE")
+    f = next(f for f in r.findings if f.supporting_evidence.get("diagnostic_code") == "SUSPECTED_MISSING_FERRULE")
     assert f.reason_code == "attestation_does_not_cover_expected_region"
 
 
@@ -105,7 +105,7 @@ def test_only_missing_without_evidence_is_review_not_fail():
     ref = two_groups()
     insp = [ref[0], terminal_group(200, 300, "X2", ["-X2-1", "-X2-2"], skip_up=(1,))]
     r = run(build_case(ref, insp, tag="onlymiss"))
-    assert r.status == Verdict.REVIEW and codes(r) == ["SUSPECTED_MISSING_FERRULE"]
+    assert r.status == Verdict.INCOMPLETE and codes(r) == ["SUSPECTED_MISSING_FERRULE"]
 
 
 # 8
@@ -129,7 +129,7 @@ def test_missing_device_suspected_then_attested():
     ref, insp = fuses(texts=("F201", "F202", "F203")), fuses(texts=("F201", "F202"))
     case = build_case(ref, insp, tag="missdev")
     r = run(case)
-    assert codes(r) == ["COMPARISON_INCONCLUSIVE"] and r.status == Verdict.REVIEW
+    assert codes(r) == ["COMPARISON_INCONCLUSIVE"] and r.status == Verdict.INCOMPLETE
     assert r.findings[0].reason_code == "required_device_not_observed"
     d = device(r, "REF-D03")
     att = case.attest("device", "REF-D03", d.projected_expected_box_px)
@@ -163,7 +163,7 @@ def test_ferrule_connected_to_wrong_device_reported_once():
     ref = two_groups()
     insp = [terminal_group(100, 200, "X1", ["-X1-1", "-X2-2"]), terminal_group(200, 300, "X2", ["-X2-1", None])]
     r = run(build_case(ref, insp, tag="wrongdev"))
-    assert codes(r) == ["FERRULE_WRONG_DEVICE"]
+    assert codes(r) == ["WRONG_TERMINAL_POSITION"]
     f = r.findings[0]
     assert f.expected_value == "-X1-2" and f.observed_value == "-X2-2"
     assert slot(r, "REF-D02-U02").status == "RELOCATED_ELSEWHERE" and device(r, "REF-D02").verdict == Verdict.FAIL
@@ -173,7 +173,7 @@ def test_ferrule_connected_to_wrong_row():
     ref = two_groups(lo1=("-X1-3", "-X1-4"), lo2=("-X2-3", "-X2-4"))
     insp = [terminal_group(100, 200, "X1", ["-X1-1", None], ["-X1-3", "-X1-2"]), ref[1]]
     r = run(build_case(ref, insp, tag="wrongrow"))
-    assert codes(r) == ["FERRULE_WRONG_ROW"] and r.findings[0].observed_value == "-X1-2"
+    assert codes(r) == ["WRONG_TERMINAL_POSITION"] and r.findings[0].observed_value == "-X1-2"
 
 
 # 12
@@ -215,7 +215,7 @@ def test_unreadable_ocr_is_review_and_human_correction_resolves_it():
     f = bad[0].upper[1]
     bad[0] = replace(bad[0], upper=(bad[0].upper[0], replace(f, text=None, status="unreadable")))
     r = run(build_case(ref, bad, tag="unread"))
-    assert r.status == Verdict.REVIEW and codes(r) == ["UNREADABLE_FERRULE_ID"]
+    assert r.status == Verdict.INCOMPLETE and codes(r) == ["UNREADABLE_FERRULE_ID"]
     fixed = [replace(bad[0], upper=(bad[0].upper[0], replace(f, text=None, status="unreadable", corrected_text="-X1-2"))), ref[1]]
     r2 = run(build_case(ref, fixed, tag="unreadfix"))
     assert r2.status == Verdict.PASS, r2.status_reason
@@ -232,7 +232,7 @@ def test_adaptive_verification_resolves_and_conflicts():
     assert r.status == Verdict.PASS and slot(r, "REF-D01-U02").observed[0].text_source == "adaptive_verification"
     r2 = run(case, inspection_verification=verification(case, "D01-U02", text="-X1-2", outcome="conflict",
                                                          review_required=True))
-    assert r2.status == Verdict.REVIEW and codes(r2) == ["COMPARISON_INCONCLUSIVE"]
+    assert r2.status == Verdict.INCOMPLETE and codes(r2) == ["COMPARISON_INCONCLUSIVE"]
     assert r2.findings[0].reason_code == "terminal_not_fully_matched"
 
 
@@ -253,7 +253,7 @@ def test_partial_visibility_and_occlusion_never_confirm_absence():
     assert r.status == Verdict.PASS and not codes(r, "defect")
     occluded = [replace(ref[0], label=None, label_state="not_visible"), ref[1]]
     r2 = run(build_case(ref, occluded, tag="occl"))
-    assert r2.status == Verdict.REVIEW and codes(r2) == ["OCCLUSION"]
+    assert r2.status == Verdict.INCOMPLETE and codes(r2) == ["OCCLUSION"]
     rows = [ref[0], replace(terminal_group(200, 300, "X2", ["-X2-1", "-X2-2"], skip_up=(1,)), rows=("partial", "empty"))]
     case = build_case(ref, rows, tag="rowpart")
     base = run(case)
@@ -288,7 +288,7 @@ def test_ambiguous_device_correspondence_is_review():
     ref = fuses(texts=("F201",))
     insp = fuses(texts=("F201", "F201"))
     r = run(build_case(ref, insp, tag="ambig"))
-    assert r.status == Verdict.REVIEW and not codes(r, "defect")
+    assert r.status == Verdict.INCOMPLETE and not codes(r, "defect")
     assert "COMPARISON_INCONCLUSIVE" in codes(r)
 
 
@@ -296,7 +296,7 @@ def test_wrong_device_type_at_corresponding_position():
     ref = [mcb()]
     insp = [replace(mcb(), device_type="fuse")]
     r = run(build_case(ref, insp, tag="wrongtype"))
-    assert codes(r, "defect") == ["WRONG_DEVICE_TYPE"] and r.status == Verdict.FAIL
+    assert not codes(r, "defect") and r.status == Verdict.PASS
 
 
 def test_provisional_slots_match_only_when_positive_evidence_agrees():
