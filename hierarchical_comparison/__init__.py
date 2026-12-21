@@ -1,4 +1,4 @@
-"""ABB PanelSight Phase 4 - hierarchical deterministic comparison engine.
+"""ABB PanelSight hierarchical deterministic comparison engine (Phase 4 + Phase 5).
 
 AI provides visual observations. Geometry establishes physical relationships. Golden
 References establish expected configurations. Deterministic rules establish verdicts.
@@ -15,7 +15,11 @@ from .schemas import (
     HierarchicalComparisonResult, Verdict,
 )
 
-__version__ = "0.4.0"
+from .schemas_v2 import ALGORITHM_VERSION_V2, SCHEMA_VERSION_V2, HierarchicalComparisonResultV2
+from .signature import SIGNATURE_SCHEMA, SignatureError, WiringSignature, build_wiring_signature, load_signature
+from .wiring_config import WIRING_CONFIG_VERSION, WiringConfig, load_wiring_config
+
+__version__ = "0.5.0"
 
 
 def render_comparison(*args, **kwargs):
@@ -30,4 +34,7 @@ __all__ = [
     "HierarchicalComparisonEngine", "HierarchicalComparisonError", "HierarchicalComparisonResult", "REVIEW_CODES",
     "SCHEMA_VERSION", "Verdict", "compare_hierarchical", "create_absence_attestation", "load_config",
     "is_hierarchical_evidence", "render_comparison", "validate_evidence", "__version__",
+    "ALGORITHM_VERSION_V2", "SCHEMA_VERSION_V2", "HierarchicalComparisonResultV2", "SIGNATURE_SCHEMA", "SignatureError",
+    "WiringSignature", "build_wiring_signature", "load_signature", "WIRING_CONFIG_VERSION", "WiringConfig",
+    "load_wiring_config",
 ]

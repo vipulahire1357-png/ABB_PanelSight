@@ -57,7 +57,7 @@ def mcb():
 @pytest.fixture
 def env(tmp_path):
     with override_settings(MEDIA_ROOT=tmp_path / "drafts", REFERENCE_ROOT=tmp_path / "references",
-                           PANELSIGHT_ADAPTIVE_VERIFICATION_CONFIG=None):
+                           PANELSIGHT_ADAPTIVE_VERIFICATION_CONFIG=None, PANELSIGHT_REQUIRE_WIRING_SIGNATURE=False):
         project = Project.objects.create(name="Phase 4")
         user = get_user_model().objects.create_user(username="project-admin")
         associate = get_user_model().objects.create_user(username="associate")

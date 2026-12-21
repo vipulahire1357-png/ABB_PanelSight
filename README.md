@@ -585,7 +585,7 @@ Start locally with PowerShell.
 .\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
 ```
 
-Phase 5 requires no new migration or dependency. The review workspace has no user authentication or role authorization. Keep it on localhost until deployment controls are in place. See [Docs/Docs5.md](Docs/Docs5.md) for integrity checks, routes, testing, and limitations.
+This describes the earlier inspection review milestone. See [Docs/Docs5.md](Docs/Docs5.md) for its historical integrity checks and routes. The final Phase 5 integration adds migration 0012 and authenticated wiring approval.
 
 ## Phase 6 — Inspection History
 
@@ -602,3 +602,9 @@ Phase 6 requires no migration or additional dependency. History is read-only and
 Phase 7 adds production authentication, project roles, evidence auditing, backup and recovery, offline validation and performance measurements. The release classification is **PRODUCTION ACCEPTANCE PENDING**. Industrial validation and ABB approvals remain outstanding.
 
 See [Phase 7](Docs/Docs7.md), the [deployment guide](Docs/DEPLOYMENT_GUIDE.md), and the [release checklist](reports/release_checklist.md). The local development server remains suitable for loopback use. Production requires the new migration and approved configuration.
+
+## Final Phase 5 wiring integration
+
+Signed Golden References use deterministic hierarchical v2 comparison. Historical references retain their original comparison path. Automatic absence verification is disabled by default.
+
+See the [integration report](Docs/PHASE_05_INTEGRATION_REPORT.md), [pilot guide](Docs/PHASE_05_PILOT_GUIDE.md), and [production readiness checklist](Docs/PHASE_05_PRODUCTION_READINESS.md). Production qualification requires independently verified real-image results and quality-owner approval.

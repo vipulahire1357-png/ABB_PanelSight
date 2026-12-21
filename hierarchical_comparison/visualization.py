@@ -19,6 +19,8 @@ from .schemas import HierarchicalComparisonResult, Verdict
 RED, AMBER, GREEN, GREY = (15, 0, 255), (0, 176, 255), (40, 170, 40), (170, 170, 170)
 COLOUR = {Verdict.FAIL: RED, Verdict.REVIEW: AMBER, Verdict.PASS: GREEN, Verdict.ERROR: RED}
 MISSING_STATUSES = {"MISSING_FERRULE", "SUSPECTED_MISSING_FERRULE", "RELOCATED_ELSEWHERE"}
+WIRING_PROJECTED = {"MISSING_FERRULE", "SUSPECTED_MISSING_FERRULE", "RELOCATED_ELSEWHERE", "WRONG_TERMINAL_POSITION",
+                    "UNCERTAIN"}
 
 
 def _to_bgr(image) -> np.ndarray:
@@ -96,8 +98,19 @@ def render_comparison(result: HierarchicalComparisonResult, inspection_image, *,
                     b = _dashed(img, s.projected_expected_box_px, COLOUR[s.verdict], t)
                     expected = ", ".join(e.text or "?" for e in s.expected)
                     _tag(img, b, f"exp {expected}", COLOUR[s.verdict], scale)
+    for dw in getattr(result, "wiring", []) or []:
+        for row in (dw.upper, dw.lower):
+            for f in row.ferrules:
+                colour = COLOUR[f.verdict]
+                if f.observed_box_px:
+                    b = _solid(img, f.observed_box_px, colour, t)
+                    _tag(img, b, (f.observed_text or "?") + ("" if f.verdict == Verdict.PASS else " !"), colour, scale)
+                if f.projected_expected_box_px and f.status in WIRING_PROJECTED:
+                    b = _dashed(img, f.projected_expected_box_px, colour, t)
+                    _tag(img, b, f"exp {f.expected_text or '?'}", colour, scale)
     for u in result.unmatched_observations:
-        _solid(img, u.box_px, AMBER, t)
+        if u.reason != "outside_inspected_regions":
+            _solid(img, u.box_px, AMBER, t)
     if legend:
         lines = [(f"{result.status.value}", COLOUR.get(result.status, AMBER)), ("solid: observed", GREY),
                  ("dashed: projected expected", GREY), ("red defect / amber review / green match", GREY)]

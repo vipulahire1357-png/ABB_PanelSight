@@ -42,6 +42,7 @@
 
 {% if draft and draft.perception %}
 <section class="panel generated-panel" id="generated-output">
+  {% include "webapp/_wiring_approval.html" %}
   {% if draft.perception.schema_version == 'panelsight.perception.v2' %}
   <details class="panel">
     <summary class="details-heading">Terminal configuration review</summary>
@@ -100,7 +101,7 @@
       {% if draft.perception.schema_version != 'panelsight.perception.v2' %}
       <div class="row-review" id="row-review" data-upper="{{ draft.perception.rows.upper|default:'' }}" data-lower="{{ draft.perception.rows.lower|default:'' }}" data-saved="{{ draft.row_dispositions|yesno:'yes,no' }}" data-unassigned="{{ draft.row_dispositions.unassigned_confirmed|default_if_none:'' }}"><h3>Row review</h3><p>Confirm rows with no detections or partial visibility. An unassigned item needs explicit review.</p><div class="row-review-controls"><label>Upper row<select class="row-disposition" data-row="upper"><option value="">Choose row state</option><option value="present">Present</option><option value="empty">Intentionally empty</option><option value="not_visible">Not visible</option><option value="partial">Partial</option></select></label><label>Lower row<select class="row-disposition" data-row="lower"><option value="">Choose row state</option><option value="present">Present</option><option value="empty">Intentionally empty</option><option value="not_visible">Not visible</option><option value="partial">Partial</option></select></label>{% if draft.perception.unassigned %}<label class="check-label"><input id="unassigned-confirm" type="checkbox"> I reviewed unassigned ferrules</label>{% endif %}</div></div>
       {% endif %}
-      <div class="result-actions"><button id="save-corrections" class="button secondary" type="button" data-url="{% url 'webapp:correct' draft.id %}" data-revision="{{ draft.revision }}">Save corrections and refresh overlay</button><button id="cancel-edits" class="button secondary" type="button">Cancel unsaved edits</button><label class="check-label review-check"><input id="review-confirm" type="checkbox"> I reviewed the observations, annotations and row visibility</label><button id="submit-reference" class="button primary" type="button" data-url="{% url 'webapp:submit' draft.id %}">Submit Golden Reference</button></div>
+      <div class="result-actions"><button id="save-corrections" class="button secondary" type="button" data-url="{% url 'webapp:correct' draft.id %}" data-revision="{{ draft.revision }}">Save corrections and refresh overlay</button><button id="cancel-edits" class="button secondary" type="button">Cancel unsaved edits</button>{% if not wiring_proposal %}<label class="check-label review-check"><input id="review-confirm" type="checkbox"> I reviewed the observations, annotations and row visibility</label>{% endif %}<button id="submit-reference" class="button primary" type="button" data-url="{% url 'webapp:submit' draft.id %}">Submit Golden Reference</button></div>
     </div>
   </div>
   {% endif %}

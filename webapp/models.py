@@ -283,3 +283,25 @@ class AbsenceAttestationRecord(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=["inspection", "kind", "target_id"],
                                                 name="absence_inspection_target_unique")]
+
+
+class AbsenceVerificationRecord(models.Model):
+    """A durable pre-request claim and its sealed verification evidence, when available."""
+    class State(models.TextChoices):
+        CLAIMED = "claimed", "Claimed"
+        COMPLETED = "completed", "Completed"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    inspection = models.ForeignKey(Inspection, on_delete=models.PROTECT, related_name="absence_verifications")
+    plan_sha256 = models.CharField(max_length=64)
+    evidence_sha256 = models.CharField(max_length=64, blank=True, default="")
+    evidence = models.JSONField(default=dict)
+    state = models.CharField(max_length=12, choices=State.choices, default=State.CLAIMED)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
+                                     related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["inspection", "plan_sha256"],
+                                                name="absence_verification_plan_unique")]

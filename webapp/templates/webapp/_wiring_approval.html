@@ -1,0 +1,49 @@
+{% comment %}Phase 5 wiring approval. Expects `wiring_proposal` from services.phase5.approval_proposal.
+Pre-populated rows; one explicit confirmation of the complete configuration.{% endcomment %}
+{% if wiring_proposal %}
+<section class="wiring-approval" data-wiring-approval aria-label="Wiring configuration approval">
+  <input type="hidden" data-wiring-token value="{{ wiring_proposal.token }}">
+  <h3>Wiring configuration</h3>
+  {% if wiring_proposal.blocking %}
+  <ul class="wiring-blocking">{% for e in wiring_proposal.blocking %}<li>{{ e }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% for device in wiring_proposal.devices %}
+  <article class="wiring-device">
+    <h4>{{ device.device_key }} · {{ device.device_type }} · ID {{ device.label.text|default:"no label" }} <small>{{ device.label.state }}</small></h4>
+    {% for row in device.rows %}
+    <div class="wiring-approval-row{% if row.needs_attention %} needs-attention{% endif %}" data-device="{{ device.device_obs_id }}" data-row="{{ row.row }}">
+      <strong>{{ row.row|title }}</strong>: {{ row.count }} ferrule{{ row.count|pluralize }}
+      ({% for f in row.sequence %}{{ f.text|default:"?" }}{% if not forloop.last %} → {% endif %}{% empty %}empty{% endfor %})
+      <label>Completeness
+        <select data-completeness>
+          <option value="complete"{% if row.proposed_completeness == "complete" %} selected{% endif %}>Complete</option>
+          <option value="empty"{% if row.proposed_completeness == "empty" %} selected{% endif %}>Visible and empty</option>
+        </select>
+      </label>
+      <small>Terminal geometry: {{ row.terminal_basis }}; reference row: {{ row.reference_row_visibility }}</small>
+      {% if row.sequence %}
+      <details><summary>Proposed positions</summary>
+        <table class="observation-table"><thead><tr><th>Ferrule</th><th>Position</th><th>Horizontal</th><th>Vertical</th><th>Tolerance</th></tr></thead>
+          <tbody>{% for f in row.sequence %}<tr><td>{{ f.text|default:"Unreadable" }}</td><td>{{ f.position }}</td>
+            <td>{{ f.u|floatformat:3 }}</td><td>{{ f.v|floatformat:3 }}</td>
+            <td>±{{ f.tol_u|floatformat:3 }}, ±{{ f.tol_v|floatformat:3 }}</td></tr>{% endfor %}</tbody></table>
+      </details>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </article>
+  {% endfor %}
+  {% for item in wiring_proposal.ownership_required %}
+  <div class="wiring-ownership" data-ownership="{{ item.obs_id }}">
+    Assign ferrule {{ item.text|default:item.obs_id }}:
+    <select data-owner>
+      <option value="">Select device row</option>
+      {% for c in item.candidates %}<option value="{{ c.device_obs_id }}|{{ c.row }}">{{ c.device_obs_id }} {{ c.row }}</option>{% endfor %}
+    </select>
+  </div>
+  {% endfor %}
+  <label class="wiring-confirm"><input type="checkbox" data-wiring-confirm> I confirm that every device, ID label and
+    upper and lower ferrule sequence shown is the complete, correct wiring configuration.</label>
+</section>
+<script src="{% load static %}{% static 'webapp/js/wiring_approval.js' %}"></script>
+{% endif %}

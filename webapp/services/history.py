@@ -183,12 +183,13 @@ def _check_bindings(spec, digest):
     elif spec.kind == "inspection" and spec.role in ("metadata", "canonical"):
         from django.db.models import Q
         from hierarchical_comparison import SCHEMA_VERSION
+        from hierarchical_comparison.schemas_v2 import SCHEMA_VERSION_V2
         field = "inspection_metadata_sha256" if spec.role == "metadata" else "inspection_image_sha256"
         # Error results can contain a canonicalized database hash rather than the
         # original file hash. Only verified evidence binds the stored bytes.
         hashes = ComparisonResult.objects.filter(inspection=spec.record, golden_reference=spec.reference).filter(
             Q(result__evidence__inspection_image_verified=True) |
-            Q(schema_version=SCHEMA_VERSION, result__evidence__reference_metadata_digest_verified=True)).values_list(
+            Q(schema_version__in=(SCHEMA_VERSION, SCHEMA_VERSION_V2), result__evidence__reference_metadata_digest_verified=True)).values_list(
             "result__evidence__" + field, flat=True).distinct()
     else:
         return

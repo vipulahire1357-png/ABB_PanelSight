@@ -1,0 +1,41 @@
+{% comment %}Phase 5 per-device, per-row wiring results. Expects `wiring` from services.phase5.wiring_presentation.{% endcomment %}
+{% if wiring %}
+<section class="wiring-results" aria-label="Wiring comparison">
+  {% for device in wiring.devices %}
+  <article class="wiring-device tone-{{ device.verdict|lower }}">
+    <h3>{{ device.device_key }} <small>{{ device.verdict }}</small></h3>
+    {% if device.label %}<p class="wiring-label">Device ID: expected <strong>{{ device.label.expected_text|default:"no label" }}</strong>,
+      observed <strong>{{ device.label.observed_text|default:"—" }}</strong> ({{ device.label.status }})</p>{% endif %}
+    {% for row in device.rows %}
+    <p>{{ row.row|title }} expected sequence: {{ row.expected_sequence|join:", "|default:"Empty" }} · observed: {{ row.observed_sequence|join:", "|default:"Empty" }}</p>
+    <div class="observation-table-wrap">
+      <table class="observation-table wiring-row tone-{{ row.tone }}">
+        <caption>{{ row.row|title }} row — {{ row.status }} · expected {{ row.expected_count }}, observed {{ row.observed_count }}</caption>
+        <thead><tr><th>Position</th><th>Expected</th><th>Observed</th><th>Offset (W, H)</th><th>Tolerance</th><th>Result</th></tr></thead>
+        <tbody>
+          {% for f in row.ferrules %}
+          <tr class="tone-{{ f.tone }}">
+            <td>{{ f.position|default:"—" }}</td>
+            <td>{{ f.expected|default:"—" }}</td>
+            <td>{{ f.observed|default:"—" }}</td>
+            <td>{% if f.du is not None %}{{ f.du|floatformat:3 }}, {{ f.dv|floatformat:3 }}{% else %}—{% endif %}</td>
+            <td>{% if f.tol_u %}±{{ f.tol_u|floatformat:3 }}, ±{{ f.tol_v|floatformat:3 }}{% else %}—{% endif %}</td>
+            <td title="{{ f.why|join:'; ' }}">{{ f.status_label }}</td>
+          </tr>
+          {% empty %}<tr><td colspan="6">Approved empty row.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if row.defects %}<p class="wiring-defects">Defects: {{ row.defects|join:", " }}</p>{% endif %}
+      {% if row.reasons %}<p class="wiring-reasons">Review needed: {{ row.reasons|join:", " }}</p>{% endif %}
+    </div>
+    {% endfor %}
+  </article>
+  {% endfor %}
+  {% if wiring.diagnostics %}
+  <details class="wiring-diagnostics"><summary>Technical diagnostics</summary>
+    <ul>{% for d in wiring.diagnostics %}<li>{{ d.code }}: {{ d.message }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+</section>
+{% endif %}

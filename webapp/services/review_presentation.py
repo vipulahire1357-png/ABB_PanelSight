@@ -190,6 +190,11 @@ def hierarchical_presentation(report):
                     if slot.verdict.value == "PASS":
                         for obs in slot.observed:
                             add("inspection", obs.box_px, "observed", "pass", label=obs.text or "")
+    for device in getattr(report, "wiring", []) or []:
+        for row in (device.upper, device.lower):
+            for ferrule in row.ferrules:
+                if ferrule.status == "MATCH" and ferrule.observed_box_px:
+                    add("inspection", ferrule.observed_box_px, "observed", "pass", label=ferrule.observed_text or "")
     boxes = {}
     for role, items in groups.items():
         boxes[role] = [{**item, "ids": " ".join(sorted(item["ids"])),
@@ -197,4 +202,6 @@ def hierarchical_presentation(report):
             "mixed": {"defect", "review"} <= item["categories"],
             "source_label": {"observed": "Observed location", "projected_expected": "Projected expected position",
                              "reference_expected": "Reference context"}[item["source"]]} for item in items.values()]
-    return {"issues": rows, "device_fields": [], "upper": [], "lower": [], "observations": [], "boxes": boxes}
+    from .phase5 import wiring_presentation
+    return {"issues": rows, "device_fields": [], "upper": [], "lower": [], "observations": [], "boxes": boxes,
+            "wiring": wiring_presentation(report)}

@@ -1,7 +1,8 @@
-"""Read and describe both persisted comparison contracts."""
+"""Read and describe the persisted comparison contracts (legacy, hierarchical v1 and v2)."""
 from __future__ import annotations
 
 from hierarchical_comparison import HierarchicalComparisonResult, SCHEMA_VERSION
+from hierarchical_comparison.schemas_v2 import SCHEMA_VERSION_V2, HierarchicalComparisonResultV2
 from comparison_engine.schemas import ComparisonResult as LegacyResult
 from spatial_engine.schemas import sha256_json
 
@@ -10,7 +11,9 @@ def parse_report(data):
     if isinstance(data, (str, bytes)):
         import json
         data = json.loads(data)
-    model = HierarchicalComparisonResult if data.get("schema_version") == SCHEMA_VERSION else LegacyResult
+    version = data.get("schema_version")
+    model = {SCHEMA_VERSION: HierarchicalComparisonResult,
+             SCHEMA_VERSION_V2: HierarchicalComparisonResultV2}.get(version, LegacyResult)
     return model.model_validate(data)
 
 
@@ -23,6 +26,10 @@ def report_columns(report):
         inspection = {"perception": e.inspection_perception_sha256, "spatial": e.inspection_spatial_sha256,
                       "verification": e.inspection_verification_sha256, "attestations": e.attestation_sha256,
                       "config": e.spatial_config_sha256}
+        if isinstance(report, HierarchicalComparisonResultV2):
+            # v2 only: v1 column digests must stay byte-identical for historical records.
+            reference["signature"] = report.signature.signature_sha256 if report.signature else None
+            inspection["absence"] = report.wiring_evidence.absence_verification_sha256 if report.wiring_evidence else None
         return {"config": report.config_sha256,
                 "reference_evidence": sha256_json(reference) if e.reference_spatial_sha256 else "",
                 "inspection_evidence": sha256_json(inspection) if e.inspection_spatial_sha256 else "",

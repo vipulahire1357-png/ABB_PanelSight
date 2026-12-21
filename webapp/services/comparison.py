@@ -70,13 +70,14 @@ def _device_name_options(inspection: Inspection) -> dict:
 
 
 def _hierarchical_result(inspection, ref, evidence, options, revision=1, force=False):
-    """Route exact bytes and bound evidence into the deterministic Phase 4 engine."""
+    """Route bound evidence to the appropriate deterministic hierarchical engine."""
     from .phase4 import reference_label_errors
+    from .phase5 import comparison_extras, signature_sha, wiring_config
     from ..models import AbsenceAttestationRecord
     from hierarchical_comparison import ConfigurationError
     try:
-        engine = HierarchicalComparisonEngine(getattr(settings, "PANELSIGHT_HIERARCHICAL_COMPARISON_CONFIG", None))
-    except ConfigurationError:
+        engine = HierarchicalComparisonEngine(getattr(settings, "PANELSIGHT_HIERARCHICAL_COMPARISON_CONFIG", None), wiring_config())
+    except (ConfigurationError, OSError, ValueError):
         engine = HierarchicalComparisonEngine()
         return _bind_hierarchical(engine.error_result("CONFIGURATION_MISMATCH", "Comparison configuration could not be loaded."),
                                   inspection, ref, evidence, options, revision, force)
@@ -90,12 +91,17 @@ def _hierarchical_result(inspection, ref, evidence, options, revision=1, force=F
     elif (binding.get("slot_model_sha256") != rp["slot_model"].get("model_sha256") or
           ip.get("spatial_config_sha256") != (rp["spatial"].get("config_sha256"))):
         result = engine.error_result("EVIDENCE_BINDING_MISMATCH", "Inspection spatial or slot binding differs from its reference.")
+    elif (ref.metadata.get("phase5") is not None and
+          (not signature_sha(ref.metadata) or binding.get("wiring_signature_sha256") != signature_sha(ref.metadata))):
+        result = engine.error_result("EVIDENCE_BINDING_MISMATCH", "Inspection wiring signature binding differs from its reference.")
     else:
         attestations = list(AbsenceAttestationRecord.objects.filter(inspection=inspection)
                             .order_by("kind", "target_id").values_list("payload", flat=True))
+        extras = comparison_extras(ref.metadata, inspection)
         result = engine.compare(ComparisonInputs(ref.metadata_bytes, evidence.metadata_bytes, ref.image_bytes,
             evidence.image_bytes, rp["spatial"], ip["spatial"], rp["slot_model"], rp.get("verification"),
-            ip.get("verification"), attestations, ref.metadata_sha256, rp["spatial_config"]))
+            ip.get("verification"), attestations, ref.metadata_sha256, rp["spatial_config"],
+            extras["wiring_signature"], extras["absence_verification"]))
     return _bind_hierarchical(result, inspection, ref, evidence, options, revision, force)
 
 
@@ -122,7 +128,7 @@ def _bind_hierarchical(result, inspection, ref, evidence, options, revision, for
     data = result.to_dict()
     data.update(comparison_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"panelsight:hierarchical:{key}")),
                 fingerprint=key, identity=identity.model_dump(mode="json"), revision=selected_revision)
-    return HierarchicalComparisonResult.model_validate(data)
+    return parse_report(data)
 
 
 def _routed_compare(inspection, ref, evidence, engine, options, *, revision=1, force=False):

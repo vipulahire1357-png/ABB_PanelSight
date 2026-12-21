@@ -63,13 +63,20 @@ def setup(request):
                "references": refs, "generation_key": uuid.uuid4(),
                "advanced_preview_allowed": advanced_preview_allowed(request), "supersedes": supersedes}
     if draft and is_hierarchical(draft.perception) and draft.state == "ready":
-        from .services.phase4 import project_admin, terminal_review_proposals
+        from .services.phase4 import project_admin, reference_evidence, terminal_review_proposals
         context["terminal_admin"] = project_admin(request.user, draft.project)
         try:
-            rows = terminal_review_proposals(draft.perception, draft_path(draft.crop_image_path).read_bytes())
+            crop = draft_path(draft.crop_image_path).read_bytes()
+            source = draft.original_perception if draft.verification else draft.perception
+            evidence = reference_evidence(source, crop, "draft", 1, verification=draft.verification)
+            rows = terminal_review_proposals(draft.perception, crop, evidence=evidence)
             context["terminal_proposals"] = rows
+            if context["terminal_admin"]:
+                from .services.phase5 import approval_proposal
+                context["wiring_proposal"] = approval_proposal(draft.perception, crop, draft=draft, evidence=evidence)
         except (OSError, ValueError, SpatialError):
             context["terminal_proposals"] = []
+            context["wiring_proposal"] = None
     return render(request, "webapp/inspection_setup.html", context)
 
 @require_GET
@@ -412,16 +419,21 @@ def submit_reference(request, draft_id):
     except Exception:
         return _json_error("Could not rebuild the canonical annotation from this draft.", 409)
     from django.utils import timezone
-    phase4 = None
+    phase4 = phase5 = None
     if is_hierarchical(draft.perception):
+        from hierarchical_comparison.signature import SignatureError
         from .services.phase4 import reference_evidence, review_definitions
+        from .services.phase5 import reference_signature
         try:
             definitions = review_definitions(payload, request.user, draft.project, draft.perception)
             phase4 = reference_evidence(draft.original_perception if draft.verification else draft.perception,
                 cropped, ref_id, version, definitions, verification=draft.verification)
+            phase5 = reference_signature(payload, request.user, draft, phase4, ref_id, version)
         except PermissionError as exc:
             return _json_error(exc, 403)
-        except (ValueError, SpatialError) as exc:
+        except SignatureError as exc:
+            return JsonResponse({"ok": False, "errors": exc.errors}, status=422)
+        except (OSError, ValueError, SpatialError) as exc:
             return _json_error(exc, 422)
     metadata = {"metadata_schema_version": ("panelsight.golden_reference.v2" if is_hierarchical(draft.perception)
                                              else "panelsight.golden_reference.v1"),
@@ -442,6 +454,8 @@ def submit_reference(request, draft_id):
                 "provider": draft.perception.get("provider", {}), "metrics": draft.perception.get("metrics", {})}
     if phase4 is not None:
         metadata["phase4"] = phase4
+    if phase5 is not None:
+        metadata["phase5"] = phase5
     metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
     claimed = GenerationDraft.objects.filter(id=draft.id, session_key=request.session.session_key,
         state="ready", revision=draft.revision).update(state="submitting")

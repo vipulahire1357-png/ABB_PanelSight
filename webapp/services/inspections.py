@@ -233,6 +233,9 @@ def publish_inspection(draft: InspectionDraft, *, confirmed: bool = False, expec
             except SpatialError as exc:
                 raise ValueError("The reference spatial evidence is invalid. Create a new reference version.") from exc
             metadata["golden_reference"]["slot_model_sha256"] = binding.metadata["phase4"]["slot_model"]["model_sha256"]
+            from .phase5 import signature_sha
+            if signature_sha(binding.metadata):
+                metadata["golden_reference"]["wiring_signature_sha256"] = signature_sha(binding.metadata)
         if panel_batch is not None:
             metadata["panel_batch_id"] = str(panel_batch.id)
             metadata["inspector_name"] = draft.associate_name

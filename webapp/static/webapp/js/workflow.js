@@ -299,6 +299,7 @@
     });
     if ($('#unassigned-confirm') && rowReview.dataset.unassigned === 'True') $('#unassigned-confirm').checked = true;
   }
+  const initialCorrections = JSON.stringify(readCorrections());
   const saveCorrections = async (redirectAfter = true) => {
     if (!correctionButton) return;
     const data = await postJSON(correctionButton.dataset.url, {revision: Number(correctionButton.dataset.revision), ...readCorrections()});
@@ -327,14 +328,28 @@
   });
   $('#submit-reference')?.addEventListener('click', async event => {
     const button = event.currentTarget;
-    if (!$('#review-confirm')?.checked) return showNotice('Confirm that you reviewed the observations and row visibility.', true);
+    const wiringReview = $('[data-wiring-approval]');
+    if (wiringReview ? !$('[data-wiring-confirm]', wiringReview)?.checked : !$('#review-confirm')?.checked) {
+      return showNotice('Confirm that you reviewed the configuration before submitting.', true);
+    }
     button.disabled = true;
     try {
-      await saveCorrections(false);
+      if (window.PanelSightWiringApproval && $('[data-wiring-approval]')) {
+        if (JSON.stringify(readCorrections()) !== initialCorrections) {
+          await saveCorrections(false);
+          const url = new URL(location.href); url.searchParams.set('project', projectSelect?.value || '');
+          navigateWithNotice('Corrections saved. Review and approve the updated wiring configuration.', url);
+          return;
+        }
+      } else {
+        await saveCorrections(false);
+      }
       const correctButton = $('#save-corrections');
       const rowReview = {};
       $$('.row-disposition').forEach(field => { if (field.value) rowReview[field.dataset.row] = true; });
       const payload = {confirmed: true, review_rows: rowReview};
+      const wiring = window.PanelSightWiringApproval?.collect();
+      if (wiring) payload.wiring_approval = wiring;
       if ($$('[data-v2-device-review]').length) {
         payload.reviewed_devices = $$('[data-v2-device-review]:checked').map(field => field.value);
         payload.reviewed_unassigned = $('#v2-unassigned-review')?.checked === true;

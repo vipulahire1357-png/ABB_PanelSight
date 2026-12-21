@@ -71,10 +71,17 @@ def _reason(status: Verdict, findings: list[Finding]) -> str:
 
 
 class HierarchicalComparisonEngine:
-    """Deterministic hierarchical comparison of one inspection crop against one Golden Reference version."""
+    """Deterministic hierarchical comparison of one inspection crop against one Golden Reference version.
 
-    def __init__(self, config: HierarchicalComparisonConfig | dict | str | None = None) -> None:
+    Without a wiring signature the Phase 4 (v1) behaviour is unchanged. With an approved
+    signature the Phase 5 wiring comparator produces panelsight.hierarchical_comparison.v2.
+    """
+
+    def __init__(self, config: HierarchicalComparisonConfig | dict | str | None = None,
+                 wiring_config=None) -> None:
+        from .wiring_config import load_wiring_config
         self.config = load_config(config)
+        self.wiring_config = load_wiring_config(wiring_config)
 
     def error_result(self, code: str, message: str) -> HierarchicalComparisonResult:
         from .schemas import ERROR_CODES
@@ -88,6 +95,9 @@ class HierarchicalComparisonEngine:
         t0 = time.perf_counter()
         created = created_at or datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         cfg = self.config
+        if inputs.wiring_signature is not None:
+            from .engine_v2 import compare_v2
+            return compare_v2(self, inputs, comparison_id=comparison_id, created_at=created, t0=t0)
         try:
             ev = validate_evidence(inputs)
         except EvidenceError as exc:
@@ -149,9 +159,12 @@ def compare_hierarchical(golden_reference: Any, inspection: Any, reference_image
                          reference_verification: Any = None, inspection_verification: Any = None,
                          absence_attestations=(), reference_metadata_sha256: str | None = None,
                          spatial_config: Any = None, config: Any = None, comparison_id: str | None = None,
-                         created_at: str | None = None) -> HierarchicalComparisonResult:
+                         created_at: str | None = None, wiring_signature: Any = None,
+                         absence_verification: Any = None, wiring_config: Any = None) -> HierarchicalComparisonResult:
     """Convenience wrapper around HierarchicalComparisonEngine.compare."""
     inputs = ComparisonInputs(golden_reference, inspection, reference_image, inspection_image, reference_spatial,
                               inspection_spatial, slot_model, reference_verification, inspection_verification,
-                              absence_attestations, reference_metadata_sha256, spatial_config)
-    return HierarchicalComparisonEngine(config).compare(inputs, comparison_id=comparison_id, created_at=created_at)
+                              absence_attestations, reference_metadata_sha256, spatial_config, wiring_signature,
+                              absence_verification)
+    return HierarchicalComparisonEngine(config, wiring_config).compare(inputs, comparison_id=comparison_id,
+                                                                        created_at=created_at)

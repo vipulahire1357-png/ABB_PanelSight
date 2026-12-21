@@ -1,0 +1,35 @@
+{
+  "config_version": "panelsight.wiring_comparison.config.1",
+  "tolerance": {
+    "k_u": 0.5,
+    "camera_u": 0.015,
+    "min_u": 0.02,
+    "max_u": 0.15,
+    "separation_safety": 0.4,
+    "k_v": 0.6,
+    "camera_v": 0.03,
+    "min_v": 0.04,
+    "max_v": 0.25,
+    "spacing_rel": 0.35,
+    "spacing_abs": 0.02,
+    "boundary_expansion_u": 0.06,
+    "band_padding_v": 0.02,
+    "stack_merge_fraction": 0.5,
+    "max_row_offset_u": 0.03,
+    "gate_factor": 2.5,
+    "relocation_fraction": 0.6,
+    "orientation_deg": 2.0,
+    "calibration_min_captures": 5,
+    "calibration_z": 3.0
+  },
+  "quality": {
+    "severe_blur_score_below": 20.0,
+    "severe_dark_fraction_above": 0.6,
+    "severe_clipped_fraction_above": 0.5
+  },
+  "absence": {
+    "min_region_coverage": 0.6,
+    "blocking_overlap": 0.25
+  },
+  "unassigned_outside_regions": "diagnostic"
+}

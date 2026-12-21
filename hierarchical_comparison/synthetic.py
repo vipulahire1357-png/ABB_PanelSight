@@ -96,7 +96,8 @@ def _nobox():
 
 
 def build_perception(devices: Sequence[DeviceSpec], *, width: int, height: int, inspection_id: str, image_sha: str,
-                     name: str = "crop.png", unassigned: Sequence[FerruleSpec] = (), reviewed: bool = False) -> dict:
+                     name: str = "crop.png", unassigned: Sequence[FerruleSpec] = (), reviewed: bool = False,
+                     quality: dict | None = None) -> dict:
     full, partial = [], []
     for k, d in enumerate(devices, 1):
         did = f"D{k:02d}"
@@ -153,7 +154,8 @@ def build_perception(devices: Sequence[DeviceSpec], *, width: int, height: int, 
     p = PerceptionV2(inspection_id=inspection_id, timestamp="2026-01-01T00:00:00.000+00:00", status=ProcessingStatus.COMPLETE,
                      image=ImageInfo(name=name, sha256=image_sha, original_width=width, original_height=height),
                      provider=ProviderInfo(model="offline-fixture", endpoint_path="/none", prompt_version="hierarchical.v1"),
-                     device_count=len(full), devices=full, partial_devices=partial, unassigned=glob)
+                     device_count=len(full), devices=full, partial_devices=partial, unassigned=glob,
+                     **({"image_quality": quality} if quality else {}))
     return PerceptionV2.model_validate(p.model_dump(mode="json")).model_dump(mode="json")
 
 
@@ -215,6 +217,7 @@ class Case:
     inspection_spatial: object
     slot_model: object
     inspection_image: bytes
+    signature: object = None
 
     def attest(self, kind: str, target_id: str, region_px, **overrides):
         fields = dict(kind=kind, target_id=target_id, inspection_id=self.inspection_meta["inspection_id"],
@@ -231,7 +234,8 @@ class Case:
 def build_case(reference: Sequence[DeviceSpec], inspection: Sequence[DeviceSpec], *, ref_size=(1000, 1000),
                insp_size=(1000, 1000), admin: bool = True, inspection_orientations: dict | None = None,
                inspection_unassigned: Sequence[FerruleSpec] = (), reference_version: int = 1,
-               bound_version: int | None = None, slot_model_version: str | None = None, tag: str = "case") -> Case:
+               bound_version: int | None = None, slot_model_version: str | None = None, tag: str = "case",
+               inspection_quality: dict | None = None) -> Case:
     rw, rh = ref_size
     iw, ih = insp_size
     ref_png, insp_png = render(reference, rw, rh, "ref" + tag), render(inspection, iw, ih, "insp" + tag)
@@ -239,9 +243,10 @@ def build_case(reference: Sequence[DeviceSpec], inspection: Sequence[DeviceSpec]
     ref_orig = build_perception(reference, width=rw, height=rh, inspection_id="REF-RUN", image_sha=ref_sha, name="reference.png")
     ref_rev = build_perception(reference, width=rw, height=rh, inspection_id="REF-RUN", image_sha=ref_sha, name="reference.png", reviewed=True)
     insp_orig = build_perception(inspection, width=iw, height=ih, inspection_id="INSP-RUN", image_sha=insp_sha,
-                                 name="inspection.png", unassigned=inspection_unassigned)
+                                 name="inspection.png", unassigned=inspection_unassigned, quality=inspection_quality)
     insp_rev = build_perception(inspection, width=iw, height=ih, inspection_id="INSP-RUN", image_sha=insp_sha,
-                                name="inspection.png", unassigned=inspection_unassigned, reviewed=True)
+                                name="inspection.png", unassigned=inspection_unassigned, reviewed=True,
+                                quality=inspection_quality)
     ref_spatial = analyze_spatial(ref_orig)
     insp_spatial = analyze_spatial(insp_orig, orientations=inspection_orientations)
     model = generate_terminal_slot_model(ref_orig, ref_spatial, reference_id="GR-0001",
@@ -274,3 +279,46 @@ def terminal_group(x0: int, x1: int, label: str, texts_up, texts_lo=(), *, y0=30
                       lower=ferrules(x0, x1, len(texts_lo), y1 + 10, y1 + 70, texts_lo, skip=skip_lo) if texts_lo else (),
                       upper_positions=kw.pop("upper_positions", n_up),
                       lower_positions=kw.pop("lower_positions", len(texts_lo) if texts_lo else 0), **kw)
+
+
+# ---------------------------------------------------------------- Phase 5 helpers
+def approval_for(devices: Sequence[DeviceSpec], *, ownership=(), approved_by="admin@example.invalid") -> dict:
+    rows = []
+    for k, d in enumerate(devices, 1):
+        if d.partial:
+            continue
+        for row, specs in (("upper", d.upper), ("lower", d.lower)):
+            rows.append({"device_obs_id": f"D{k:02d}", "row": row, "completeness": "complete" if specs else "empty"})
+    return {"approved_by": approved_by, "approved_at": "2026-01-01T00:00:00Z", "rows": rows,
+            "ownership_decisions": list(ownership)}
+
+
+def with_signature(case: "Case", reference: Sequence[DeviceSpec], *, ownership=(), bind=True, wiring_config=None,
+                   calibration=None) -> "Case":
+    """Seal an approved wiring signature for the case reference and bind the inspection to it."""
+    from .signature import build_wiring_signature
+    meta = case.reference_meta
+    sig = build_wiring_signature(reviewed_perception=meta["perception"], original_perception=meta["original_perception"],
+                                 corrections=meta["corrections"], spatial=case.reference_spatial, slot_model=case.slot_model,
+                                 reference_id=meta["golden_reference_id"], reference_version=meta["version"],
+                                 approval=approval_for(reference, ownership=ownership), wiring_config=wiring_config,
+                                 calibration=calibration)
+    insp = dict(case.inspection_meta)
+    if bind:
+        insp["golden_reference"] = {**insp["golden_reference"], "wiring_signature_sha256": sig.signature_sha256}
+    case.inspection_meta = insp
+    case.kwargs = {**case.kwargs, "inspection": json.dumps(insp).encode(), "wiring_signature": sig}
+    case.signature = sig
+    return case
+
+
+def jitter_devices(devices: Sequence[DeviceSpec], seed: int, *, du_px: float = 3.0, dv_px: float = 4.0) -> list[DeviceSpec]:
+    """Deterministic small ferrule displacement (normal sleeve and cable movement)."""
+    import random
+    rng = random.Random(seed)
+
+    def move(f):
+        dx, dy = rng.uniform(-du_px, du_px), rng.uniform(-dv_px, dv_px)
+        a, b, c, e = f.box
+        return replace(f, box=(int(round(a + dx)), int(round(b + dy)), int(round(c + dx)), int(round(e + dy))))
+    return [replace(d, upper=tuple(move(f) for f in d.upper), lower=tuple(move(f) for f in d.lower)) for d in devices]

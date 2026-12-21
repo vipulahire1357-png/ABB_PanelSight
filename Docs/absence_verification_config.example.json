@@ -1,0 +1,12 @@
+{
+  "enabled": false,
+  "max_targets": 12,
+  "max_calls": 2,
+  "max_targets_per_batch": 6,
+  "max_output_tokens": 600,
+  "timeout_s": 60.0,
+  "padding_fraction": 0.6,
+  "min_padding_px": 16,
+  "max_side_px": 1024,
+  "max_batch_bytes": 6000000
+}

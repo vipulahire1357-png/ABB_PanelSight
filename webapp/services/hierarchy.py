@@ -96,12 +96,14 @@ def reference_errors(result, payload):
     for obs in result.unassigned:
         if not obs.box_valid or not obs.box_px or not obs.text or not obs.text.strip() or obs.status != "ok":
             errors.append(f"Resolve OCR and bounding box for {obs.obs_id} before submission.")
-    reviewed = payload.get("reviewed_devices")
-    if (not isinstance(reviewed, list) or any(not isinstance(x, str) for x in reviewed) or
-            set(reviewed) != {d.obs_id for d in devices}):
-        errors.append("Confirm review of every device and its rows.")
-    if result.unassigned and payload.get("reviewed_unassigned") is not True:
-        errors.append("Confirm review of unassigned observations.")
+    wiring = payload.get("wiring_approval")
+    if not isinstance(wiring, dict) or wiring.get("confirmed") is not True:
+        reviewed = payload.get("reviewed_devices")
+        if (not isinstance(reviewed, list) or any(not isinstance(x, str) for x in reviewed) or
+                set(reviewed) != {d.obs_id for d in devices}):
+            errors.append("Confirm review of every device and its rows.")
+        if result.unassigned and payload.get("reviewed_unassigned") is not True:
+            errors.append("Confirm review of unassigned observations.")
     if payload.get("confirmed") is not True:
         errors.append("Confirm that you reviewed the generated Golden Reference.")
     return errors

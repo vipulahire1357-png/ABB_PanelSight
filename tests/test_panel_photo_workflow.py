@@ -19,6 +19,12 @@ from webapp.services.storage import reference_path
 from .conftest import FakeClient
 from .test_hierarchical_reference import assert_verified, post_json, review_payload
 
+
+@pytest.fixture(autouse=True)
+def historical_reference_mode():
+    with override_settings(PANELSIGHT_REQUIRE_WIRING_SIGNATURE=False):
+        yield
+
 ROOT = Path(__file__).resolve().parents[1]
 ANNOTATIONS = json.loads((ROOT / "tests/fixtures/panel_photo_annotations.json").read_text(encoding="utf-8"))
 CASES = ("terminal", "fuses", "mcb")

@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from comparison_engine.schemas import COMPARISON_SCHEMA_VERSION, ComparisonResult as Report
 from hierarchical_comparison import SCHEMA_VERSION as HIERARCHICAL_SCHEMA_VERSION
+from hierarchical_comparison.schemas_v2 import SCHEMA_VERSION_V2
 from .reporting import parse_report, report_header
 from comparison_engine.exceptions import EvidenceError
 from comparison_engine.input_validation import load_image
@@ -142,7 +143,7 @@ def _matches(header, *, inspection_id, reference_id, project_id, panel_id, devic
                 header["project_id"] == str(project_id) and header["panel_id"] == panel_id and
                 header["device_class"] == device_class and header["attempt"] == attempt and
                 header["status"] == status and header["schema"] == schema and
-                schema in (COMPARISON_SCHEMA_VERSION, HIERARCHICAL_SCHEMA_VERSION) and
+                schema in (COMPARISON_SCHEMA_VERSION, HIERARCHICAL_SCHEMA_VERSION, SCHEMA_VERSION_V2) and
                 header["fingerprint"] == fingerprint and header["revision"] == revision and
                 header["algorithm"] == algorithm and header["config"] == config and
                 header["config_version"] == config_version and

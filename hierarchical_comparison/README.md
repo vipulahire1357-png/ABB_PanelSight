@@ -1,4 +1,4 @@
-# hierarchical_comparison — ABB PanelSight Phase 4
+# hierarchical_comparison — ABB PanelSight Phase 4 and Phase 5
 
 Deterministic, offline comparison of a hierarchical (multi-device) inspection crop against one exact
 Golden Reference version. It consumes saved Phase 1 (`panelsight.perception.v2`), Phase 2
@@ -86,3 +86,44 @@ never confirmed defects.
 defaults normalized by device dimensions, not calibrated probabilities. Validate them on
 representative, independently verified crops before production use. The configuration digest is
 recorded in every result.
+
+
+## Phase 5: approved wiring signature and positive-match comparison
+
+When a reference version carries an approved `panelsight.wiring_signature.v1`, the engine
+produces `panelsight.hierarchical_comparison.v2`. Without a signature, the Phase 4 behaviour
+above is unchanged.
+
+```python
+from hierarchical_comparison import build_wiring_signature, compare_hierarchical
+
+signature = build_wiring_signature(
+    reviewed_perception=ref_meta["perception"], original_perception=ref_meta["original_perception"],
+    corrections=ref_meta["corrections"], spatial=reference_spatial, slot_model=slot_model,
+    reference_id=ref_meta["golden_reference_id"], reference_version=ref_meta["version"],
+    approval={"approved_by": "admin", "approved_at": "2026-01-01T00:00:00Z",
+              "rows": [{"device_obs_id": "D01", "row": "upper", "completeness": "complete"},
+                       {"device_obs_id": "D01", "row": "lower", "completeness": "empty"}]})
+result = compare_hierarchical(..., wiring_signature=signature, absence_verification=None)
+for device in result.wiring:
+    print(device.reference_device_key, device.upper.status, device.upper.expected_sequence, device.upper.observed_sequence)
+```
+
+A row is MATCH when coverage is sufficient, the counts are equal, the OCR sequence is exact,
+every ferrule is within its `tol_u` and `tol_v`, neighbour spacing is consistent and there are
+no unresolved observations. Otherwise the row is compared by geometric sequence alignment and
+classified (wrong ID, swap, incorrect position, wrong row or device, extra, suspected or
+confirmed missing).
+
+Confirmed absence needs a sealed `panelsight.absence_verification.v1` decision
+(`adaptive_verification.absence`) or an administrator attestation for the exact projected
+region.
+
+Thresholds: `Docs/wiring_comparison_config.example.json`
+(`panelsight.wiring_comparison.config.1`). Calibration: `hierarchical_comparison.tolerance.calibrate`.
+
+Benchmark (offline, synthetic, new output path):
+
+```powershell
+.\.venv\Scripts\python.exe -m hierarchical_comparison.benchmark synthetic --out output\phase5-bench-<new>
+```

@@ -24,6 +24,13 @@ from .test_inspections import make_reference
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+@pytest.fixture(autouse=True)
+def phase4_reference_mode():
+    """Exercise historical v1 hierarchical references without a Phase 5 signature."""
+    with override_settings(PANELSIGHT_REQUIRE_WIRING_SIGNATURE=False):
+        yield
+
+
 def groups(labels, kind, missing=None):
     result = []
     step = 950 // max(1, len(labels))

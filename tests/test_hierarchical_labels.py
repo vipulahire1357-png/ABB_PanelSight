@@ -24,6 +24,12 @@ from .test_inspections import make_reference
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+@pytest.fixture(autouse=True)
+def historical_reference_mode():
+    with override_settings(PANELSIGHT_REQUIRE_WIRING_SIGNATURE=False):
+        yield
+
+
 def test_preview_ignore_regions_reach_primary_and_remain_audited():
     from adaptive_verification.inspection_summary import ExclusionRegion, SummaryConfig
     from adaptive_verification.validation import run_validation

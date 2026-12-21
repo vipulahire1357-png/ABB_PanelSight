@@ -20,7 +20,7 @@ from inspection_engine import load_settings
 from inspection_engine.redaction import redact
 from inspection_engine.schemas import ProcessingStatus
 from ..models import Inspection, InspectionDraft, PanelInspectionBatch
-from .comparison import compare_inspection_safely
+from .phase5 import compare_and_verify_safely
 from .inspections import get_reference_binding, publish_inspection, run_hierarchical_inspection, run_inspection
 from .hierarchy import is_hierarchical, parse_perception, structural_errors, validate_reviewed
 from .perception import crop_png, decode_upload
@@ -436,7 +436,7 @@ def resume_comparisons(batch_id=None):
 def _compare_job(inspection_id):
     close_old_connections()
     try:
-        compare_inspection_safely(inspection_id)
+        compare_and_verify_safely(inspection_id)
     finally:
         close_old_connections()
         with _lock:

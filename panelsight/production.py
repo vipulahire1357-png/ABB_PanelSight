@@ -19,6 +19,8 @@ if len(SECRET_KEY) < 50 or len(set(SECRET_KEY)) < 12 or any(
     raise ImproperlyConfigured("Provide a strong, unique Django secret.")
 DEBUG = False
 PANELSIGHT_REQUIRE_AUTH = True
+if not PANELSIGHT_REQUIRE_WIRING_SIGNATURE:
+    raise ImproperlyConfigured("Production requires approved wiring signatures for new hierarchical references.")
 ALLOWED_HOSTS = [h.strip() for h in required("PANELSIGHT_ALLOWED_HOSTS").split(",") if h.strip()]
 if not ALLOWED_HOSTS or any(h.startswith(".") or any(c in h for c in "*/?#@") or
                             any(c.isspace() for c in h) for h in ALLOWED_HOSTS):

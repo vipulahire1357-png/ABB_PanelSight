@@ -18,7 +18,7 @@ from .forms import InspectionForm
 from .access import actor, advanced_preview_allowed, projects_for
 from .models import InspectionDraft
 from .services.corrections import apply_inspection_label_edits, persist_inspection_corrections
-from .services.comparison import compare_inspection_safely
+from .services.phase5 import compare_and_verify_safely
 from .services.inspections import (ReferenceUnavailable, eligible_references, get_reference_binding,
                                    publish_inspection, run_hierarchical_inspection, run_inspection)
 from .services.hierarchy import is_hierarchical
@@ -320,7 +320,7 @@ def submit_inspection(request, draft_id):
     _set_common_session(request, draft.project_id, draft.panel_id, draft.associate_name)
     status = record.comparison_status
     if status == record.ComparisonStatus.PENDING:
-        status = compare_inspection_safely(record.id)
+        status = compare_and_verify_safely(record.id)
     request.session["panelsight_inspection_success"] = (
         f"Inspection saved for Panel {record.panel_id}, {record.device_class}. Inspection ID: {record.id}. "
         f"Comparison status: {status}.")

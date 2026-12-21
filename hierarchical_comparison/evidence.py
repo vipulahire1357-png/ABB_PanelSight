@@ -151,6 +151,8 @@ class ComparisonInputs:
     absence_attestations: Iterable[Any] = ()
     reference_metadata_sha256: str | None = None
     spatial_config: Any = None
+    wiring_signature: Any = None          # Phase 5: approved panelsight.wiring_signature.v1
+    absence_verification: Any = None      # Phase 5: sealed panelsight.absence_verification.v1
 
 
 @dataclass
@@ -271,7 +273,8 @@ def _side(meta: dict, role: str, code: str, image: LoadedImage, canonical: str, 
     return SideEvidence(role, meta, reviewed, original, corrected, spatial, bound, verification, image, canonical)
 
 
-def validate_evidence(inputs: ComparisonInputs, *, evidence_config=None) -> ValidatedEvidence:
+def validate_evidence(inputs: ComparisonInputs, *, evidence_config=None,
+                      extra_attestation_targets: frozenset[str] = frozenset()) -> ValidatedEvidence:
     notes: list[tuple[str, str]] = []
     ref, ref_raw = _read(inputs.golden_reference, "INVALID_REFERENCE_METADATA", "Golden Reference metadata", MAX_METADATA_BYTES)
     insp, insp_raw = _read(inputs.inspection, "INVALID_INSPECTION_METADATA", "Inspection metadata", MAX_METADATA_BYTES)
@@ -361,16 +364,18 @@ def validate_evidence(inputs: ComparisonInputs, *, evidence_config=None) -> Vali
     known_devices = {d.obs_id for d in [*reference.perception.devices, *reference.perception.partial_devices]}
     if {d.reference_device_obs_id for d in model.devices} | {e.reference_device_obs_id for e in model.excluded_devices} != known_devices:
         raise EvidenceError("EVIDENCE_BINDING_MISMATCH", "Slot model does not account for every reference device.")
-    attestations = _attestations(inputs.absence_attestations, inspection, model, ref_id, str(version))
+    attestations = _attestations(inputs.absence_attestations, inspection, model, ref_id, str(version),
+                                 extra_attestation_targets)
     insp_digest = sha256_bytes(insp_raw) if insp_raw is not None else sha256_bytes(
         json.dumps(insp, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
     return ValidatedEvidence(reference, inspection, model, spatial_config, digest, digest_verified, insp_digest,
                              attestations, notes)
 
 
-def _attestations(values, inspection: SideEvidence, model: TerminalSlotModel, ref_id: str, version: str):
+def _attestations(values, inspection: SideEvidence, model: TerminalSlotModel, ref_id: str, version: str,
+                  extra_targets: frozenset[str] = frozenset()):
     out: dict[tuple[str, str], AbsenceAttestation] = {}
-    slot_ids = {s.slot_id for d in model.devices for s in d.slots()}
+    slot_ids = {s.slot_id for d in model.devices for s in d.slots()} | set(extra_targets)
     keys = {d.reference_device_key for d in model.devices}
     w, h = inspection.image.width, inspection.image.height
     for value in list(values or ())[:2048]:

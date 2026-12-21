@@ -88,9 +88,9 @@ def review_definitions(payload, user, project, perception):
     return result
 
 
-def terminal_review_proposals(perception, image):
+def terminal_review_proposals(perception, image, *, evidence=None):
     """Proposals remain provisional until an administrator explicitly confirms each row."""
-    phase = reference_evidence(perception, image, "draft", 1)
+    phase = evidence or reference_evidence(perception, image, "draft", 1)
     from spatial_engine import load_terminal_slot_model
     model = load_terminal_slot_model(phase["slot_model"])
     rows = []

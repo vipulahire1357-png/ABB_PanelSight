@@ -433,7 +433,7 @@ def test_submission_compares_asynchronously_and_results_remain_linked(workspace)
         for draft_id in ids:
             panels.process_device(draft_id)
     entered, release = threading.Event(), threading.Event()
-    compare = panels.compare_inspection_safely
+    compare = panels.compare_and_verify_safely
 
     def blocked_compare(inspection_id):
         entered.set()
@@ -443,7 +443,7 @@ def test_submission_compares_asynchronously_and_results_remain_linked(workspace)
 
     submit_url = reverse("webapp:panel_submit", args=[batch_id])
     queue_url = reverse("webapp:panel_queue")
-    with patch("webapp.services.panels.compare_inspection_safely", side_effect=blocked_compare):
+    with patch("webapp.services.panels.compare_and_verify_safely", side_effect=blocked_compare):
         try:
             response = client.post(submit_url, "{}", content_type="application/json")
             assert response.status_code == 200, response.content
