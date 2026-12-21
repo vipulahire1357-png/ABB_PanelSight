@@ -46,7 +46,7 @@
   {% if draft.perception.schema_version == 'panelsight.perception.v2' %}
   <details class="panel">
     <summary class="details-heading">Terminal configuration review</summary>
-    <p>Positions use device-relative coordinates from 0 to 1. Review each interval against the crop, enter its capacity and expected ferrule count, then confirm each reviewed row.</p>
+    <p>Positions use device-relative coordinates from 0 to 1. Enter capacity and expected ferrule counts for any terminal rows you can verify.</p>
     {% if terminal_admin %}
       {% for row in terminal_proposals %}
       <div class="terminal-review">
@@ -67,7 +67,6 @@
           </table>
           <button type="button" class="button secondary small" data-add-terminal>Add terminal</button>
         </div>
-        <label class="check-label"><input type="checkbox" data-terminal-confirm> I confirm these terminal positions, capacities and expected counts.</label>
       </div>
       {% empty %}<p>No eligible device rows are available for review.</p>{% endfor %}
       <template id="terminal-input-template"><tr data-terminal>
@@ -99,9 +98,9 @@
       {% endif %}
       {% if draft.perception.issues or draft.perception.model_issues or draft.perception.image_quality.warnings %}<div class="issue-list"><b>Engine review notes</b>{% for issue in draft.perception.issues %}<div class="issue-item {{ issue.severity }}"><code>{{ issue.code }}</code> {{ issue.message }}</div>{% endfor %}{% for issue in draft.perception.model_issues %}<div class="issue-item review">{{ issue }}</div>{% endfor %}{% for issue in draft.perception.image_quality.warnings %}<div class="issue-item info">Image: {{ issue }}</div>{% endfor %}</div>{% endif %}
       {% if draft.perception.schema_version != 'panelsight.perception.v2' %}
-      <div class="row-review" id="row-review" data-upper="{{ draft.perception.rows.upper|default:'' }}" data-lower="{{ draft.perception.rows.lower|default:'' }}" data-saved="{{ draft.row_dispositions|yesno:'yes,no' }}" data-unassigned="{{ draft.row_dispositions.unassigned_confirmed|default_if_none:'' }}"><h3>Row review</h3><p>Confirm rows with no detections or partial visibility. An unassigned item needs explicit review.</p><div class="row-review-controls"><label>Upper row<select class="row-disposition" data-row="upper"><option value="">Choose row state</option><option value="present">Present</option><option value="empty">Intentionally empty</option><option value="not_visible">Not visible</option><option value="partial">Partial</option></select></label><label>Lower row<select class="row-disposition" data-row="lower"><option value="">Choose row state</option><option value="present">Present</option><option value="empty">Intentionally empty</option><option value="not_visible">Not visible</option><option value="partial">Partial</option></select></label>{% if draft.perception.unassigned %}<label class="check-label"><input id="unassigned-confirm" type="checkbox"> I reviewed unassigned ferrules</label>{% endif %}</div></div>
+      <div class="row-review" id="row-review" data-upper="{{ draft.perception.rows.upper|default:'' }}" data-lower="{{ draft.perception.rows.lower|default:'' }}" data-saved="{{ draft.row_dispositions|yesno:'yes,no' }}" data-unassigned="{{ draft.row_dispositions.unassigned_confirmed|default_if_none:'' }}"><h3>Row review</h3><p>Check the row state when detections are absent or visibility is partial.</p><div class="row-review-controls"><label>Upper row<select class="row-disposition" data-row="upper"><option value="">Choose row state</option><option value="present">Present</option><option value="empty">Intentionally empty</option><option value="not_visible">Not visible</option><option value="partial">Partial</option></select></label><label>Lower row<select class="row-disposition" data-row="lower"><option value="">Choose row state</option><option value="present">Present</option><option value="empty">Intentionally empty</option><option value="not_visible">Not visible</option><option value="partial">Partial</option></select></label></div></div>
       {% endif %}
-      <div class="result-actions"><button id="save-corrections" class="button secondary" type="button" data-url="{% url 'webapp:correct' draft.id %}" data-revision="{{ draft.revision }}">Save corrections and refresh overlay</button><button id="cancel-edits" class="button secondary" type="button">Cancel unsaved edits</button>{% if not wiring_proposal %}<label class="check-label review-check"><input id="review-confirm" type="checkbox"> I reviewed the observations, annotations and row visibility</label>{% endif %}<button id="submit-reference" class="button primary" type="button" data-url="{% url 'webapp:submit' draft.id %}">Submit Golden Reference</button></div>
+      <div class="result-actions"><button id="save-corrections" class="button secondary" type="button" data-url="{% url 'webapp:correct' draft.id %}" data-revision="{{ draft.revision }}">Save corrections and refresh overlay</button><button id="cancel-edits" class="button secondary" type="button">Cancel unsaved edits</button><button id="submit-reference" class="button primary" type="button" data-url="{% url 'webapp:submit' draft.id %}" {% if wiring_required %}data-wiring-required{% endif %}>Submit Golden Reference</button></div>
     </div>
   </div>
   {% endif %}

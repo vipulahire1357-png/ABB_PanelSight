@@ -63,6 +63,8 @@ def setup(request):
                "references": refs, "generation_key": uuid.uuid4(),
                "advanced_preview_allowed": advanced_preview_allowed(request), "supersedes": supersedes}
     if draft and is_hierarchical(draft.perception) and draft.state == "ready":
+        from .services.phase5 import signature_required
+        context["wiring_required"] = signature_required()
         from .services.phase4 import project_admin, reference_evidence, terminal_review_proposals
         context["terminal_admin"] = project_admin(request.user, draft.project)
         try:
@@ -322,9 +324,6 @@ def _submission_errors(draft, payload):
     except Exception:
         return ["Generated perception metadata is invalid."]
     errors = []
-    review_rows = payload.get("review_rows", {})
-    if not isinstance(review_rows, dict):
-        review_rows = {}
     if result.status == ProcessingStatus.ERROR:
         errors.append("An ERROR result cannot be submitted.")
     if any(issue.severity == "error" for issue in result.issues):
@@ -350,8 +349,6 @@ def _submission_errors(draft, payload):
         box = observation.box_px
         if not image_info or not box or len(box) != 4 or not (0 <= box[0] < box[2] <= width and 0 <= box[1] < box[3] <= height):
             errors.append(f"{observation.obs_id} has a bounding box outside the canonical crop.")
-    if result.unassigned and not draft.row_dispositions.get("unassigned_confirmed"):
-        errors.append("Review and explicitly confirm the unassigned ferrule observations.")
     for row_name, observations_in_row in (("upper", result.upper), ("lower", result.lower)):
         disposition = draft.row_dispositions.get(row_name)
         row_state = result.rows.model_dump().get(row_name)
@@ -360,10 +357,8 @@ def _submission_errors(draft, payload):
             errors.append(f"{row_name.title()} row contains observations and cannot be marked {effective_disposition}.")
         if not observations_in_row and row_state not in {"empty", "not_visible", "partial"} and disposition not in {"empty", "not_visible", "partial"}:
             errors.append(f"Review the {row_name} row and mark it empty, not visible, or partial.")
-        if (effective_disposition in {"empty", "not_visible", "partial"} or (not observations_in_row and row_state in {"empty", "not_visible", "partial"})) and review_rows.get(row_name) is not True:
-            errors.append(f"Confirm review of the {row_name} row disposition.")
-    if payload.get("confirmed") is not True:
-        errors.append("Confirm that you reviewed the generated Golden Reference.")
+    if "confirmed" in payload and payload["confirmed"] is not True:
+        errors.append("Golden Reference submission was declined.")
     return errors
 
 @require_POST

@@ -287,7 +287,6 @@
     $$('.edit-status').forEach(field => { edits[field.dataset.obs] ||= {}; edits[field.dataset.obs].status = field.value; });
     const rowDispositions = {};
     $$('.row-disposition').forEach(field => { if (field.value) rowDispositions[field.dataset.row] = field.value; });
-    if ($('#unassigned-confirm')?.checked) rowDispositions.unassigned_confirmed = true;
     return {edits, rowDispositions};
   };
   const correctionButton = $('#save-corrections');
@@ -297,7 +296,6 @@
       const serverState = rowReview.dataset[field.dataset.row];
       if (serverState) field.value = serverState;
     });
-    if ($('#unassigned-confirm') && rowReview.dataset.unassigned === 'True') $('#unassigned-confirm').checked = true;
   }
   const initialCorrections = JSON.stringify(readCorrections());
   const saveCorrections = async (redirectAfter = true) => {
@@ -318,19 +316,12 @@
     if (!review) return;
     if (add) $('[data-terminal-list]', review).append($('#terminal-input-template').content.cloneNode(true));
     if (remove) remove.closest('[data-terminal]').remove();
-    $('[data-terminal-confirm]', review).checked = false;
-  });
-  document.addEventListener('input', event => {
-    if (event.target.closest('[data-terminal-row]')) {
-      const review = event.target.closest('.terminal-review');
-      $('[data-terminal-confirm]', review).checked = false;
-    }
   });
   $('#submit-reference')?.addEventListener('click', async event => {
     const button = event.currentTarget;
     const wiringReview = $('[data-wiring-approval]');
-    if (wiringReview ? !$('[data-wiring-confirm]', wiringReview)?.checked : !$('#review-confirm')?.checked) {
-      return showNotice('Confirm that you reviewed the configuration before submitting.', true);
+    if (button.hasAttribute('data-wiring-required') && (!wiringReview || !window.PanelSightWiringApproval)) {
+      return showNotice('Wiring configuration could not load. Reload the reference before submitting.', true);
     }
     button.disabled = true;
     try {
@@ -338,26 +329,20 @@
         if (JSON.stringify(readCorrections()) !== initialCorrections) {
           await saveCorrections(false);
           const url = new URL(location.href); url.searchParams.set('project', projectSelect?.value || '');
-          navigateWithNotice('Corrections saved. Review and approve the updated wiring configuration.', url);
+          navigateWithNotice('Corrections saved. Review the updated wiring configuration before submitting.', url);
           return;
         }
       } else {
         await saveCorrections(false);
       }
-      const correctButton = $('#save-corrections');
-      const rowReview = {};
-      $$('.row-disposition').forEach(field => { if (field.value) rowReview[field.dataset.row] = true; });
-      const payload = {confirmed: true, review_rows: rowReview};
+      const payload = {};
       const wiring = window.PanelSightWiringApproval?.collect();
       if (wiring) payload.wiring_approval = wiring;
-      if ($$('[data-v2-device-review]').length) {
-        payload.reviewed_devices = $$('[data-v2-device-review]:checked').map(field => field.value);
-        payload.reviewed_unassigned = $('#v2-unassigned-review')?.checked === true;
-      }
-      if ($('#unassigned-confirm')?.checked) payload.review_rows.unassigned_confirmed = true;
-      payload.terminal_reviews = $$('.terminal-review').filter(row => row.querySelector('[data-terminal-confirm]')?.checked).map(row => {
+      payload.terminal_reviews = $$('.terminal-review').flatMap(row => {
         const field = row.querySelector('[data-terminal-row]');
-        const terminals = $$('[data-terminal]', field).map(terminal => {
+        const inputs = $$('[data-terminal]', field);
+        if (!inputs.some(terminal => $('[data-capacity]', terminal).value || $('[data-count]', terminal).value)) return [];
+        const terminals = inputs.map(terminal => {
           const values = ['start', 'end', 'capacity', 'count'].map(key => {
             const input = $('[data-' + key + ']', terminal);
             if (!input.value || !input.checkValidity()) throw new Error('Enter every position, capacity and expected count before confirming.');
@@ -365,7 +350,7 @@
           });
           return {start: values[0], end: values[1], capacity: values[2], expected_ferrule_count: values[3]};
         });
-        return {reference_device_obs_id: field.dataset.device, row: field.dataset.row, terminals, confirmed: true};
+        return [{reference_device_obs_id: field.dataset.device, row: field.dataset.row, terminals}];
       });
       const data = await postJSON(button.dataset.url, payload);
       const admin = $('input[name="admin_name"]')?.value || '';

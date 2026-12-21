@@ -1,5 +1,5 @@
 {% comment %}Phase 5 wiring approval. Expects `wiring_proposal` from services.phase5.approval_proposal.
-Pre-populated rows; one explicit confirmation of the complete configuration.{% endcomment %}
+The Submit Golden Reference action approves the displayed configuration.{% endcomment %}
 {% if wiring_proposal %}
 <section class="wiring-approval" data-wiring-approval aria-label="Wiring configuration approval">
   <input type="hidden" data-wiring-token value="{{ wiring_proposal.token }}">
@@ -16,6 +16,7 @@ Pre-populated rows; one explicit confirmation of the complete configuration.{% e
       ({% for f in row.sequence %}{{ f.text|default:"?" }}{% if not forloop.last %} → {% endif %}{% empty %}empty{% endfor %})
       <label>Completeness
         <select data-completeness>
+          <option value=""{% if not row.proposed_completeness %} selected{% endif %}>Resolve row visibility</option>
           <option value="complete"{% if row.proposed_completeness == "complete" %} selected{% endif %}>Complete</option>
           <option value="empty"{% if row.proposed_completeness == "empty" %} selected{% endif %}>Visible and empty</option>
         </select>
@@ -42,8 +43,6 @@ Pre-populated rows; one explicit confirmation of the complete configuration.{% e
     </select>
   </div>
   {% endfor %}
-  <label class="wiring-confirm"><input type="checkbox" data-wiring-confirm> I confirm that every device, ID label and
-    upper and lower ferrule sequence shown is the complete, correct wiring configuration.</label>
 </section>
-<script src="{% load static %}{% static 'webapp/js/wiring_approval.js' %}"></script>
+<script src="{% load static %}{% static 'webapp/js/wiring_approval.js' %}?v=submit-action-1"></script>
 {% endif %}

@@ -95,8 +95,7 @@
     <input type="hidden" name="kind" value="{{ candidate.kind }}">
     <input type="hidden" name="target" value="{{ candidate.target }}">
     <input type="hidden" name="region" value="{{ candidate.region|join:',' }}">
-    <label class="check-label"><input type="checkbox" name="visible_empty" value="yes" required> I reviewed this exact region and confirm it is visible and empty.</label>
-    <button class="button secondary" type="submit">Record absence and compare again</button>
+    <button class="button secondary" type="submit" name="visible_empty" value="yes">Confirm region is visible and empty and compare again</button>
   </form>
   {% endfor %}
 </section>

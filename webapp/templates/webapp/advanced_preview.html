@@ -18,8 +18,7 @@
       </select></label>
       <label>Exclusion configuration (optional JSON)<textarea name="exclusions" rows="4" placeholder='{"ignore_regions": []}'>{{ exclusions_json }}</textarea></label>
       <p>Use pixel coordinates relative to the confirmed crop. Regions require a name, box_px and reason.</p>
-      <label class="check-label"><input type="checkbox" name="authorize_live" value="yes" required> I authorize sending this crop to ABBY for validation.</label>
-      <div class="form-actions"><button class="button primary" type="submit">Run advanced validation</button></div>
+      <div class="form-actions"><button class="button primary" type="submit" name="authorize_live" value="yes">Authorize ABBY and run advanced validation</button></div>
     </div>
   </form>
 </section>

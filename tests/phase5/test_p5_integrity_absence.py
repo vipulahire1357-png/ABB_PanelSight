@@ -186,13 +186,16 @@ def test_repeated_submission_has_identical_fingerprint():
 
 
 # ---------------------------------------------------------------- approval and tolerances
-def test_approval_requires_explicit_complete_confirmation_and_resolved_ocr():
+def test_approval_requires_complete_rows_and_resolved_ocr():
     ref = two()
     case = build_case(ref, ref, admin=False, tag="appr")
     meta = case.reference_meta
     prop = wiring_proposal(meta["perception"], case.reference_spatial, case.slot_model)
     assert prop["ready"] and [r["count"] for d in prop["devices"] for r in d["rows"]] == [2, 2, 2, 2]
     assert prop["devices"][0]["rows"][0]["sequence"][0]["text"] == "-X1-1"
+    approval = approval_from_payload({"wiring_approval": {"rows": approval_for(ref)["rows"]}},
+                                     approved_by="a", approved_at="t")
+    assert len(approval.rows) == 4
     with pytest.raises(ValueError):
         approval_from_payload({"wiring_approval": {"confirmed": False, "rows": []}}, approved_by="a", approved_at="t")
     with pytest.raises(SignatureError) as exc:
@@ -205,6 +208,18 @@ def test_approval_requires_explicit_complete_confirmation_and_resolved_ocr():
     bad[0] = replace(bad[0], upper=(bad[0].upper[0], replace(bad[0].upper[1], text=None, status="unreadable")))
     with pytest.raises(SignatureError):
         with_signature(build_case(bad, bad, admin=False, tag="apprbad"), bad)
+
+
+@pytest.mark.parametrize("visibility", ["uncertain", "partial", "not_visible", "empty"])
+def test_unresolved_reference_row_is_not_approved(visibility):
+    ref = two()
+    ref[0] = replace(ref[0], rows=(visibility, "present"))
+    case = build_case(ref, ref, admin=False, tag="row-" + visibility)
+    meta = case.reference_meta
+    proposal = wiring_proposal(meta["perception"], case.reference_spatial, case.slot_model)
+    assert proposal["devices"][0]["rows"][0]["proposed_completeness"] is None
+    with pytest.raises(SignatureError, match="visibility"):
+        with_signature(case, ref)
 
 
 def test_signature_preserves_order_geometry_and_does_not_fabricate_terminals():

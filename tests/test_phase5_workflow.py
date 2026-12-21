@@ -105,7 +105,7 @@ def _inspect_pilot(pilot_env, ref, specs):
     assert response.status_code == 200, response.content
     from webapp.models import InspectionDraft
     draft = InspectionDraft.objects.get(pk=response.json()["draft_id"])
-    response = post(client, "inspection_submit", [draft.id], {"revision": draft.revision, "confirmed": True})
+    response = post(client, "inspection_submit", [draft.id], {"revision": draft.revision})
     assert response.status_code == 200, response.content
     return Inspection.objects.get(source_draft=draft)
 
@@ -140,6 +140,44 @@ def test_pilot_reference_and_inspection_lifecycle(pilot_env):
             patch("webapp.services.phase5._execute") as targeted:
         assert compare_and_verify_safely(inspection.id) == "PASS"
         targeted.assert_not_called()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_submit_action_approves_displayed_wiring_without_checkboxes(pilot_env):
+    client, _, admin, _ = pilot_env
+    draft, payload = _generate_pilot(pilot_env, groups())
+    page = client.get(reverse("webapp:setup"))
+    assert b'data-wiring-approval' in page.content
+    assert b'data-wiring-required' in page.content
+    assert b'type="checkbox"' not in page.content
+    payload.pop("confirmed")
+    payload["wiring_approval"].pop("confirmed")
+    response = post(client, "submit", [draft.id], payload)
+    assert response.status_code == 200, response.content
+    reference = GoldenReference.objects.get(pk=response.json()["reference_id"])
+    signature = reference.metadata["phase5"]["wiring_signature"]
+    assert signature["approval"]["approved_by"] == admin.get_username()
+    assert len(signature["devices"]) == 3
+
+
+@pytest.mark.django_db(transaction=True)
+def test_submit_does_not_attest_missing_objects(pilot_env):
+    specs = groups()
+    reference = _approve_pilot(pilot_env, specs)
+    changed = list(specs)
+    changed[0] = replace(changed[0], upper=changed[0].upper[:1])
+    inspection = _inspect_pilot(pilot_env, reference, changed)
+    report = parse_report(inspection.current_comparison.result)
+    assert "SUSPECTED_MISSING_FERRULE" in {f.code for f in report.findings}
+    from webapp.models import AbsenceAttestationRecord
+    from webapp.services.absence_review import absence_candidates
+    assert not AbsenceAttestationRecord.objects.filter(inspection=inspection).exists()
+    candidate = next(c for c in absence_candidates(report) if c["kind"] == "ferrule_slot")
+    data = {"revision": str(inspection.current_comparison_id), "kind": candidate["kind"], "target": candidate["target"],
+            "region": ",".join(map(str, candidate["region"]))}
+    response = pilot_env[0].post(reverse("webapp:attest_absence", args=[inspection.id]), data)
+    assert response.status_code == 422
+    assert not AbsenceAttestationRecord.objects.filter(inspection=inspection).exists()
 
 
 @pytest.mark.django_db(transaction=True)

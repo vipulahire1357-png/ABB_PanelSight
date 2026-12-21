@@ -336,6 +336,10 @@ def build_wiring_signature(*, reviewed_perception: Mapping, original_perception:
             if completeness is None:
                 errors.append(f"Confirm the {row} row of {md.reference_device_key} as complete or empty.")
                 continue
+            visibility = getattr(dev.rows, row)
+            if visibility != ("empty" if completeness == "empty" else "present"):
+                errors.append(f"Resolve the {row} row visibility of {md.reference_device_key} before approval.")
+                continue
             if completeness == "empty" and members:
                 errors.append(f"The {row} row of {md.reference_device_key} contains ferrules and cannot be empty.")
                 continue

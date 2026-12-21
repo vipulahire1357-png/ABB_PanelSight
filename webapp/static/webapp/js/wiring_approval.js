@@ -13,13 +13,8 @@
       var v = el.querySelector("[data-owner]").value;
       if (v) { var p = v.split("|"); decisions.push({obs_id: el.dataset.ownership, device_obs_id: p[0], row: p[1]}); }
     });
-    var confirm = root.querySelector("[data-wiring-confirm]");
-    return {confirmed: !!(confirm && confirm.checked), token: root.querySelector("[data-wiring-token]").value,
+    return {token: root.querySelector("[data-wiring-token]").value,
             rows: rows, ownership_decisions: decisions};
   }
   window.PanelSightWiringApproval = {collect: collect};
-  document.addEventListener("change", function (event) {
-    var root = event.target.closest("[data-wiring-approval]");
-    if (root && !event.target.matches("[data-wiring-confirm]")) root.querySelector("[data-wiring-confirm]").checked = false;
-  });
 })();

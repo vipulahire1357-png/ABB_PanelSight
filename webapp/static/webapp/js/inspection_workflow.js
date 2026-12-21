@@ -104,12 +104,10 @@
   });
   $('#submit-inspection')?.addEventListener('click', async event => {
     const button = event.currentTarget;
-    if (!$('#confirm-inspection').checked) return message('Confirm that these observations represent what is visible in the inspected image.', true);
     if (!saveButton.hidden) return message('Save or cancel your label edits before submitting.', true);
-    if (!confirm('Submit this inspection and compare it with its Golden Reference?')) return;
     button.disabled = true; button.textContent = 'Saving and comparing…';
     try {
-      const data = await post(button.dataset.url, {revision: Number(button.dataset.revision), confirmed: true});
+      const data = await post(button.dataset.url, {revision: Number(button.dataset.revision)});
       sessionStorage.removeItem('panelsight-generation-key');
       location.assign('/inspect/');
     } catch (err) { message(err.message, true); button.disabled = false; button.textContent = 'Submit Inspection'; }

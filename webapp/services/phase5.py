@@ -86,7 +86,7 @@ def reference_signature(payload, user, draft, phase4, reference_id, version):
     from .phase4 import project_admin
     if not isinstance(payload, dict) or "wiring_approval" not in payload:
         if signature_required():
-            raise ValueError("Review and approve the complete wiring configuration.")
+            raise ValueError("Wiring configuration data is missing. Reload the reference and submit again.")
         return None
     if not project_admin(user, draft.project):
         raise PermissionError("An authenticated project administrator must approve the wiring configuration.")

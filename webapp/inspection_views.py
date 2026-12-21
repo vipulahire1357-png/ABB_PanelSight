@@ -306,13 +306,15 @@ def submit_inspection(request, draft_id):
         return _error("Submit this device through its panel.", 409)
     try:
         payload = json.loads(request.body or b"{}")
-        if not isinstance(payload, dict) or set(payload) != {"revision", "confirmed"}:
-            return _error("Submission request must contain only revision and confirmation.")
+        if not isinstance(payload, dict) or "revision" not in payload or set(payload) - {"revision", "confirmed"}:
+            return _error("Submission request must contain a revision.")
+        if payload.get("confirmed", True) is not True:
+            return _error("Inspection submission was declined.", 422)
         revision = int(payload["revision"])
-        if draft.state == InspectionDraft.State.SUBMITTED and payload["confirmed"] is True and revision == draft.revision:
+        if draft.state == InspectionDraft.State.SUBMITTED and revision == draft.revision:
             record = draft.inspection
         else:
-            record = publish_inspection(draft, confirmed=payload["confirmed"], expected_revision=revision)
+            record = publish_inspection(draft, confirmed=True, expected_revision=revision)
     except ValueError as exc:
         return _error(exc, 422 if "Confirm" in str(exc) or "failed" in str(exc) else 409)
     except (TypeError, KeyError, json.JSONDecodeError):

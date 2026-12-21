@@ -1,11 +1,10 @@
 """Module I - Golden Reference wiring approval support (Django-free).
 
-``wiring_proposal`` pre-populates everything an administrator must review in one screen:
+``wiring_proposal`` pre-populates the configuration for submission:
 devices, labels, ordered upper/lower sequences, proposed counts and completeness, the
 proposed tolerance regions (reference image pixels) and the explicit decisions that are
-still required (unresolved OCR, labels, ferrule ownership, excluded devices). Nothing is
-approved automatically: ``approval_from_payload`` requires one explicit confirmation of the
-complete configuration, and the server records the approver identity and time.
+still required (unresolved OCR, labels, ferrule ownership, excluded devices). The submission
+action approves the displayed configuration and the server records the approver and time.
 """
 from __future__ import annotations
 
@@ -77,9 +76,14 @@ def wiring_proposal(reviewed_perception: Mapping, spatial: Any, slot_model: Any,
                                      "tolerance_region_px": [int(round(x)) for x in region], "box_px": i["box_px"],
                                      "shared_position": len(g) > 1})
             rm = getattr(md, row)
+            visibility = getattr(dev.rows, row)
+            completeness = ("complete" if items and visibility == "present" else
+                            "empty" if not items and not getattr(dev, row) and visibility == "empty" else None)
+            if completeness is None:
+                blocking.append(f"Resolve the {row} row visibility and ferrule evidence of {md.reference_device_key}.")
             rows.append({"row": row, "count": len(items), "positions": len(groups),
-                         "proposed_completeness": "complete" if items else "empty",
-                         "reference_row_visibility": getattr(dev.rows, row), "sequence": sequence,
+                         "proposed_completeness": completeness,
+                         "reference_row_visibility": visibility, "sequence": sequence,
                          "terminal_basis": {"administrator": "admin_confirmed",
                                             "verified_geometry": "geometry_verified"}.get(rm.slot_source, "none"),
                          "needs_attention": getattr(dev.rows, row) not in ("present", "empty")})
@@ -95,10 +99,12 @@ def wiring_proposal(reviewed_perception: Mapping, spatial: Any, slot_model: Any,
 
 
 def approval_from_payload(payload: Mapping, *, approved_by: str, approved_at: str) -> Approval:
-    """Validate the administrator payload. The approver and time come from the server, never the client."""
+    """Validate the submitted configuration. The server records the approver and time."""
     data = payload.get("wiring_approval") if isinstance(payload, Mapping) else None
-    if not isinstance(data, Mapping) or data.get("confirmed") is not True:
-        raise ValueError("Confirm that the complete reviewed wiring configuration is correct.")
+    if not isinstance(data, Mapping):
+        raise ValueError("Wiring configuration data is missing. Reload the reference and submit again.")
+    if "confirmed" in data and data["confirmed"] is not True:
+        raise ValueError("Wiring approval was declined.")
     rows, decisions = data.get("rows"), data.get("ownership_decisions", [])
     if not isinstance(rows, list) or not isinstance(decisions, list) or len(rows) > 512 or len(decisions) > 512:
         raise ValueError("Wiring approval rows and decisions must be bounded lists.")

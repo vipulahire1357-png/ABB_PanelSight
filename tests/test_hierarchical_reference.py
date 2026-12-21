@@ -105,9 +105,10 @@ def test_reference_round_trip(tmp_path, kind, labels, missing):
         page = client.get(reverse("webapp:setup"), {"project": str(project.id)})
         assert page.status_code == 200
         for d in devices:
-            assert f'value="{d["obs_id"]}"' in page.content.decode()
+            assert d["obs_id"] in page.content.decode()
+        assert b'type="checkbox"' not in page.content
         assert client.get(reverse("webapp:draft_image", args=[draft.id, "annotated"])).status_code == 200
-        assert post_json(client, "submit", [draft.id], {"confirmed": True}).status_code == 422
+        assert post_json(client, "submit", [draft.id], {"confirmed": False}).status_code == 422
 
         # Correct a specific observation without altering any other device or the primary evidence.
         target = devices[-1]["upper"][0]["obs_id"]
@@ -127,7 +128,7 @@ def test_reference_round_trip(tmp_path, kind, labels, missing):
         with pytest.raises(ValueError):
             validate_reviewed(draft.original_perception, changed_geometry, draft.corrections)
 
-        submitted = post_json(client, "submit", [draft.id], review_payload(draft.perception))
+        submitted = post_json(client, "submit", [draft.id], {})
         assert submitted.status_code == 200, submitted.content
         ref = GoldenReference.objects.get(pk=submitted.json()["reference_id"])
         binding = get_reference_binding(project.id, ref.id)

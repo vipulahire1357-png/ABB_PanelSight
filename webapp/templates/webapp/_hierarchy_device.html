@@ -13,5 +13,4 @@
     {% for obs in device.unassigned %}{% include 'webapp/_hierarchy_label.html' with kind='Uncertain row' %}{% endfor %}
   </tbody></table></div>
   <p>Upper row {{ device.rows.upper }} · lower row {{ device.rows.lower }}</p>
-  {% if mode == 'reference' and not wiring_proposal %}<label class="check-label"><input type="checkbox" data-v2-device-review value="{{ device.obs_id }}"> Reviewed {{ device.obs_id }} and its rows</label>{% endif %}
 </section>

@@ -70,8 +70,8 @@ def review_definitions(payload, user, project, perception):
     result, seen = [], set()
     timestamp = timezone.now().isoformat()
     for row in rows:
-        if not isinstance(row, dict) or row.get("confirmed") is not True:
-            raise ValueError("Each submitted terminal row requires explicit confirmation.")
+        if not isinstance(row, dict) or row.get("confirmed", True) is not True:
+            raise ValueError("A submitted terminal row was declined or is invalid.")
         key = (row.get("reference_device_obs_id"), row.get("row"))
         if key[0] not in known or key[1] not in ("upper", "lower") or key in seen:
             raise ValueError("Terminal review refers to an unknown or duplicate device row.")

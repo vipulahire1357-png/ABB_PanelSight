@@ -76,7 +76,7 @@
       <div class="inspection-status-notes"><b>Processing status: {{ draft.perception.status }}</b><span>Processing uncertainty is not a manufacturing result. No PASS or FAIL comparison has been performed.</span></div>
       {% if draft.perception.issues or draft.perception.model_issues or draft.perception.image_quality.warnings %}<div class="issue-list"><b>Warnings and structural notes</b>{% for issue in draft.perception.issues %}<div class="issue-item {{ issue.severity }}"><code>{{ issue.code }}</code> {{ issue.message }}</div>{% endfor %}{% for issue in draft.perception.model_issues %}<div class="issue-item review">{{ issue }}</div>{% endfor %}{% for issue in draft.perception.image_quality.warnings %}<div class="issue-item info">Image: {{ issue }}</div>{% endfor %}</div>{% endif %}
       <div class="edit-actions"><button id="edit-inspection" class="button secondary" type="button" {% if draft.state != 'ready' %}disabled{% endif %}>Edit</button><button id="save-inspection-edits" class="button primary" type="button" data-url="{% url 'webapp:inspection_correct' draft.id %}" data-revision="{{ draft.revision }}" hidden>Save Changes</button><button id="cancel-inspection-edits" class="button secondary" type="button" hidden>Cancel</button></div>
-      {% if draft.state == 'ready' %}<div class="inspection-submit-row"><label class="check-label"><input id="confirm-inspection" type="checkbox"> I confirm these observations represent what is visible in the inspected image.</label><button id="submit-inspection" class="button primary" type="button" data-url="{% url 'webapp:inspection_submit' draft.id %}" data-revision="{{ draft.revision }}">Submit Inspection</button></div>{% endif %}
+      {% if draft.state == 'ready' %}<div class="inspection-submit-row"><button id="submit-inspection" class="button primary" type="button" data-url="{% url 'webapp:inspection_submit' draft.id %}" data-revision="{{ draft.revision }}">Submit Inspection</button></div>{% endif %}
     </div>
   </div>
   {% endif %}
@@ -85,4 +85,4 @@
 
 {% include 'webapp/_camera_dialog.html' %}
 {% endblock %}
-{% block scripts %}<script src="{% static 'webapp/js/inspection_workflow.js' %}" defer></script>{% endblock %}
+{% block scripts %}<script src="{% static 'webapp/js/inspection_workflow.js' %}?v=submit-action-1" defer></script>{% endblock %}
