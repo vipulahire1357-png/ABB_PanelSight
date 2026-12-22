@@ -16,7 +16,7 @@
       <span>{{ row.counts.matches }} matches · {{ row.counts.defects }} defects{% if row.counts.incomplete %} · {{ row.counts.incomplete }} incomplete{% endif %}{% if row.counts.failed %} · {{ row.counts.failed }} processing errors{% endif %}</span>
       {% if row.batch.state == 'submitted' %}<span>{{ row.counts.pending_comparisons }} comparisons pending{% if row.counts.comparison_errors %} · {{ row.counts.comparison_errors }} comparison errors{% endif %}</span>{% endif %}
     </div>
-    {% if row.batch.state == 'ready' %}<p class="action-note">Submit all inspected images to the existing Comparison Engine without reviewing or confirming individual devices.</p>{% endif %}
+    {% if row.batch.state == 'ready' %}<p class="action-note">Submit the panel images for comparison.</p>{% endif %}
   </div>
   <details class="panel-details-row" data-panel-details>
     <summary class="button secondary small"><span class="when-closed">Open</span><span class="when-open">Close</span></summary>

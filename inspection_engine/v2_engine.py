@@ -1,6 +1,8 @@
 """Opt-in hierarchical perception engine using the existing ABBY transport."""
 from __future__ import annotations
 
+from .exceptions import ImageRecaptureRequired
+
 import asyncio
 import logging
 import math
@@ -132,6 +134,9 @@ class AdvancedInspectionEngine(InspectionEngine):
             result.image_quality = ImageQuality(blur_score=q.blur_score, mean_brightness=q.mean_brightness,
                                                 clipped_fraction=q.clipped_fraction, dark_fraction=q.dark_fraction,
                                                 warnings=q.warnings)
+            from .quality_policy import recapture_reason
+            if reason := recapture_reason(result.image_quality):
+                raise ImageRecaptureRequired(reason)
             if self._client is None:
                 raise RuntimeError("Engine client not initialized")
             try:
@@ -177,6 +182,9 @@ class AdvancedInspectionEngine(InspectionEngine):
                 with Stopwatch() as sw:
                     out.annotated_bgr = await asyncio.to_thread(annotate_v2, rgb, result)
                 rec.set("annotation_s", sw.elapsed)
+        except ImageRecaptureRequired as exc:
+            result.status = ProcessingStatus.ERROR
+            result.issues = [V2Issue(code=IssueCode.PROVIDER_ISSUE, message=str(exc))]
         except PanelSightError as exc:
             result.status = ProcessingStatus.ERROR
             result.error = ErrorInfo(code=exc.code, message=redact(exc, s.secrets())[:1000])

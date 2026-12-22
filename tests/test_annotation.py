@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 import pytest
 
-from inspection_engine.annotation import (COLOR_ATTENTION, COLOR_DEVICE, COLOR_DEVICE_ID, COLOR_OK, annotate,
+from inspection_engine.annotation import (COLOR_UNRESOLVED, COLOR_DEVICE, COLOR_DEVICE_ID, COLOR_OK, annotate,
                                           annotate_from_files, ascii_label)
 from inspection_engine.config import Settings
 from inspection_engine.schemas import ImageInfo, PerceptionResult, ProcessingStatus, ProviderInfo
@@ -36,13 +36,13 @@ def test_boxes_drawn_at_exact_pixels_and_original_untouched():
     assert tuple(out[(uy0 + uy1) // 2, ux0]) == COLOR_OK
 
 
-def test_unreadable_drawn_yellow():
+def test_unreadable_drawn_neutral():
     data = synthetic_response()
     data["upper"][0] = {"id": None, "box": data["upper"][0]["box"], "status": "unreadable"}  # rightmost (L3)
     out = annotate(make_synthetic_image(), build(data))
     x0, y0, x1, y1 = SYN_UPPER["-BAR1-L3"]
     column = out[y0:y1, x0]
-    assert any(tuple(p) == COLOR_ATTENTION for p in column)
+    assert any(tuple(p) == COLOR_UNRESOLVED for p in column)
 
 
 def test_labels_match_metadata_ids():

@@ -106,7 +106,7 @@ class ComparisonIntegrationTests(TestCase):
         self.assertEqual(self.inspection.comparison_status, "PASS")
         record = ComparisonResult.objects.get(inspection=self.inspection)
         self.assertEqual(record.status, "PASS")
-        self.assertEqual(record.result["schema_version"], "panelsight.comparison.v2")
+        self.assertEqual(record.result["schema_version"], "panelsight.comparison.v3")
         self.assertTrue(record.result_path.startswith(f"Comparisons/{self.inspection.id}/"))
         published = self._class_folder(self.reference.id) / record.result_path
         self.assertTrue(published.is_file())

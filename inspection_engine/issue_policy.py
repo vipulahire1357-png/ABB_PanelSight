@@ -47,7 +47,8 @@ def operator_category(code: str, category: str) -> str:
 
 
 def operator_finding(finding) -> bool:
-    return not is_technical(finding.code)
+    hidden = {"UNREADABLE_DEVICE_LABEL", "UNREADABLE_DEVICE_ID", "UNREADABLE_FERRULE_ID", "OCR_CONFUSABLE", "OCCLUSION"}
+    return not is_technical(finding.code) and finding.code not in hidden
 
 
 def redundant_ferrule_observations(observations) -> dict[str, str]:

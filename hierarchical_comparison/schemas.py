@@ -364,6 +364,11 @@ class HierarchicalComparisonResult(_Strict):
 
 
 def expected_status(result: HierarchicalComparisonResult) -> Verdict:
+    if result.schema_version == "panelsight.hierarchical_comparison.v4":
+        from inspection_engine.quality_policy import decision
+        cats = {f.category for f in result.findings}
+        return Verdict(decision(error="error" in cats, defect="defect" in cats or any(d.verdict == Verdict.FAIL for d in result.devices),
+                                complete=bool(result.devices) and "incomplete" not in cats and all(d.verdict == Verdict.PASS for d in result.devices)))
     cats = {f.category for f in result.findings}
     if "error" in cats:
         return Verdict.ERROR
@@ -380,7 +385,7 @@ def compute_summary(result: HierarchicalComparisonResult) -> Summary:
     cs = [c.status for c in result.correspondences]
     summary_type = Summary
     extra = {}
-    if getattr(result, "schema_version", None) == "panelsight.hierarchical_comparison.v3":
+    if getattr(result, "schema_version", None) in ("panelsight.hierarchical_comparison.v3", "panelsight.hierarchical_comparison.v4"):
         from .schemas_v3 import SummaryV3
         summary_type = SummaryV3
         extra = {"devices_incomplete": sum(d.verdict == Verdict.INCOMPLETE for d in result.devices),

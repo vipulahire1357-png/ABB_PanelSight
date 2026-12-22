@@ -15,6 +15,7 @@ from typing import Iterable
 
 from inspection_engine.coordinates import iou
 from inspection_engine.issue_policy import is_technical, redundant_ferrule_observations
+from inspection_engine.quality_policy import recapture_reason
 from inspection_engine.v2_labels import label_assessment
 from inspection_engine.v2_schemas import IssueCode
 from spatial_engine.geometry import DeviceFrame, center
@@ -196,6 +197,14 @@ class Comparator:
                 "reference_device_key": model.reference_device_key if model else None,
                 "inspection_device_obs_id": p.insp.obs_id if p.insp else None}
 
+    def verified_ocr(self, obs_id, text):
+        """A second, bound reading must agree with the primary text."""
+        d = self.decisions.get(obs_id)
+        return bool(d and not d.review_required and d.finding and d.finding.ocr_status == "ok"
+                    and normalize(d.finding.text) == normalize(text) and normalize(text)
+                    and any(t.task in ("ferrule_ocr", "device_label") and
+                            t.outcome in ("confirmed", "resolved") and not t.review_required for t in d.tasks))
+
     def effective(self, obs_id: str) -> Obs:
         o = self.insp_obs[obs_id]
         human = obs_id in self.ev.inspection.corrected_obs_ids
@@ -244,6 +253,9 @@ class Comparator:
 
     # ------------------------------------------------------------------ run
     def run(self):
+        if reason := recapture_reason(self.ev.inspection.perception.image_quality):
+            self._inconclusive("image_recapture_required", reason)
+            return [], [], [], self.f.sorted()
         self._global_findings()
         if not self.pairings:
             self._inconclusive("no_reference_devices", "No required reference devices could be compared.")
@@ -316,10 +328,25 @@ class Comparator:
         if p.status == "matched":
             frame = self.insp_frames.get(p.insp.obs_id)
             if p.ref.device_type != p.insp.device_type:
-                self.f.add("AMBIGUOUS_DEVICE_TYPE", "type_differs_at_corresponding_position",
-                           "Device type estimate differs from the reference.", evidence="uncertain", row="device", **ids,
-                           expected_value=p.ref.device_type, observed_value=p.insp.device_type,
-                           observed_box_px=ibox(p.insp.box), expected_box_px=ibox(p.ref.box))
+                rd, observed = self.ref_devices[p.ref.obs_id], self.insp_devices[p.insp.obs_id]
+                known = (p.ref.device_type in SUPPORTED and p.insp.device_type in SUPPORTED
+                         and p.reliable and p.ref.reliable and p.insp.reliable and frame
+                         and frame.reliability == "reliable" and rd.boundary == observed.boundary == "clear"
+                         and IssueCode.UNCERTAIN_DEVICE_TYPE not in rd.issues
+                         and IssueCode.UNCERTAIN_DEVICE_TYPE not in observed.issues)
+                fid = self.f.add("WRONG_DEVICE_TYPE" if known else "AMBIGUOUS_DEVICE_TYPE",
+                                 "type_differs_at_corresponding_position",
+                                 "Device type differs from the reference." if known else "Device type could not be reliably identified.",
+                                 evidence=None if known else "uncertain", row="device", **ids,
+                                 expected_value=p.ref.device_type, observed_value=p.insp.device_type,
+                                 observed_box_px=ibox(p.insp.box), expected_box_px=ibox(p.ref.box))
+                self._attach(p, fid)
+                if not known:
+                    self._attach(p, self._inconclusive("device_type_unresolved", "Device type could not be reliably identified.",
+                                                       row="device", **ids))
+            elif p.ref.device_type not in SUPPORTED:
+                self._attach(p, self._inconclusive("device_type_unresolved", "Device type could not be reliably identified.",
+                                                   row="device", **ids))
             if frame is None or frame.eligibility != "eligible":
                 self._attach(p, self.f.add("PARTIAL_VISIBILITY", "inspection_device_not_eligible",
                                            "Inspection device is partially visible; terminals are not compared.",
@@ -554,7 +581,7 @@ class Comparator:
         verdict = compare_text(exp_text, o.text)
         if verdict == "match":
             self.label_results[key] = LabelComparison(status="CORRECT", verdict=Verdict.PASS, **base)
-        elif verdict == "confusable":
+        elif verdict == "confusable" and not self.verified_ocr(o.obs_id, o.text):
             review("OCR_CONFUSABLE", "ocr_confusable_characters",
                    "Observed label differs only by OCR-confusable characters.", "OCR_CONFUSABLE")
         else:
@@ -924,7 +951,7 @@ class Comparator:
                 o, e = sw.obs_left.pop(0), sw.exp_left.pop(0)
                 ok = sw.verified and o.placement == "verified" and not sw.blocked
                 verdict = compare_text(e.text, o.text)
-                if verdict == "confusable":
+                if verdict == "confusable" and not self.verified_ocr(o.obs_id, o.text):
                     code, reason = "OCR_CONFUSABLE", "ocr_confusable_characters"
                 elif ok:
                     code, reason = "WRONG_FERRULE_ID", "identity_differs_at_verified_terminal"

@@ -125,7 +125,7 @@ def test_inspection_reports_only_confirmed_missing_label_and_preserves_rows(tmp_
         assert len(record.perception["devices"]) == 5
         assert record.perception["devices"][1]["upper"][0]["text"] == "-F202-1"
         report = ComparisonResult.objects.get(inspection=record).result
-        assert report["schema_version"] == "panelsight.hierarchical_comparison.v3"
+        assert report["schema_version"] == "panelsight.hierarchical_comparison.v4"
         assert report["summary"]["inspection_devices"] == 5
         assert report["status"] != "ERROR"
         assert any(f["code"] == "MISSING_DEVICE_LABEL" and f["inspection_device_obs_id"] == "D02"
@@ -145,7 +145,8 @@ def test_legacy_reference_uses_legacy_engine_for_new_inspection(tmp_path):
     with Image.open(io.BytesIO(image)) as source:
         source.resize((400, 300)).save(small, format="PNG")
     from .test_inspections import perception_for
-    def legacy(content, name):
+    def legacy(content, name, *, verify):
+        assert verify is True
         data = perception_for(content)
         data["image"].update(original_width=900, original_height=600, sent_width=900, sent_height=600)
         return data, b"overlay"
@@ -163,6 +164,6 @@ def test_legacy_reference_uses_legacy_engine_for_new_inspection(tmp_path):
         assert submitted.status_code == 200, submitted.content
         record = Inspection.objects.get(source_draft=draft)
         assert record.perception["device_id"]["text"]
-        assert ComparisonResult.objects.get(inspection=record).schema_version == "panelsight.comparison.v2"
+        assert ComparisonResult.objects.get(inspection=record).schema_version == "panelsight.comparison.v3"
         assert client.get(reverse("webapp:inspection_review", args=[record.id])).status_code == 200
         assert fake.call_count == 1

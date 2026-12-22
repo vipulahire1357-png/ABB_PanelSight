@@ -36,8 +36,10 @@ from .schemas import (ALGORITHM_VERSION, CATEGORY_OF, COMPARISON_SCHEMA_VERSION,
                       ComparisonStatus, Correspondence, EvidenceInfo, FieldComparison, IssueRecord, Metrics,
                       LocalizationItem, ObservedResult, PositionResult, Reliability, RowSummary, compute_summary)
 from .schemas_v2 import ALGORITHM_VERSION_V2, COMPARISON_SCHEMA_VERSION_V2
+from .schemas_v3 import ALGORITHM_VERSION_V3, COMPARISON_SCHEMA_VERSION_V3
 from .decision import current_result
 from .uncertainty import INFO_CODES, assess_observation, spatial_flags
+from inspection_engine.quality_policy import recapture_reason
 
 ROWS = ("upper", "lower")
 FINGERPRINT_NAMESPACE = uuid.UUID("6f1b2a4e-9d3c-4e55-8a77-50c0a1f4b001")
@@ -228,7 +230,7 @@ def _str(v):
 
 def fingerprint(inspection_id, info: EvidenceInfo, config: ComparisonConfig, options: ComparisonOptions, *, error=None) -> str:
     payload = {
-        "schema": COMPARISON_SCHEMA_VERSION_V2, "algorithm": ALGORITHM_VERSION_V2, "config_digest": config.digest(),
+        "schema": COMPARISON_SCHEMA_VERSION_V3, "algorithm": ALGORITHM_VERSION_V3, "config_digest": config.digest(),
         "options": options.model_dump(mode="json"), "inspection_id": inspection_id,
         "reference_metadata_sha256": info.reference_metadata_sha256, "reference_image_sha256": info.reference_image_sha256,
         "inspection_metadata_sha256": info.inspection_metadata_sha256, "inspection_image_sha256": info.inspection_image_sha256,
@@ -272,6 +274,8 @@ class _Run:
                          diagnostics={"problem": problem})
         self._reference_gate()
         self._inspection_globals()
+        if not self.quality_ok:
+            return self._recapture_result()
         self.device = self._device()
         self.device_id = self._device_id()
         ta = time.perf_counter()
@@ -283,6 +287,35 @@ class _Run:
         self._unassigned()
         self.timings["matching_ms"] = round((time.perf_counter() - tm) * 1000, 3)
         return self._finalize()
+
+    def _recapture_result(self):
+        """Retain evidence bindings without comparing an unusable image."""
+        ev, cfg = self.ev, self.cfg
+        info = EvidenceInfo(
+            reference_metadata_sha256=ev.reference_digest, reference_metadata_digest_verified=ev.reference_digest_verified,
+            reference_image_sha256=ev.ref_image_sha, reference_image_verified=ev.ref_image_verified,
+            inspection_metadata_sha256=ev.inspection_digest, inspection_image_sha256=ev.insp_image_sha,
+            inspection_image_verified=ev.insp_image_verified,
+            reference_evidence_sha256=hashlib.sha256(f"{ev.reference_digest}:{ev.ref_image_sha}".encode()).hexdigest(),
+            inspection_evidence_sha256=hashlib.sha256(f"{ev.inspection_digest}:{ev.insp_image_sha}".encode()).hexdigest())
+        fp = fingerprint(_g(ev.inspection, "inspection_id"), info, cfg, self.opt)
+        errors = [IssueRecord(issue_id=f"error-{n:03d}", code=i.code, category="error",
+                              evidence="integrity", message=i.message)
+                  for n, i in enumerate(self.issues) if CATEGORY_OF.get(i.code) == "error"]
+        reason = recapture_reason(self.insp.image_quality)
+        incomplete = [IssueRecord(issue_id="recapture-required", code="INSPECTION_INCOMPLETE",
+                                  category="incomplete", evidence="uncertain", message=reason)]
+        status = ComparisonStatus.ERROR if errors else ComparisonStatus.INCOMPLETE
+        data = dict(comparison_id=str(uuid.uuid5(FINGERPRINT_NAMESPACE, fp)), fingerprint=fp,
+                    revision=self.opt.revision, created_at=_now(), config_version=cfg.config_version,
+                    config_digest=cfg.digest(), options=self.opt.model_dump(mode="json"),
+                    **_identity(ev.reference, ev.inspection), status=status, status_reason=reason,
+                    incomplete_issues=incomplete, errors=errors, evidence=info,
+                    corrections={"reference": self.ref_audit.to_dict(), "inspection": self.insp_audit.to_dict()})
+        from .schemas_v3 import ComparisonResultV3
+        data["summary"] = compute_summary(ComparisonResultV3.model_construct(**data))
+        data["metrics"] = Metrics(total_comparison_ms=round((time.perf_counter() - self.t0) * 1000, 3))
+        return ComparisonResultV3.model_validate(data)
 
     # ---------------------------------------------------------------- reference quality gate
     def _reference_gate(self) -> None:
@@ -403,9 +436,10 @@ class _Run:
             self.add("MULTIPLE_CANDIDATE_DEVICES", "uncertain",
                      "More than one device may be visible; the target device is not uniquely identified.",
                      diagnostics={"devices_reported": p.devices_reported})
-        self.quality_ok = not p.image_quality.warnings
-        if p.image_quality.warnings and self.cfg.image_quality_warnings_block_pass:
-            self.add("IMAGE_QUALITY_WARNING", "uncertain", "Inspection image quality warnings: " + ", ".join(p.image_quality.warnings) + ".",
+        reason = recapture_reason(p.image_quality)
+        self.quality_ok = reason is None
+        if reason:
+            self.add("COMPARISON_INCONCLUSIVE", "uncertain", reason,
                      diagnostics={"warnings": list(p.image_quality.warnings), "thresholds_provisional": p.image_quality.thresholds_provisional})
         self.complete_ok = not (set(p.response_flags) & COMPLETENESS_FLAGS)
         if not self.complete_ok:
@@ -494,7 +528,7 @@ class _Run:
             return FieldComparison(status="MATCH", explanation="Device ID matches exactly.", **fc)
         if ocr_confusable(expected, did.text, self.cfg.ocr_confusable_pairs) and not rel.human_corrected:
             return self._field("AMBIGUOUS_DEVICE_ID", "suspected",
-                               f"Observed device ID {did.text!r} differs from {expected!r} only by OCR-confusable characters; human confirmation required.", "device_id", fc)
+                               f"Observed device ID {did.text!r} differs from {expected!r} only by OCR-confusable characters. The reading remains unconfirmed.", "device_id", fc)
         return self._field("WRONG_DEVICE_ID", "confirmed", f"Expected device ID {expected!r} but observed {did.text!r}.", "device_id", fc)
 
     def _field(self, code, evidence, message, row, fc) -> FieldComparison:
@@ -743,7 +777,7 @@ class _Run:
         elif confusable and not rel.human_corrected:
             status = code = "AMBIGUOUS_FERRULE_ID"
             evidence = "suspected"
-            msg = f"Read {obs.text!r} differs from expected {pos.expected_label!r} only by OCR-confusable characters; human confirmation required."
+            msg = f"Read {obs.text!r} differs from expected {pos.expected_label!r} only by OCR-confusable characters. The reading remains unconfirmed."
         else:
             status = "WRONG_FERRULE_ID"
             code, evidence = "WRONG_FERRULE_ID", "confirmed"

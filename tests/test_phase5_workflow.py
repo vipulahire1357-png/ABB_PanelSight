@@ -14,7 +14,8 @@ class WiringPresentationTests(SimpleTestCase):
         report = run(case)
         pres = wiring_presentation(report)
         html = render_to_string("webapp/_wiring_rows.html", {"wiring": pres})
-        self.assertIn("Recapture or reprocess", html)
+        self.assertIn("Recapture required", html)
+        self.assertNotIn("required_ferrule_not_observed", html)
         self.assertEqual(pres["diagnostics"], [])                     # technical diagnostics hidden from operators
 
     def test_v2_report_round_trip_through_reporting(self):
@@ -120,12 +121,12 @@ def test_pilot_reference_and_inspection_lifecycle(pilot_env):
     inspection = _inspect_pilot(pilot_env, ref, specs)
     first = ComparisonResult.objects.get(inspection=inspection)
     report = parse_report(first.result)
-    assert report.schema_version == "panelsight.hierarchical_comparison.v3"
+    assert report.schema_version == "panelsight.hierarchical_comparison.v4"
     assert report.status.value == "PASS", report.status_reason
     assert inspection.metadata["golden_reference"]["wiring_signature_sha256"] == signature["signature_sha256"]
     assert all(r.status == "MATCH" for d in report.wiring for r in (d.upper, d.lower))
     page = pilot_env[0].get(reverse("webapp:inspection_review", args=[inspection.id]))
-    assert page.status_code == 200 and b"expected sequence" in page.content
+    assert page.status_code == 200 and b"Expected ID" in page.content
     assert compare_inspection(inspection.id).fingerprint == report.fingerprint
     compare_inspection(inspection.id, new_revision=True)
     first.refresh_from_db()
@@ -168,15 +169,15 @@ def test_submit_does_not_attest_missing_objects(pilot_env):
     changed[0] = replace(changed[0], upper=changed[0].upper[:1])
     inspection = _inspect_pilot(pilot_env, reference, changed)
     report = parse_report(inspection.current_comparison.result)
-    assert any(f.supporting_evidence.get("diagnostic_code") == "SUSPECTED_MISSING_FERRULE" for f in report.findings)
+    assert any(f.reason_code == "required_ferrule_not_observed" for f in report.findings)
     from webapp.models import AbsenceAttestationRecord
-    from webapp.services.absence_review import absence_candidates
+    from tests.phase5.helpers import missing_ferrule_candidate
     assert not AbsenceAttestationRecord.objects.filter(inspection=inspection).exists()
-    candidate = next(c for c in absence_candidates(report) if c["kind"] == "ferrule_slot")
+    candidate = missing_ferrule_candidate(report)
     data = {"revision": str(inspection.current_comparison_id), "kind": candidate["kind"], "target": candidate["target"],
             "region": ",".join(map(str, candidate["region"]))}
     response = pilot_env[0].post(reverse("webapp:attest_absence", args=[inspection.id]), data)
-    assert response.status_code == 422
+    assert response.status_code == 410
     assert not AbsenceAttestationRecord.objects.filter(inspection=inspection).exists()
 
 
@@ -244,7 +245,7 @@ def test_missing_label_can_be_saved_without_confirming_absence(pilot_env):
 
 @pytest.mark.parametrize("change,expected", [
     ("wrong", "WRONG_FERRULE_ID"), ("swap", "SWAPPED_FERRULES"),
-    ("missing", "INSPECTION_INCOMPLETE"), ("device", "WRONG_DEVICE_ID"),
+    ("missing", "INSPECTION_INCOMPLETE"), ("device", "WRONG_DEVICE_LABEL"),
 ])
 @pytest.mark.django_db(transaction=True)
 def test_pilot_defects_are_persisted(pilot_env, change, expected):
@@ -315,9 +316,9 @@ def test_absence_claim_prevents_duplicate_paid_requests(pilot_env):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_failed_absence_claim_is_not_retried_and_admin_can_attest(pilot_env):
+def test_failed_absence_claim_is_not_retried_or_manually_confirmed(pilot_env):
     from adaptive_verification.absence import AbsenceConfig
-    from webapp.services.absence_review import absence_candidates
+    from tests.phase5.helpers import missing_ferrule_candidate
     from webapp.services.phase5 import verify_absences
 
     specs = groups()
@@ -334,13 +335,13 @@ def test_failed_absence_claim_is_not_retried_and_admin_can_attest(pilot_env):
     assert AbsenceVerificationRecord.objects.get(inspection=inspection).state == AbsenceVerificationRecord.State.FAILED
     inspection.refresh_from_db()
     report = parse_report(inspection.current_comparison.result)
-    candidate = next(c for c in absence_candidates(report) if c["kind"] == "ferrule_slot")
+    candidate = missing_ferrule_candidate(report)
     data = {"revision": str(inspection.current_comparison_id), "kind": candidate["kind"], "target": candidate["target"],
             "region": ",".join(map(str, candidate["region"])), "visible_empty": "yes"}
     response = pilot_env[0].post(reverse("webapp:attest_absence", args=[inspection.id]), data)
-    assert response.status_code == 302, response.content
+    assert response.status_code == 410, response.content
     inspection.refresh_from_db()
-    assert "MISSING_FERRULE" in {f.code for f in parse_report(inspection.current_comparison.result).findings}
+    assert "MISSING_FERRULE" not in {f.code for f in parse_report(inspection.current_comparison.result).findings}
 
 
 @pytest.mark.django_db(transaction=True)
@@ -370,4 +371,4 @@ def test_panel_batch_uses_signed_reference(pilot_env):
     from webapp.services.phase5 import compare_and_verify_safely
     assert compare_and_verify_safely(inspection.id) == "PASS"
     inspection.refresh_from_db()
-    assert parse_report(inspection.current_comparison.result).schema_version == "panelsight.hierarchical_comparison.v3"
+    assert parse_report(inspection.current_comparison.result).schema_version == "panelsight.hierarchical_comparison.v4"

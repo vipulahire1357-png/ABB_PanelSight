@@ -174,6 +174,6 @@ class HierarchicalComparisonResultV2(HierarchicalComparisonResult):
                     raise ValueError("A matching row cannot carry findings")
                 if r.status == "MATCH" and any(f.status != "MATCH" for f in r.ferrules):
                     raise ValueError("A matching row requires matching ferrules")
-        if self.wiring_summary != wiring_summary(self.wiring, modern=self.schema_version == "panelsight.hierarchical_comparison.v3"):
+        if self.wiring_summary != wiring_summary(self.wiring, modern=self.schema_version in ("panelsight.hierarchical_comparison.v3", "panelsight.hierarchical_comparison.v4")):
             raise ValueError("Wiring summary contradicts the wiring records")
         return self

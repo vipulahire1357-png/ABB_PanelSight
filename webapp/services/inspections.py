@@ -119,7 +119,7 @@ def get_reference_binding(project_id, reference_id) -> ReferenceBinding:
 
 def run_inspection(crop_bytes: bytes, filename: str):
     """Use the legacy perception service for a legacy reference."""
-    return inspect_bytes(crop_bytes, filename)
+    return inspect_bytes(crop_bytes, filename, verify=True)
 
 def run_hierarchical_inspection(crop_bytes: bytes, filename: str):
     return inspect_hierarchical_bytes(crop_bytes, filename)

@@ -89,7 +89,7 @@ def test_distinct_extra_is_confirmed_even_with_partial_visibility_estimate():
 def test_policy_version_changes_fingerprint_and_preserves_integrity():
     case = v5(two(), two(), tag="policy-fingerprint")
     result = run(case)
-    assert result.algorithm_version.endswith("3.0.0")
+    assert result.algorithm_version.endswith("4.0.0")
     payload = {"algorithm": result.algorithm_version, "config": result.config_sha256,
                "evidence": result.evidence.model_dump(mode="json"), "signature": result.signature.signature_sha256,
                "absence": None}

@@ -24,21 +24,18 @@
 {% if page %}
 <section class="panel review-results">
   <div class="section-heading"><div class="section-index">02</div><div><h2>Inspection results</h2>
-    <p>Defects appear first, followed by incomplete and matching inspections.</p></div></div>
+    <p>Panel {{ selected_panel }} · <span class="review-badge tone-{{ panel_tone }}">{{ panel_label }}</span>
+      · {{ summary.matched }} matched devices · {{ summary.defective }} devices with defects · {{ summary.defects }} confirmed defects</p></div></div>
   {% if rows %}
   <div class="review-table-scroll">
     <table class="review-table">
-      <thead><tr><th>Panel inspection</th><th>Device name</th><th>Device ID</th><th>Inspector</th><th>Attempt</th><th>Inspected</th><th>Defects</th><th>Status</th><th>Action</th></tr></thead>
+      <thead><tr><th>Device Name</th><th>Device ID</th><th>Defects</th><th>Result</th><th>Action</th></tr></thead>
       <tbody>{% for row in rows %}
         <tr class="result-row-{{ row.tone }}">
-          <td><strong>{{ row.inspection.panel_id }}</strong><small class="status-note" title="{{ row.inspection.panel_batch_id|default:row.inspection.id }}">{% if row.inspection.panel_batch_id %}Batch{% else %}Legacy{% endif %} {{ row.batch_label }}</small></td><td>{{ row.inspection.golden_reference.registered_name }}</td>
-          <td>{{ row.inspection.device_id|default:"Unavailable" }}</td><td>{{ row.inspection.associate_name }}</td>
-          <td>{{ row.inspection.attempt_number }}</td><td>{{ row.inspection.submitted_at|date:"Y-m-d H:i" }}</td>
-          <td>{% if row.header %}{{ row.header.defects }}{% else %}—{% endif %}</td>
-          <td><span class="review-badge tone-{{ row.tone }}">{{ row.label }}</span>
-            {% if row.invalid %}<small class="status-note">Report unavailable</small>{% endif %}
-            {% if row.claim %}<small class="status-note">Comparison running</small>{% endif %}</td>
-          <td><a class="button secondary small" href="{{ row.url }}" aria-label="View {{ row.inspection.panel_id }}, {{ row.inspection.golden_reference.registered_name }}, attempt {{ row.inspection.attempt_number }}">View</a></td>
+          <td><strong>{{ row.name }}</strong></td><td>{{ row.device_id }}</td>
+          <td>{{ row.defects|default_if_none:"—" }}</td>
+          <td><span class="review-badge tone-{{ row.tone }}">{{ row.label }}</span></td>
+          <td><a class="button secondary small" href="{{ row.url }}" aria-label="View {{ row.name }} {{ row.device_id }}">View</a></td>
         </tr>
       {% endfor %}</tbody>
     </table>

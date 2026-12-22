@@ -553,8 +553,23 @@ def latest_comparison(inspection: Inspection) -> ComparisonResult | None:
 
 def panel_overview(project: Project, panel_id: str) -> dict:
     """Summarize the latest submitted attempt per registered class."""
+    from inspection_engine.quality_policy import panel_decision
+    from .panel_results import batch_completion_state, current_panel_scope
     from .review import _current_headers
     from .comparison_policy import RECOMPARISON, current_policy
+    scope = current_panel_scope(project, panel_id)
+    if scope.filter(panel_batch_id__isnull=False).exists():
+        headers, invalid = _current_headers(scope)
+        devices = [{"device_class": i.device_class, "golden_reference_id": str(i.golden_reference_id),
+                    "inspection_id": str(i.id), "attempt_number": i.attempt_number,
+                    "comparison_status": ("ERROR" if i.id in invalid else RECOMPARISON if i.id in headers and
+                        not current_policy(headers[i.id]) else i.comparison_status)}
+                   for i in scope.select_related("golden_reference")]
+        states = [d["comparison_status"] for d in devices]
+        if batch_state := batch_completion_state(scope):
+            states.append(batch_state)
+        return {"project_id": str(project.id), "panel_id": panel_id, "devices": devices,
+                "panel_status": panel_decision(states)}
     devices = []
     latest = Inspection.objects.filter(golden_reference_id=OuterRef("pk"), panel_id=panel_id).order_by("-attempt_number")
     refs = GoldenReference.objects.filter(project=project).annotate(
@@ -571,8 +586,5 @@ def panel_overview(project: Project, panel_id: str) -> dict:
                             if ref.latest_id in headers and not current_policy(headers[ref.latest_id])
                             else ref.latest_status or "NOT_INSPECTED")})
     states = {d["comparison_status"] for d in devices}
-    status = ("NO_REFERENCES" if not states else "FAIL" if "FAIL" in states else
-              "INCOMPLETE" if "NOT_INSPECTED" in states else "ERROR" if "ERROR" in states else
-              "INCOMPLETE" if states & {"INCOMPLETE", "REVIEW"} else RECOMPARISON if RECOMPARISON in states else
-              "PASS" if states == {"PASS"} else "PENDING_COMPARISON")
+    status = "NO_REFERENCES" if not states else panel_decision(states)
     return {"project_id": str(project.id), "panel_id": panel_id, "panel_status": status, "devices": devices}

@@ -43,7 +43,7 @@
 
 {% if draft and draft.perception %}
 <section class="panel inspection-output-panel" id="inspection-output">
-  <div class="section-heading"><div class="section-index">03</div><div><h2>Inspection Output</h2><p>Review the visible observations. The selected Golden Reference is retained for the later comparison phase.</p></div><span class="result-badge {% if operator_notes.status == 'COMPLETE' %}complete{% elif operator_notes.status == 'ERROR' %}error{% else %}review{% endif %}">{{ operator_notes.status }}</span></div>
+  <div class="section-heading"><div class="section-index">03</div><div><h2>Inspection Output</h2><p>View the observed evidence for comparison with the selected Golden Reference.</p></div><span class="result-badge {% if operator_notes.status == 'COMPLETE' %}complete{% elif operator_notes.status == 'ERROR' %}error{% else %}operational{% endif %}">{{ operator_notes.status }}</span></div>
   {% if draft.last_error %}<div class="error-banner">{{ draft.last_error }}</div>{% endif %}
   {% if draft.perception.schema_version %}
   <div class="inspect-result-layout">

@@ -1,6 +1,8 @@
 <section class="review-viewer" data-viewer>
   <div class="viewer-heading"><h3>{{ viewer.label }}</h3>
-    {% if viewer.image %}<button class="button secondary small enlarge-view" type="button" data-enlarge>Enlarge</button>{% endif %}</div>
+    {% if viewer.image %}<div>{% if viewer.original_url %}<a class="button secondary small" href="{{ viewer.original_url }}" target="_blank" rel="noopener">Open original</a>{% endif %}
+      <a class="button secondary small" href="{{ viewer.url }}" target="_blank" rel="noopener">Open crop</a>
+      <button class="button secondary small enlarge-view" type="button" data-enlarge>Enlarge</button></div>{% endif %}</div>
   {% if viewer.image %}
   <svg class="evidence-svg" data-evidence-svg data-width="{{ viewer.image.width }}" data-height="{{ viewer.image.height }}"
        viewBox="0 0 {{ viewer.image.width }} {{ viewer.image.height }}" role="img" tabindex="0"

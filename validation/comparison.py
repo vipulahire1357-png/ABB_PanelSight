@@ -29,7 +29,7 @@ def run(manifest_path, split, config=None):
         if samples_by_id[ident].split != split:
             continue
         expected = case["expected_status"]
-        if expected not in ("PASS", "FAIL", "REVIEW", "ERROR"):
+        if expected not in ("PASS", "FAIL", "INCOMPLETE", "REVIEW", "ERROR"):
             raise ValueError("Invalid ground-truth status.")
         paths = [contained(path.parent, case[name]) for name in
                  ("reference_metadata", "inspection_metadata", "reference_image", "inspection_image")]

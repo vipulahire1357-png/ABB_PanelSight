@@ -4,8 +4,10 @@ from __future__ import annotations
 from hierarchical_comparison import HierarchicalComparisonResult, SCHEMA_VERSION
 from hierarchical_comparison.schemas_v2 import SCHEMA_VERSION_V2, HierarchicalComparisonResultV2
 from hierarchical_comparison.schemas_v3 import SCHEMA_VERSION_V3, HierarchicalComparisonResultV3
+from hierarchical_comparison.schemas_v4 import SCHEMA_VERSION_V4, HierarchicalComparisonResultV4
 from comparison_engine.schemas import ComparisonResult as LegacyResult
 from comparison_engine.schemas_v2 import COMPARISON_SCHEMA_VERSION_V2, ComparisonResultV2
+from comparison_engine.schemas_v3 import COMPARISON_SCHEMA_VERSION_V3, ComparisonResultV3
 from spatial_engine.schemas import sha256_json
 from inspection_engine.issue_policy import operator_finding
 
@@ -17,6 +19,7 @@ def parse_report(data):
     version = data.get("schema_version")
     model = {SCHEMA_VERSION: HierarchicalComparisonResult,
              SCHEMA_VERSION_V2: HierarchicalComparisonResultV2, SCHEMA_VERSION_V3: HierarchicalComparisonResultV3,
+             SCHEMA_VERSION_V4: HierarchicalComparisonResultV4, COMPARISON_SCHEMA_VERSION_V3: ComparisonResultV3,
              COMPARISON_SCHEMA_VERSION_V2: ComparisonResultV2}.get(version, LegacyResult)
     return model.model_validate(data)
 

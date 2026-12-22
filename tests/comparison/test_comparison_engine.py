@@ -85,7 +85,7 @@ def test_08_device_type_estimate_does_not_override_matching_id_and_wiring():
 
 def test_09_wrong_device_id_fail():
     r = compare(syn.make_case(insp_spec=variant(lambda s: setattr(s, "device_id", "BAR2"))))
-    assert r.status == FAIL and codes(r.defects) == ["WRONG_DEVICE_ID"]
+    assert r.status == FAIL and codes(r.defects) == ["WRONG_DEVICE_LABEL"]
     assert r.defects[0].observed_box_px is not None
 
 

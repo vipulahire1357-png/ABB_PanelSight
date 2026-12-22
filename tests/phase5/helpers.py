@@ -32,6 +32,13 @@ def row(result, key, name):
     return getattr(w, name)
 
 
+def missing_ferrule_candidate(report):
+    finding = next((f for f in report.findings if f.reason_code == "required_ferrule_not_observed"
+                    or f.supporting_evidence.get("diagnostic_code") == "SUSPECTED_MISSING_FERRULE"), None)
+    assert finding, [(f.code, f.reason_code, f.supporting_evidence) for f in report.findings]
+    return {"kind": "ferrule_slot", "target": finding.slot_ids[0], "region": finding.projected_expected_box_px}
+
+
 def tb(x0, x1, label, up, lo=(), **kw):
     return terminal_group(x0, x1, label, list(up), list(lo), **kw)
 

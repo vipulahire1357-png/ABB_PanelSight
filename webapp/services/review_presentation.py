@@ -6,6 +6,10 @@ from comparison_engine.schemas import OBSERVED_DEFECT_STATUSES, POSITION_DEFECT_
 from inspection_engine.issue_policy import is_technical, operator_finding
 
 ISSUE_NAMES = {
+    "WRONG_DEVICE_LABEL": "Wrong device label", "SWAPPED_DEVICE_LABELS": "Swapped device labels",
+    "MISSING_DEVICE_LABEL": "Missing device label", "MISSING_DEVICE": "Missing device", "EXTRA_DEVICE": "Extra device",
+    "FERRULE_WRONG_DEVICE": "Ferrule on the wrong device", "FERRULE_WRONG_ROW": "Ferrule on the wrong row",
+    "WRONG_TERMINAL_POSITION": "Incorrect terminal position",
     "WRONG_DEVICE_TYPE": "Wrong device type", "WRONG_DEVICE_ID": "Wrong device ID",
     "WRONG_FERRULE_ID": "Incorrect ferrule label", "WRONG_FERRULE_POSITION": "Incorrect ferrule position",
     "SWAPPED_FERRULES": "Swapped ferrules", "MISSING_FERRULE": "Missing ferrule",
@@ -16,6 +20,10 @@ ISSUE_NAMES = {
 
 
 def readable(code):
+    if code in {"ERROR", "REPORT_UNAVAILABLE", "PENDING_COMPARISON", "RECOMPARISON_REQUIRED", "INCOMPLETE", "REVIEW"}:
+        return {"ERROR": "Retry", "PENDING_COMPARISON": "Processing", "RECOMPARISON_REQUIRED": "Recomparison required",
+                "REPORT_UNAVAILABLE": "Report unavailable",
+                "INCOMPLETE": "Recapture required", "REVIEW": "Historical incomplete inspection"}[code]
     if code in {"PASS", "MATCH"}:
         return "MATCH"
     if code in {"FAIL", "MISMATCH"}:
@@ -166,6 +174,8 @@ def hierarchical_presentation(report):
     groups = {"reference": {}, "inspection": {}}
     rows = []
     colors = {"defect": "defect", "review": "operational", "incomplete": "operational", "error": "operational"}
+    device_labels = {d.reference_device_obs_id: d.label.expected_text or d.reference_device_key for d in report.devices
+                     if d.reference_device_obs_id}
     active_ids = {f.finding_id for f in report.findings if operator_finding(f)}
     def add(role, box, source, tone, finding_id="", label=""):
         if not box or len(box) != 4 or tone not in ("pass", "defect"):
@@ -184,7 +194,7 @@ def hierarchical_presentation(report):
         item["categories"].add(tone)
         if label:
             item["labels"].add(label)
-    for f in filter(operator_finding, report.findings):
+    for f in (f for f in report.findings if f.category == "defect"):
         if f.category == "defect" and f.expected_box_px:
             add("reference", f.expected_box_px, "reference_expected", colors[f.category], f.finding_id, f.code)
         if f.category == "defect" and f.observed_box_px:
@@ -192,6 +202,7 @@ def hierarchical_presentation(report):
         if f.category == "defect" and f.projected_expected_box_px:
             add("inspection", f.projected_expected_box_px, "projected_expected", colors[f.category], f.finding_id, f.code)
         record = SimpleNamespace(category=f.category, message=f.message, code=f.code, row=f.row,
+            device_label=device_labels.get(f.reference_device_obs_id),
             position_index=None, expected_label=f.expected_value, observed_label=f.observed_value,
             related_issue_ids=[i for i in f.related_finding_ids if i in active_ids], issue_id=f.finding_id, reason_code=f.reason_code,
             evidence_json=json.dumps(f.supporting_evidence, indent=2, ensure_ascii=False))

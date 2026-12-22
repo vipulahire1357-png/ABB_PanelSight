@@ -1,21 +1,18 @@
 <div class="review-table-scroll">
   <table class="review-table comparison-table">
-    <thead><tr><th>{{ first_column }}</th><th>Expected</th><th>Observed</th><th>Result</th><th>Explanation</th></tr></thead>
+    <thead><tr><th>{{ first_column }}</th><th>Expected ID</th><th>Observed ID</th><th>Result</th></tr></thead>
     <tbody>
     {% for item in items %}
       <tr data-issue-ids="{{ item.issue_ids }}">
-        <td><strong>{{ item.label }}</strong>{% if item.record.observed_obs_id %}<small class="observation-id">{{ item.record.observed_obs_id }}</small>{% endif %}
-          {% if show_coordinates and item.record.observed_box_px %}<small class="observation-id">Pixels {{ item.record.observed_box_px|join:", " }}</small>{% endif %}</td>
+        <td><strong>{{ item.label }}</strong></td>
         <td>{{ item.expected|default:"—" }}</td><td>{{ item.observed|default:"—" }}</td>
-        <td><span class="review-badge tone-{{ item.tone }}">{{ item.status_label }}</span></td>
-        <td>{{ item.record.explanation|default:"—" }}
+        <td><span class="review-badge tone-{{ item.tone }}">{{ item.status_label }}</span>
           {% if item.issue_ids %}<button type="button" class="link-button" data-select-issue="{{ item.issue_ids }}"
              data-explanation="{{ item.record.explanation }}">Show location</button>{% endif %}
-          {% if item.record.human_corrected %}<small class="observation-id">Human text correction</small>{% endif %}
         </td>
       </tr>
     {% empty %}
-      <tr><td colspan="5" class="empty-cell">No records in this section.</td></tr>
+      <tr><td colspan="4" class="empty-cell">No records in this section.</td></tr>
     {% endfor %}
     </tbody>
   </table>

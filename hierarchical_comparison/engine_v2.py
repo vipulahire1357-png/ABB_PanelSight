@@ -12,7 +12,7 @@ from .exceptions import EvidenceError
 from .schemas import Finding, IdentityInfo, ProcessingMetrics, Verdict, compute_summary, expected_status
 from .schemas_v2 import (ALGORITHM_VERSION_V2, HierarchicalComparisonResultV2, SignatureRef, WiringEvidence,
                          wiring_summary)
-from .schemas_v3 import ALGORITHM_VERSION_V3, HierarchicalComparisonResultV3
+from .schemas_v4 import ALGORITHM_VERSION_V4, HierarchicalComparisonResultV4
 from .wiring import WiringComparator
 from .wiring_evidence import check_signature_binding, parse_absence, parse_signature
 
@@ -27,11 +27,11 @@ def config_sha(engine) -> str:
 def error_v2(engine, code, message, created, comparison_id, t0):
     finding = Finding(finding_id=f"F-{code}", code=code, category="error", evidence="integrity",
                       reason_code=code.lower(), message=message)
-    fp = hashlib.sha256(json.dumps({"algorithm": ALGORITHM_VERSION_V3, "config": config_sha(engine), "error": code,
+    fp = hashlib.sha256(json.dumps({"algorithm": ALGORITHM_VERSION_V4, "config": config_sha(engine), "error": code,
                                     "message": message}, sort_keys=True).encode()).hexdigest()
-    draft = HierarchicalComparisonResultV3.model_construct(findings=[finding], devices=[], correspondences=[],
+    draft = HierarchicalComparisonResultV4.model_construct(findings=[finding], devices=[], correspondences=[],
                                                            unmatched_observations=[])
-    return HierarchicalComparisonResultV3(
+    return HierarchicalComparisonResultV4(
         comparison_id=comparison_id or f"HC-{fp[:20]}", fingerprint=fp, created_at=created,
         config_version=V2_CONFIG_VERSION, config_sha256=config_sha(engine), status=Verdict.ERROR,
         status_reason=f"ERROR: {code}: {message}", findings=[finding], summary=compute_summary(draft),
@@ -48,6 +48,9 @@ def _reason(status, findings, wsum):
         text = f"FAIL: {sum(f.category == 'defect' for f in findings)} confirmed defect(s): {', '.join(defects)}"
         return text + (". Some evidence is incomplete." if incomplete else "")
     if status == Verdict.INCOMPLETE:
+        quality = next((f for f in findings if f.reason_code == "image_recapture_required"), None)
+        if quality:
+            return quality.message
         return "INCOMPLETE: required evidence could not be matched. Recapture or reprocess the affected crop."
     return (f"MATCH: all devices matched; {wsum.rows_match} of {wsum.rows} rows and {wsum.ferrules_matched} ferrules "
             "match the approved wiring signature within validated tolerances.")
@@ -89,17 +92,17 @@ def compare_v2(engine, inputs, *, comparison_id, created_at, t0):
         sref = SignatureRef(signature_sha256=sig.signature_sha256, approved_by=sig.approval.approved_by,
                             approved_at=sig.approval.approved_at, tolerance_config_sha256=sig.tolerance_config_sha256,
                             calibration_sha256=sig.calibration_sha256, devices=len(sig.devices))
-        fingerprint = hashlib.sha256(json.dumps({"algorithm": ALGORITHM_VERSION_V3, "config": csha,
+        fingerprint = hashlib.sha256(json.dumps({"algorithm": ALGORITHM_VERSION_V4, "config": csha,
                                                  "evidence": digests.model_dump(mode="json"),
                                                  "signature": sig.signature_sha256,
                                                  "absence": wevidence.absence_verification_sha256},
                                                 sort_keys=True).encode()).hexdigest()
-        draft = HierarchicalComparisonResultV3.model_construct(findings=findings, devices=devices,
+        draft = HierarchicalComparisonResultV4.model_construct(findings=findings, devices=devices,
                                                                correspondences=correspondences,
                                                                unmatched_observations=unmatched)
         status = expected_status(draft)
         wsum = wiring_summary(wiring, modern=True)
-        return HierarchicalComparisonResultV3(
+        return HierarchicalComparisonResultV4(
             comparison_id=comparison_id or f"HC-{fingerprint[:20]}", fingerprint=fingerprint, created_at=created_at,
             config_version=V2_CONFIG_VERSION, config_sha256=csha, status=status,
             status_reason=_reason(status, findings, wsum), identity=IdentityInfo(**ev.identity), evidence=digests,

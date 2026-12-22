@@ -468,4 +468,4 @@ def test_submission_compares_asynchronously_and_results_remain_linked(workspace)
     Inspection.objects.filter(panel_batch_id=batch_id).update(comparison_status=Inspection.ComparisonStatus.ERROR)
     with patch("webapp.panel_views.panels.dispatch"), patch("webapp.panel_views.panels.resume_comparisons"):
         error = client.get(queue_url, {"status": "attention"}).json()["html"]
-    assert "Incomplete inspection" in error
+    assert "Comparison could not be completed." in error and "Retry" in error

@@ -17,6 +17,7 @@ from .schemas import (
 
 from .schemas_v2 import ALGORITHM_VERSION_V2, SCHEMA_VERSION_V2, HierarchicalComparisonResultV2
 from .schemas_v3 import ALGORITHM_VERSION_V3, SCHEMA_VERSION_V3, HierarchicalComparisonResultV3
+from .schemas_v4 import ALGORITHM_VERSION_V4, SCHEMA_VERSION_V4, HierarchicalComparisonResultV4
 from .signature import SIGNATURE_SCHEMA, SignatureError, WiringSignature, build_wiring_signature, load_signature
 from .wiring_config import WIRING_CONFIG_VERSION, WiringConfig, load_wiring_config
 
@@ -37,6 +38,7 @@ __all__ = [
     "is_hierarchical_evidence", "render_comparison", "validate_evidence", "__version__",
     "ALGORITHM_VERSION_V2", "SCHEMA_VERSION_V2", "HierarchicalComparisonResultV2", "SIGNATURE_SCHEMA", "SignatureError",
     "ALGORITHM_VERSION_V3", "SCHEMA_VERSION_V3", "HierarchicalComparisonResultV3",
+    "ALGORITHM_VERSION_V4", "SCHEMA_VERSION_V4", "HierarchicalComparisonResultV4",
     "WiringSignature", "build_wiring_signature", "load_signature", "WIRING_CONFIG_VERSION", "WiringConfig",
     "load_wiring_config",
 ]

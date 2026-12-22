@@ -21,6 +21,8 @@ from .abby_client import AbbyClient, ImagePart
 from .annotation import annotate
 from .config import Settings, load_settings
 from .exceptions import AbbyError, ImageValidationError, PanelSightError, ResponseParseError
+from .exceptions import ImageRecaptureRequired
+from .quality_policy import recapture_reason
 from .image_processing import load_image, preprocess
 from .metrics import MetricsRecorder, Stopwatch
 from .prompts import EXTRACT_PROMPT, PROMPT_VERSION, SYSTEM_PROMPT, VERIFY_PROMPT_VERSION, extraction_json_schema
@@ -200,6 +202,8 @@ class InspectionEngine:
             result.image_quality = ImageQuality(blur_score=q.blur_score, mean_brightness=q.mean_brightness,
                                                 clipped_fraction=q.clipped_fraction, dark_fraction=q.dark_fraction,
                                                 warnings=q.warnings)
+            if reason := recapture_reason(result.image_quality):
+                raise ImageRecaptureRequired(reason)
 
             if self._client is None:  # pragma: no cover - guarded by inspect()
                 raise RuntimeError("Engine client not initialised")

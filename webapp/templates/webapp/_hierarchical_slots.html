@@ -4,10 +4,10 @@
     <tbody>
       {% for slot in row.slots %}
       <tr>
-        <td>{{ slot.position_index }} <small>{{ slot.verification_status }}</small></td>
+        <td>{{ slot.position_index }}</td>
         <td>{% for item in slot.expected %}{{ item.text|default:"Unreadable" }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
         <td>{% for item in slot.observed %}{{ item.text|default:"Unreadable" }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
-        <td>{{ slot.status }}</td>
+        <td>{% if slot.verdict.value == 'PASS' %}MATCH{% elif slot.verdict.value == 'FAIL' %}DEFECT{% else %}Incomplete{% endif %}</td>
       </tr>
       {% empty %}<tr><td colspan="4">No verified terminal positions available.</td></tr>{% endfor %}
     </tbody>

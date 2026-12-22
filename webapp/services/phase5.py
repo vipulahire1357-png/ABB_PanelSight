@@ -247,15 +247,18 @@ def wiring_presentation(report, *, technical=False):
                          "expected_count": r.expected_count, "observed_count": r.observed_count,
                          "expected_sequence": r.expected_sequence, "observed_sequence": r.observed_sequence,
                          "path": r.path, "defects": defects, "reasons": reasons,
-                         "ferrules": [{"position": f.position_id, "expected": f.expected_text, "observed": f.observed_text,
+                         "ferrules": [{"position": index, "expected": f.expected_text, "observed": f.observed_text,
                                        "du": f.du, "dv": f.dv, "tol_u": f.tol_u, "tol_v": f.tol_v,
                                        "within": f.within_tolerance, "status": f.status,
                                        "status_label": {"PASS": "MATCH", "FAIL": "DEFECT"}.get(f.verdict.value, "Incomplete"),
                                        "tone": ("neutral" if is_technical(f.status) else
                                            {"PASS": "pass", "FAIL": "defect"}.get(f.verdict.value, "operational")),
-                                       "why": [] if is_technical(f.status) else f.match_reasons} for f in r.ferrules]})
+                                       "why": [] if is_technical(f.status) else f.match_reasons} for index, f in enumerate(r.ferrules, 1)]})
         verdict = dev.verdict.value if dev else ""
-        out.append({"device_key": w.reference_device_key, "verdict": {"PASS": "MATCH", "FAIL": "DEFECT"}.get(verdict, "Incomplete"),
+        from .panel_results import device_anchor
+        out.append({"device_key": w.reference_device_key, "anchor": device_anchor(w.reference_device_key),
+                    "device_name": (dev.expected_device_type or "Device").replace("_", " ").title() if dev else "Device",
+                    "verdict": {"PASS": "MATCH", "FAIL": "DEFECT"}.get(verdict, "Recapture required"),
                     "tone": {"PASS": "pass", "FAIL": "defect"}.get(verdict, "operational"),
                     "label": dev.label if dev else None,
                     "label_verdict": {"PASS": "MATCH", "FAIL": "DEFECT"}.get(dev.label.verdict.value if dev else "", "Incomplete"),

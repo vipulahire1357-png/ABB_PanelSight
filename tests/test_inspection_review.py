@@ -178,6 +178,23 @@ class InspectionReviewTests(TestCase):
         self.assertEqual(response["Cache-Control"], "private, no-store")
         self.assertEqual(response["X-Content-Type-Options"], "nosniff")
 
+    def test_original_image_access_verifies_registered_source(self):
+        compare_inspection(self.inspection.id)
+        detail = self.client.get(self.detail_url)
+        self.assertContains(detail, "Open original")
+        self.assertContains(detail, "Open crop")
+        for role, expected in (("reference", self.case.reference_image), ("inspection", self.case.inspection_image)):
+            url = reverse("webapp:inspection_review_image", args=[self.inspection.id, role])
+            response = self.client.get(url, {"original": "1"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(b"".join(response.streaming_content), expected)
+            self.assertEqual(response["Cache-Control"], "private, no-store")
+            response.close()
+        folder = self._class_folder(self.reference.id)
+        (folder / self.inspection.source_image_path).write_bytes(b"corrupt")
+        url = reverse("webapp:inspection_review_image", args=[self.inspection.id, "inspection"])
+        self.assertEqual(self.client.get(url, {"original": "1"}).status_code, 409)
+
     def test_priority_summary_and_status_filter_include_distinct_attention_states(self):
         compare_inspection(self.inspection.id)
         fail = self._create_inspection(
@@ -193,17 +210,15 @@ class InspectionReviewTests(TestCase):
         compare_inspection(review.id)
         Inspection.objects.filter(pk=error.id).update(comparison_status="ERROR")
         response = self.client.get(self.list_url, self.filters())
-        self.assertEqual(response.context["page"].paginator.count, 5)
+        self.assertEqual(response.context["page"].paginator.count, 1)
         statuses = [row["status"] for row in response.context["rows"]]
-        self.assertEqual(statuses[0:2], ["FAIL", "INCOMPLETE"])
-        self.assertCountEqual(statuses[2:4], ["ERROR", "PENDING_COMPARISON"])
-        self.assertEqual(statuses[-1], "PASS")
+        self.assertEqual(statuses, ["PENDING_COMPARISON"])
         filtered, summary, _ = result_listing(self.project, self.reference, status="INCOMPLETE", attempts="all")
         self.assertEqual(summary["total"], 1)
         self.assertEqual(filtered.first().id, review.id)
         detail = self.client.get(reverse("webapp:inspection_review", args=[review.id]))
         self.assertNotContains(detail, "box-review")
-        self.assertContains(detail, "Incomplete inspection")
+        self.assertContains(detail, "Recapture required")
         self.assertContains(self.client.get(reverse("webapp:inspection_review", args=[error.id])), "Retry comparison")
         self.assertContains(self.client.get(reverse("webapp:inspection_review", args=[pending.id])), "not yet available")
 
@@ -211,20 +226,23 @@ class InspectionReviewTests(TestCase):
         now = timezone.now()
         for n in range(26):
             self._create_inspection(self.case, self.reference, attempt=n + 2, panel_id="0007-A")
+        second = self._create_reference(self.case, "Second device")
         fail = self._create_inspection(
             syn.make_case(insp_spec=syn.Spec(upper=["-X", "-Y", "-Z", "-W"], lower=["-1", "-2", "-3"])),
-            self.reference, attempt=28, panel_id="0007-A")
+            second, attempt=1, panel_id="0007-A")
         compare_inspection(fail.id)
         Inspection.objects.filter(pk=fail.id).update(submitted_at=now - timedelta(days=2))
-        with patch("webapp.review_views.review_images", side_effect=AssertionError("loaded images")), \
+        with patch("webapp.review_views.PAGE_SIZE", 1), \
+             patch("webapp.review_views.review_images", side_effect=AssertionError("loaded images")), \
              CaptureQueriesContext(connection) as queries:
-            first = self.client.get(self.list_url, self.filters())
+            first = self.client.get(self.list_url, {"project": self.project.id, "panel": "0007-A"})
         self.assertEqual(first.context["rows"][0]["inspection"].id, fail.id)
-        self.assertEqual(len(first.context["rows"]), 25)
+        self.assertEqual(len(first.context["rows"]), 1)
         self.assertLess(len(queries), 20)
-        second = self.client.get(self.list_url, self.filters(page="2"))
-        self.assertEqual(len(second.context["rows"]), 3)
-        self.assertEqual(second.context["page"].paginator.count, 28)
+        with patch("webapp.review_views.PAGE_SIZE", 1):
+            page = self.client.get(self.list_url, {"project": self.project.id, "panel": "0007-A", "page": "2"})
+        self.assertEqual(len(page.context["rows"]), 1)
+        self.assertEqual(page.context["page"].paginator.count, 2)
 
     def test_status_order_uses_timestamp_within_priority(self):
         newer = self._create_inspection(self.case, self.reference, attempt=2, panel_id="0007-A")
@@ -232,7 +250,9 @@ class InspectionReviewTests(TestCase):
         Inspection.objects.filter(pk=self.inspection.id).update(submitted_at=now - timedelta(days=1))
         Inspection.objects.filter(pk=newer.id).update(submitted_at=now)
         response = self.client.get(self.list_url, self.filters())
-        self.assertEqual([r["inspection"].id for r in response.context["rows"]], [newer.id, self.inspection.id])
+        self.assertEqual([r["inspection"].id for r in response.context["rows"]], [newer.id])
+        history, _, _ = result_listing(self.project, self.reference, panel="0007-A", attempts="all")
+        self.assertEqual([r.id for r in history], [newer.id, self.inspection.id])
 
     def test_no_projects_and_no_references_have_empty_states(self):
         empty = Project.objects.create(name="Empty")
@@ -257,7 +277,7 @@ class InspectionReviewTests(TestCase):
         for status, count in (("PASS", 0), ("FAIL", 0), ("ERROR", 1)):
             _, summary, _ = result_listing(self.project, self.reference, status=status, attempts="all")
             self.assertEqual(summary["total"], count)
-        self.assertEqual(self.client.get(self.list_url, self.filters()).context["rows"][0]["status"], "ERROR")
+        self.assertEqual(self.client.get(self.list_url, self.filters()).context["rows"][0]["status"], "REPORT_UNAVAILABLE")
         self.assertContains(self.client.get(self.detail_url), "unavailable or inconsistent")
 
     def test_latest_is_scoped_to_project_and_exact_reference(self):
@@ -286,7 +306,7 @@ class InspectionReviewTests(TestCase):
         report = compare_inspection(inspection.id)
         self.assertEqual(report.unmatched_observations[0].status, "EXTRA_FERRULE")
         response = self.client.get(reverse("webapp:inspection_review", args=[inspection.id]))
-        self.assertContains(response, "Pixels ")
+        self.assertNotContains(response, "Pixels ")
         self.assertContains(response, "EXTRA")
         self.assertContains(response, "box-defect")
         mixed = syn.make_case(insp_spec=syn.Spec(upper=["-WRONG", None, "-BAR1-L3", "-BAR1-L4"],
@@ -317,7 +337,7 @@ class InspectionReviewTests(TestCase):
         self.assertContains(self.client.get(url), "unavailable or inconsistent")
         self.assertContains(self.client.get(self.list_url, self.filters(panel="OCR")), "Report unavailable")
 
-    def test_panel_options_are_exact_scoped_and_include_all_physical_attempts(self):
+    def test_panel_options_are_exact_scoped_and_show_latest_physical_attempt(self):
         other_ref = self._create_reference(self.case, "Other device")
         other = self._create_inspection(self.case, other_ref, panel_id="OTHER-PANEL")
         again = self._create_inspection(self.case, self.reference, attempt=2, panel_id="0007-A")
@@ -328,7 +348,7 @@ class InspectionReviewTests(TestCase):
         self.assertEqual(self.client.get(self.list_url, self.filters(reference=str(other_ref.id))).status_code, 400)
         self.assertEqual(self.client.get(self.list_url, self.filters(panel="0007")).status_code, 400)
         response = self.client.get(self.list_url, {"project": self.project.id, "panel": "0007-A"})
-        self.assertEqual({r["inspection"].id for r in response.context["rows"]}, {self.inspection.id, again.id})
+        self.assertEqual({r["inspection"].id for r in response.context["rows"]}, {again.id})
         self.assertNotContains(response, "Comparison status</label>")
         self.assertNotContains(response, "Attempt view</label>")
         self.assertNotContains(response, "Filtered inspection summary")
@@ -373,7 +393,7 @@ class InspectionReviewTests(TestCase):
         self.assertEqual(report.status.value, "ERROR")
         with patch("webapp.review_views.compare_inspection", side_effect=AssertionError("comparison called")):
             response = self.client.get(self.detail_url)
-            self.assertContains(response, "Processing errors")
+            self.assertContains(response, "Retry")
             self.assertContains(response, "Retry comparison")
         image.write_bytes(original)
         retry = reverse("webapp:inspection_retry", args=[self.inspection.id])

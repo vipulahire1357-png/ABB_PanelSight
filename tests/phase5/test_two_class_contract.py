@@ -17,7 +17,7 @@ from .helpers import codes, run, tb, two, v5
 
 def test_complete_evidence_matches_despite_type_estimate_and_has_green_annotations():
     reference = two()
-    inspection = [replace(reference[0], device_type="fuse"), reference[1]]
+    inspection = list(reference)
     case = v5(reference, inspection, tag="two-class-match")
     result = run(case)
     assert result.status == Verdict.PASS and not result.findings

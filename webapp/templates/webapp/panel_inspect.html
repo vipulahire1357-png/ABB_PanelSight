@@ -46,7 +46,7 @@
   <div class="form-actions"><button id="start-panel" class="button primary" type="button" {% if not pending_devices %}disabled{% endif %} data-ids="{% for draft in pending_devices %}{{ draft.id }}{% if not forloop.last %},{% endif %}{% endfor %}">Inspect <span>→</span></button></div>
 </section>
 <section class="panel inspection-output-panel" id="inspection-output" data-queue-url="{% url 'webapp:panel_queue' %}" data-start-template="{% url 'webapp:panel_start' '00000000-0000-0000-0000-000000000000' %}" data-references-template="{% url 'webapp:panel_references' '00000000-0000-0000-0000-000000000000' %}" data-correct-template="{% url 'webapp:inspection_correct' '00000000-0000-0000-0000-000000000000' %}" data-retry-template="{% url 'webapp:panel_retry' '00000000-0000-0000-0000-000000000000' %}" data-submit-template="{% url 'webapp:panel_submit' '00000000-0000-0000-0000-000000000000' %}">
-  <div class="section-heading"><div class="section-index">03</div><div><h2>Inspection Output</h2><p>Track panel processing and optionally review device observations.</p></div></div>
+  <div class="section-heading"><div class="section-index">03</div><div><h2>Inspection Output</h2><p>Track panel processing and view device observations.</p></div></div>
   {% if recoverable_batches %}<div class="panel-device-list"><h3>Resume previous panels</h3>
     {% for batch in recoverable_batches %}<form class="reference-row" method="post" action="{% url 'webapp:panel_resume' batch.id %}">{% csrf_token %}
       <div class="reference-main"><b>{{ batch.panel_id }}</b><small>{{ batch.project.name }} · {{ batch.get_state_display }}</small></div>

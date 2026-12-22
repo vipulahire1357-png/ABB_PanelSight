@@ -11,7 +11,7 @@ from .helpers import diagnostic_codes as codes, fuses, mcb, row, run, tb, two, v
 def test_clean_single_mcb_passes_on_positive_path():
     r = run(v5([mcb()], [mcb()], tag="mcb"))
     assert r.status == Verdict.PASS, r.status_reason
-    assert r.schema_version == "panelsight.hierarchical_comparison.v3"
+    assert r.schema_version == "panelsight.hierarchical_comparison.v4"
     up = row(r, "REF-D01", "upper")
     assert up.path == "positive" and up.expected_count == up.observed_count == 3
     assert up.expected_sequence == up.observed_sequence == ["-FCM10-1", "-FCM10-3", "-FCM10-5"]
@@ -95,8 +95,8 @@ def test_quality_estimates_do_not_override_complete_positive_evidence():
     assert r.status == Verdict.PASS and [d.code for d in r.diagnostics].count("IMAGE_QUALITY_NOTE") == 1
     severe = {"blur_score": 5.0, "warnings": ["blur_below_threshold"]}
     r2 = run(v5(ref, ref, tag="severe", inspection_quality=severe))
-    assert r2.status == Verdict.PASS
-    assert "INCOMPLETE_INSPECTION_COVERAGE" in {d.code for d in r2.diagnostics}
+    assert r2.status == Verdict.INCOMPLETE and not codes(r2, "defect")
+    assert any(f.reason_code == "image_recapture_required" for f in r2.findings)
 
 
 def test_repeated_ferrule_ids_are_separate_observations():

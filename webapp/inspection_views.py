@@ -25,7 +25,7 @@ from .services.inspections import (ReferenceUnavailable, eligible_references, ge
                                    publish_inspection, run_hierarchical_inspection, run_inspection)
 from .services.hierarchy import is_hierarchical
 from .services.perception import (adaptive_configured, crop_png, decode_upload, regenerate_overlay,
-                                  inspect_bound_hierarchical_bytes)
+                                  inspect_bound_hierarchical_bytes, verify_bound_hierarchical)
 from .services.storage import draft_dir, draft_file, draft_path, write_bytes
 
 def _error(message, status=400):
@@ -162,6 +162,8 @@ def generate_inspection(request):
             metadata, annotated, verification = inspect_bound_hierarchical_bytes(crop_bytes, f"inspection{extension}", binding.metadata)
         else:
             metadata, annotated = inspect(crop_bytes, f"inspection{extension}")
+            if is_hierarchical(binding.metadata.get("perception")):
+                verification = verify_bound_hierarchical(crop_bytes, metadata, binding.metadata)
         metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
         if metadata.get("device"):
             metadata["device"]["name"] = binding.reference.registered_name
@@ -259,6 +261,8 @@ def reanalyse_inspection(request, draft_id):
             metadata, annotated, verification = inspect_bound_hierarchical_bytes(crop_bytes, "inspection.png", binding.metadata)
         else:
             metadata, annotated = inspect(crop_bytes, "inspection.png")
+            if is_hierarchical(binding.metadata.get("perception")):
+                verification = verify_bound_hierarchical(crop_bytes, metadata, binding.metadata)
         metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
         if metadata.get("device"):
             metadata["device"]["name"] = draft.golden_reference.registered_name

@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 
 from inspection_engine.coordinates import iou
 from inspection_engine.issue_policy import redundant_ferrule_observations
+from inspection_engine.quality_policy import recapture_reason
 from spatial_engine.geometry import DeviceFrame, center, r6
 from spatial_engine.schemas import ACCEPTED_STATUSES, Reason
 
@@ -111,6 +112,12 @@ class WiringComparator(Comparator):
 
     # ------------------------------------------------------------------ run
     def run(self):
+        q, policy = self.ev.inspection.perception.image_quality, self.wcfg.quality
+        reason = recapture_reason(q, blur=policy.severe_blur_score_below, dark=policy.severe_dark_fraction_above,
+                                  clipped=policy.severe_clipped_fraction_above)
+        if reason:
+            self._inconclusive("image_recapture_required", reason)
+            return [], [], [], self.f.sorted(), [], []
         self._global_findings_v2()
         if not self.pairings:
             self._inconclusive("no_reference_devices", "No required reference devices could be compared.")
@@ -691,7 +698,7 @@ class WiringComparator(Comparator):
                     if e is not None:
                         ok = self._placement_reliable(rw, m, pos)
                         verdict = compare_text(e.ferrule.text, m.obs.text)
-                        if verdict == "confusable":
+                        if verdict == "confusable" and not self.verified_ocr(m.obs_id, m.obs.text):
                             code, reason, evid = "OCR_CONFUSABLE", "ocr_confusable_characters", "uncertain"
                         elif ok:
                             code, reason, evid = "WRONG_FERRULE_ID", "identity_differs_at_matched_position", None
@@ -716,8 +723,8 @@ class WiringComparator(Comparator):
                     self._missing(rw, e, ids)
                 elif e.state == "matched" and not e.within and self._displaced(rw, e):
                     pitch = self._pitch(rw, e.pos)
-                    reliable = self.images_verified and sum(normalize(x.ferrule.text) == normalize(e.ferrule.text)
-                                                             for x in rw.exp) == 1
+                    reliable = (self.images_verified and self._different_terminal(rw, e) and
+                                sum(normalize(x.ferrule.text) == normalize(e.ferrule.text) for x in rw.exp) == 1)
                     fid = self.f.add("WRONG_TERMINAL_POSITION" if reliable else "SUSPECTED_FERRULE_DEVIATION",
                                      "position_beyond_tolerance",
                                      f"Ferrule {e.ferrule.text!r} appears away from its approved position. "
@@ -735,7 +742,7 @@ class WiringComparator(Comparator):
                     e.finding_ids.append(fid)
                     rw.finding_ids.append(fid)
                 elif e.state == "matched" and not e.within:
-                    reliable = (self.images_verified and self._positive_coverage(rw) and rw.oriented
+                    reliable = (self.images_verified and self._different_terminal(rw, e) and self._positive_coverage(rw) and rw.oriented
                                 and e.member.obs.reliable and not e.member.duplicate and not rw.blockers
                                 and e.member.basis in ("phase2_accepted", "signature_constrained", "geometry_constrained")
                                 and sum(normalize(x.ferrule.text) == normalize(e.ferrule.text) for x in rw.exp) == 1
@@ -796,6 +803,19 @@ class WiringComparator(Comparator):
                 and e.dv is not None and e.dv <= e.pos.tol_v and m.obs.reliable and m.basis == "phase2_accepted"
                 and not m.duplicate and rw.coverage_ok and rw.oriented and not rw.blockers)
 
+    def _different_terminal(self, rw, e) -> bool:
+        """A sleeve offset alone cannot establish a different physical terminal."""
+        if not e.member or not e.pos.verified_terminal:
+            return False
+        u = e.member.u - rw.offset
+        own = e.pos.verified_terminal
+        if own.start <= u <= own.end:
+            return False
+        model = self.model_by_obs[rw.p.ref.obs_id]
+        candidates = [s for s in getattr(model, rw.row).slots if s.verification_status != "provisional"
+                      and s.u_min <= u <= s.u_max]
+        return len(candidates) == 1 and candidates[0].slot_id != own.slot_id
+
     def _extra(self, rw, item, ids):
         m = item[0]
         dup = m.duplicate
@@ -855,8 +875,8 @@ class WiringComparator(Comparator):
                              "Absence evidence conflicts with unresolved observations.", evidence="uncertain", **common)
             e.status = "UNCERTAIN"
         else:
-            fid = self.f.add("SUSPECTED_MISSING_FERRULE", failed[0],
-                             f"No ferrule observed for expected {e.ferrule.text!r}; absence is not confirmed.", **common)
+            fid = self._inconclusive("required_ferrule_not_observed",
+                                     f"No ferrule observed for expected {e.ferrule.text!r}; absence is not confirmed.", **common)
             e.status = "SUSPECTED_MISSING_FERRULE"
         e.state = "missing"
         e.finding_ids.append(fid)

@@ -20,6 +20,7 @@ import numpy as np
 from . import synthetic as syn
 from .engine import ComparisonEngine, ComparisonOptions
 from .schemas import ComparisonStatus
+from inspection_engine.quality_policy import DEFECT_CODES
 
 DEFECT_KINDS = ("none", "wrong", "missing", "extra", "swap", "device_id", "unreadable", "partial", "misdetected_device")
 EXPECTED_STATUS = {"none": "PASS", "wrong": "FAIL", "missing": "FAIL", "extra": "FAIL", "swap": "FAIL", "device_id": "FAIL",
@@ -64,7 +65,7 @@ def random_scenario(rng: random.Random, kind: str, index: int) -> Scenario:
     elif kind == "swap":
         a, b = rng.sample(filled, 2); ins.upper[a], ins.upper[b] = ins.upper[b], ins.upper[a]; expected["SWAPPED_FERRULES"] += 1
     elif kind == "device_id":
-        ins.device_id = ins.device_id + "9"; expected["WRONG_DEVICE_ID"] += 1
+        ins.device_id = ins.device_id + "9"; expected["WRONG_DEVICE_LABEL"] += 1
     elif kind == "unreadable":
         def insp_edit(p):
             p["upper"][0].update(text=None, status="unreadable", issues=["observation_unreadable"])
@@ -139,7 +140,7 @@ def evaluate(scenarios: list[Scenario], engine: ComparisonEngine | None = None,
     engine = engine or ComparisonEngine()
     latencies, rows = [], []
     status_confusion: Counter = Counter()
-    defect_counts = {c: Counter() for c in ("WRONG_FERRULE_ID", "MISSING_FERRULE", "EXTRA_FERRULE", "SWAPPED_FERRULES", "WRONG_DEVICE_ID")}
+    defect_counts = {c: Counter() for c in sorted(DEFECT_CODES)}
     corr_total = corr_ok = 0
     align_methods: Counter = Counter()
     for sc in scenarios:

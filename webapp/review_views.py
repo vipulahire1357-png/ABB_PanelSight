@@ -4,7 +4,7 @@ from uuid import UUID
 
 from django.contrib import messages
 from django.core.paginator import Paginator
-from django.http import Http404, HttpResponse, HttpResponseBadRequest
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -84,24 +84,24 @@ def results(request):
             "form": form, "active_page": "results", "show_errors": not incomplete or invalid_project,
         }, status=200 if incomplete and not invalid_project else 400)
     selected = form.cleaned_data
-    query, _, headers = result_listing(selected["project"], selected["reference"], selected["panel"],
-                                       attempts="all", panel_owner=result_owner(request, selected["project"]),
-                                       exact_panel=True)
-    paginator = Paginator(query, PAGE_SIZE)
+    from .services.panel_results import panel_results
+    results_rows, summary = panel_results(selected["project"], selected["panel"],
+        owner=result_owner(request, selected["project"]), reference=selected["reference"])
+    paginator = Paginator(results_rows, PAGE_SIZE)
     page = paginator.get_page(request.GET.get("page", 1))
     filter_query = _filter_query(form, page.number)
     rows = []
-    for inspection in page.object_list:
-        status = inspection.effective_status
-        rows.append({"inspection": inspection, "status": status, "tone": tone(status), "label": readable(status),
-                     "header": headers.get(inspection.id),
-                     "batch_label": str(inspection.panel_batch_id or inspection.id)[:8],
-                     "invalid": status == "ERROR" and inspection.id not in headers,
-                     "claim": _active_claim(inspection),
-                     "url": _review_url(inspection.id, filter_query)})
+    for row in page.object_list:
+        status, inspection = row["status"], row["inspection"]
+        url = _review_url(inspection.id, filter_query)
+        if row["key"]:
+            url += ("&" if "?" in url else "?") + urlencode({"device": row["key"]})
+        rows.append({**row, "tone": tone(status), "label": readable(status),
+                     "url": url})
     return render(request, "webapp/inspection_results.html", {
-        "active_page": "results", "form": form, "rows": rows, "page": page,
-        "selected_project": selected["project"], "selected_reference": selected["reference"],
+        "active_page": "results", "form": form, "rows": rows, "page": page, "summary": summary,
+        "panel_label": readable(summary["status"]), "panel_tone": tone(summary["status"]),
+        "selected_project": selected["project"], "selected_reference": selected["reference"], "selected_panel": selected["panel"],
         "previous_query": _filter_query(form, page.previous_page_number()) if page.has_previous() else "",
         "next_query": _filter_query(form, page.next_page_number()) if page.has_next() else "",
     })
@@ -177,12 +177,47 @@ def inspection_review(request, inspection_id):
             pass
     query = _back_query(request, inspection)
     presentation = report_presentation(None if policy_stale else report)
-    from .services.absence_review import absence_candidates
-    from .services.phase4 import project_admin
     from hierarchical_comparison import HierarchicalComparisonResult
     phase4_report = isinstance(report, HierarchicalComparisonResult) and not policy_stale
-    absence_reviews = (absence_candidates(report) if phase4_report and current and not history and
-                       not inspection.project.is_archived and project_admin(request.user, inspection.project) else [])
+    selected_device = None
+    display_devices = list(report.devices) if phase4_report else []
+    device_key = request.GET.get("device")
+    if device_key:
+        if not phase4_report:
+            raise Http404("Device comparison is unavailable.")
+        selected_device = next((d for d in display_devices if
+            (d.reference_device_key or d.inspection_device_obs_id or d.reference_device_obs_id) == device_key), None)
+        if selected_device is None:
+            raise Http404("Device comparison is unavailable.")
+        display_devices = [selected_device]
+        ids = set(selected_device.finding_ids) | set(selected_device.label.finding_ids)
+        wiring = presentation.get("wiring")
+        if wiring:
+            wiring["devices"] = [d for d in wiring["devices"] if d["device_key"] == device_key]
+            if not wiring["devices"]:
+                presentation["wiring"] = None
+        for w in getattr(report, "wiring", []):
+            if w.reference_device_key == device_key:
+                ids.update(i for row in (w.upper, w.lower) for i in row.finding_ids)
+        presentation["issues"] = [i for i in presentation["issues"] if i["record"].issue_id in ids]
+        presentation["issue_categories"] = {i["category"] for i in presentation["issues"]}
+        from comparison_engine.localization import display_geometry
+        from types import SimpleNamespace
+        visible = {"reference": [], "inspection": []}
+        for role, box in (("reference", selected_device.expected_box_px),
+                          ("inspection", selected_device.observed_box_px or selected_device.projected_expected_box_px)):
+            if box and (geometry := display_geometry(SimpleNamespace(box_px=box))):
+                visible[role].append(geometry)
+        for w in getattr(report, "wiring", []):
+            if w.reference_device_key == device_key:
+                for row in (w.upper, w.lower):
+                    for f in row.ferrules:
+                        box = f.observed_box_px or f.projected_expected_box_px
+                        if box and (geometry := display_geometry(SimpleNamespace(box_px=box))):
+                            visible["inspection"].append(geometry)
+        for role in visible:
+            presentation["boxes"][role] = [b for b in presentation["boxes"][role] if
+                ids.intersection(b["ids"].split()) or any(all(b[k] == v for k, v in g.items()) for g in visible[role])]
     image_urls = {}
     viewers = []
     for role in ("reference", "inspection"):
@@ -191,8 +226,15 @@ def inspection_review(request, inspection_id):
             image_urls[role] = url + (f"?revision={record.id}" if report and record else "")
             if history:
                 image_urls[role] += ("&" if "?" in image_urls[role] else "?") + "history=1"
+        source_record = inspection.golden_reference if role == "reference" else inspection
+        hashes = source_record.metadata.get("image_hashes") or {}
+        source_hash = hashes.get("source_sha256") if isinstance(hashes, dict) else None
+        original_url = image_urls.get(role, "")
+        if original_url and source_hash:
+            original_url += ("&" if "?" in original_url else "?") + "original=1"
         viewers.append({"role": role, "label": "Golden Reference" if role == "reference" else "Inspected device",
-                        "image": images.get(role), "url": image_urls.get(role), "boxes": presentation["boxes"][role],
+                        "image": images.get(role), "url": image_urls.get(role), "original_url": original_url if source_hash else "",
+                        "boxes": presentation["boxes"][role],
                         "problem": image_problems.get(role)})
     attempts = Inspection.objects.filter(golden_reference=inspection.golden_reference, panel_id=inspection.panel_id).order_by("-attempt_number")
     can_review = projects_for(request, "review").filter(pk=inspection.project.id).exists()
@@ -212,7 +254,7 @@ def inspection_review(request, inspection_id):
                      .order_by("-revision").values("id", "revision", "status", "created_at"))
     for item in revisions:
         item["url"] = _review_url(inspection.id, query, item["id"])
-    status = report.status.value if report else ("ERROR" if problem else PENDING)
+    status = selected_device.verdict.value if selected_device else report.status.value if report else ("ERROR" if problem else PENDING)
     if policy_stale:
         display_status = RECOMPARISON
     elif image_problems and report:
@@ -227,7 +269,9 @@ def inspection_review(request, inspection_id):
         "report_problem": problem, "current": current, "images": images, "image_problems": image_problems,
         "image_urls": image_urls, "viewers": viewers, "presentation": presentation, "status": display_status,
         "hierarchical": hierarchical, "hierarchical_evidence": hierarchical_evidence,
-        "phase4_report": phase4_report, "absence_reviews": absence_reviews,
+        "phase4_report": phase4_report,
+        "selected_device": selected_device, "display_devices": display_devices,
+        "defect_count": sum(i["category"] == "defect" for i in presentation["issues"]),
         "policy_stale": policy_stale,
         "status_label": readable(display_status), "status_tone": tone(display_status),
         "back_query": query, "attempt_links": attempt_links, "more_attempts": more_attempts, "revisions": revisions,
@@ -253,6 +297,19 @@ def inspection_review_image(request, inspection_id, role):
     if role not in images:
         return HttpResponse("Canonical image evidence is unavailable.", status=409, content_type="text/plain")
     image = images[role]
+    if request.GET.get("original") == "1":
+        from .services.history import HistoryError, file_spec, open_verified
+        source_record = inspection.golden_reference if role == "reference" else inspection
+        try:
+            spec = file_spec(inspection.golden_reference, source_record, role, "source")
+            stream, content_type = open_verified(spec)
+        except HistoryError as exc:
+            return HttpResponse("Original image evidence is unavailable or failed integrity checks.",
+                                status=404 if exc.state == "missing" else 409, content_type="text/plain")
+        response = FileResponse(stream, content_type=content_type)
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
     if request.GET.get("annotation") == "1" and role == "inspection":
         from hierarchical_comparison import HierarchicalComparisonResult, render_comparison
         if record and not record_policy_current(record) and request.GET.get("history") != "1":
@@ -284,44 +341,8 @@ def inspection_review_image(request, inspection_id, role):
     return response
 
 
-@require_POST
-def attest_absence(request, inspection_id):
-    from django.db import IntegrityError, transaction
-    from .models import AbsenceAttestationRecord
-    from .services.absence_review import seal_review
-    from .services.comparison import _prepare, _sha, compare_inspection
-    from .services.phase4 import project_admin
-    from hierarchical_comparison import HierarchicalComparisonResult
-    inspection = _inspection(inspection_id)
-    if not project_admin(request.user, inspection.project) or inspection.project.is_archived:
-        return HttpResponse("An active project administrator is required.", status=403)
-    if request.POST.get("visible_empty") != "yes":
-        return HttpResponse("Confirm that the projected region is visible and empty.", status=422)
-    record, report, problem, current = _selected_report(inspection, None)
-    if (problem or not current or not record_policy_current(record) or not isinstance(report, HierarchicalComparisonResult)
-            or request.POST.get("revision") != str(record.id)):
-        return HttpResponse("The current comparison changed. Reload the report.", status=409)
-    try:
-        region = [int(v) for v in request.POST.get("region", "").split(",")]
-        ref, evidence = _prepare(inspection)
-        if (report.evidence.reference_metadata_sha256 != ref.metadata_sha256 or
-                report.evidence.inspection_metadata_sha256 != _sha(evidence.metadata_bytes) or
-                report.evidence.inspection_image_sha256 != _sha(evidence.image_bytes)):
-            raise ValueError("The evidence changed. Reload the comparison.")
-        kind, target = request.POST.get("kind", ""), request.POST.get("target", "")
-        attestation = seal_review(request.user, inspection, report, kind, target, region)
-        with transaction.atomic():
-            locked = Inspection.objects.select_for_update().get(pk=inspection.id)
-            if locked.current_comparison_id != record.id:
-                raise ValueError("The current comparison changed. Reload the report.")
-            AbsenceAttestationRecord.objects.create(inspection=inspection, verified_by=request.user, kind=kind,
-                target_id=target, payload=attestation.model_dump(mode="json"))
-    except PermissionError as exc:
-        return HttpResponse(str(exc), status=403)
-    except (ValueError, IntegrityError) as exc:
-        return HttpResponse(str(exc) if isinstance(exc, ValueError) else "This region was already reviewed.", status=409)
-    compare_inspection(inspection.id, new_revision=True)
-    return redirect(_review_url(inspection.id, _back_query(request, inspection)))
+def retired_absence_review(request, inspection_id):
+    return HttpResponse("Manual absence confirmation is no longer available.", status=410)
 
 
 @require_POST

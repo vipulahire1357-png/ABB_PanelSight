@@ -36,7 +36,7 @@ def absence_kind(f):
     if code == "SUSPECTED_MISSING_FERRULE":
         kind = "ferrule_position"
     elif code == "COMPARISON_INCONCLUSIVE":
-        kind = {"required_device_not_observed": "device",
+        kind = {"required_device_not_observed": "device", "required_ferrule_not_observed": "ferrule_position",
                 "required_device_label_not_observed": "device_label"}.get(f.reason_code)
     else:
         return None

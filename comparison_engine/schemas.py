@@ -48,6 +48,8 @@ CATEGORY_OF: dict[str, str] = {
     **{c: "error" for c in ERROR_CODES},
     "INSPECTION_INCOMPLETE": "incomplete",
 }
+from inspection_engine.quality_policy import DEFECT_CODES as CANONICAL_DEFECT_CODES
+CATEGORY_OF.update({c: "defect" for c in CANONICAL_DEFECT_CODES})
 
 PositionStatus = Literal[
     "MATCH", "WRONG_FERRULE_ID", "WRONG_FERRULE_POSITION", "MISSING_FERRULE", "SUSPECTED_MISSING_FERRULE",
@@ -331,6 +333,10 @@ class ComparisonResult(_Strict):
 
 
 def expected_overall_status(result: "ComparisonResult") -> ComparisonStatus:
+    if result.schema_version == "panelsight.comparison.v3":
+        from inspection_engine.quality_policy import decision
+        return ComparisonStatus(decision(error=bool(result.errors), defect=bool(result.defects),
+                                         complete=not result.incomplete_issues))
     if result.errors:
         return ComparisonStatus.ERROR
     if result.defects:
@@ -350,7 +356,7 @@ def compute_summary(result: "ComparisonResult") -> Summary:
     review_positions = sum(1 for p in positions if p.status not in POSITION_DEFECT_STATUSES and p.status != "MATCH")
     review_observations = sum(1 for o in [*observed_rows, *result.unassigned] if o.status not in OBSERVED_DEFECT_STATUSES)
     summary_type, extra = Summary, {}
-    if getattr(result, "schema_version", None) == "panelsight.comparison.v2":
+    if getattr(result, "schema_version", None) in ("panelsight.comparison.v2", "panelsight.comparison.v3"):
         from .schemas_v2 import SummaryV2
         summary_type = SummaryV2
         extra = {"incomplete_positions": review_positions, "incomplete_observations": review_observations,

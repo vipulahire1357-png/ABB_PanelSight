@@ -94,6 +94,58 @@ def test_clean_and_disabled_require_no_extra_calls(scene):
     assert evidence.needs_review
 
 
+def test_application_recovers_unresolved_ocr_without_repeating_primary(scene, monkeypatch):
+    from webapp.services import perception as service
+    from adaptive_verification.schemas import VerificationEvidence
+    p, rgb = scene
+    client = ScriptedClient()
+
+    async def opened():
+        return client
+
+    async def closed():
+        pass
+
+    client.open, client.aclose = opened, closed
+    monkeypatch.setattr("inspection_engine.abby_client.AbbyClient", lambda settings: client)
+    monkeypatch.setattr(service, "_settings", lambda: Settings(api_key="k" * 12))
+    assert service.verify_bound_hierarchical(rgb, p.model_dump(mode="json"), {}) is None
+    assert not client.calls
+    uncertain(p)
+    before = p.model_dump_json()
+    raw = service.verify_bound_hierarchical(rgb, p.model_dump(mode="json"), {})
+    evidence = VerificationEvidence.model_validate(raw)
+    evidence.require_integrity()
+    assert len(client.calls) == 1
+    assert client.calls[0]["text"].startswith("Verify these targets")
+    assert evidence.decisions[0].outcome == "resolved"
+    assert p.model_dump_json() == before
+
+
+def test_application_targets_only_geometrically_matched_confusable_readings():
+    from hierarchical_comparison.synthetic import build_case
+    from inspection_engine.v2_schemas import PerceptionV2
+    from spatial_engine import load_spatial_config
+    from tests.hierarchical_comparison.helpers import two_groups
+    from webapp.services.perception import _confusable_ocr_targets
+
+    reference = two_groups(up1=("-XO-1", "-XO-2"), labels=("XO", "X2"))
+    observed = two_groups(up1=("-X0-1", "-XO-2"), labels=("X0", "X2"))
+    case = build_case(reference, observed, tag="target-confusable")
+    metadata = {**case.reference_meta, "phase4": {
+        "spatial": case.reference_spatial.model_dump(mode="json"),
+        "slot_model": case.slot_model.model_dump(mode="json"),
+        "spatial_config": load_spatial_config().model_dump(mode="json"),
+    }}
+    primary = PerceptionV2.model_validate(case.inspection_meta["original_perception"])
+    assert _confusable_ocr_targets(primary, case.inspection_spatial, metadata) == {
+        "D01-ID": ("device_label",), "D01-U01": ("ferrule_ocr",),
+    }
+    clean = build_case(reference, reference, tag="target-clean")
+    primary = PerceptionV2.model_validate(clean.inspection_meta["original_perception"])
+    assert _confusable_ocr_targets(primary, clean.inspection_spatial, metadata) == {}
+
+
 def test_batched_targeted_ocr_preserves_primary_and_spatial(scene):
     p, rgb = scene
     uncertain(p, 0)

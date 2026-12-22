@@ -19,7 +19,7 @@ from .schemas import (
     ALGORITHM_VERSION, EvidenceDigests, Finding, HierarchicalComparisonResult, IdentityInfo, ProcessingMetrics, Verdict, compute_summary,
     expected_status,
 )
-from .schemas_v3 import ALGORITHM_VERSION_V3, HierarchicalComparisonResultV3
+from .schemas_v4 import ALGORITHM_VERSION_V4, HierarchicalComparisonResultV4
 
 
 def _geoms(perception, frames: dict, model_by_obs: dict | None, role: str) -> list[DeviceGeom]:
@@ -121,11 +121,11 @@ class HierarchicalComparisonEngine:
             t3 = time.perf_counter()
             digests = _digests(ev)
             fingerprint = hashlib.sha256(json.dumps(
-                {"algorithm": ALGORITHM_VERSION_V3, "config": cfg.sha256(), "evidence": digests.model_dump(mode="json")}, sort_keys=True).encode()).hexdigest()
-            draft = HierarchicalComparisonResultV3.model_construct(
+                {"algorithm": ALGORITHM_VERSION_V4, "config": cfg.sha256(), "evidence": digests.model_dump(mode="json")}, sort_keys=True).encode()).hexdigest()
+            draft = HierarchicalComparisonResultV4.model_construct(
                 findings=findings, devices=devices, correspondences=correspondences, unmatched_observations=unmatched)
             status = expected_status(draft)
-            result = HierarchicalComparisonResultV3(
+            result = HierarchicalComparisonResultV4(
                 comparison_id=comparison_id or f"HC-{fingerprint[:20]}", fingerprint=fingerprint, created_at=created,
                 config_version=cfg.config_version, config_sha256=cfg.sha256(), status=status,
                 status_reason=_reason(status, findings), identity=IdentityInfo(**ev.identity), evidence=digests,
@@ -144,11 +144,11 @@ class HierarchicalComparisonEngine:
     def _error(self, code: str, message: str, created: str, comparison_id: str | None, t0: float):
         finding = Finding(finding_id=f"F-{code}", code=code, category="error", evidence="integrity",
                           reason_code=code.lower(), message=message)
-        fingerprint = hashlib.sha256(json.dumps({"algorithm": ALGORITHM_VERSION_V3, "config": self.config.sha256(), "error": code, "message": message},
+        fingerprint = hashlib.sha256(json.dumps({"algorithm": ALGORITHM_VERSION_V4, "config": self.config.sha256(), "error": code, "message": message},
                                                 sort_keys=True).encode()).hexdigest()
-        draft = HierarchicalComparisonResultV3.model_construct(findings=[finding], devices=[], correspondences=[],
+        draft = HierarchicalComparisonResultV4.model_construct(findings=[finding], devices=[], correspondences=[],
                                                              unmatched_observations=[])
-        return HierarchicalComparisonResultV3(
+        return HierarchicalComparisonResultV4(
             comparison_id=comparison_id or f"HC-{fingerprint[:20]}", fingerprint=fingerprint, created_at=created,
             config_version=self.config.config_version, config_sha256=self.config.sha256(), status=Verdict.ERROR,
             status_reason=f"ERROR: {code}: {message}", findings=[finding], summary=compute_summary(draft),

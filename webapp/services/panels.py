@@ -172,6 +172,12 @@ def usable(draft):
     if is_hierarchical(draft.perception):
         validate_reviewed(draft.original_perception, draft.perception, draft.corrections)
     if original.status == ProcessingStatus.ERROR or reviewed.status == ProcessingStatus.ERROR:
+        error = getattr(reviewed, "error", None)
+        if error and error.code == "recapture_required":
+            raise ValueError(error.message)
+        quality = next((i.message for i in reviewed.issues if i.message.startswith("Image is ")), None)
+        if quality:
+            raise ValueError(quality)
         raise ValueError("Perception failed. Retry this device.")
     if (not original.image or not reviewed.image or original.inspection_id != reviewed.inspection_id or
             original.image.sha256 != draft.crop_sha256 or reviewed.image.sha256 != draft.crop_sha256 or
@@ -268,12 +274,14 @@ def process_device(draft_id):
         binding = _binding(draft)
         crop = _image_bytes(draft)
         inspect = run_hierarchical_inspection if is_hierarchical(binding.metadata.get("perception")) else run_inspection
-        from .perception import adaptive_configured, inspect_bound_hierarchical_bytes
+        from .perception import adaptive_configured, inspect_bound_hierarchical_bytes, verify_bound_hierarchical
         verification = None
         if adaptive_configured() and is_hierarchical(binding.metadata.get("perception")):
             metadata, _, verification = inspect_bound_hierarchical_bytes(crop, "inspection.png", binding.metadata)
         else:
             metadata, _ = inspect(crop, "inspection.png")
+            if is_hierarchical(binding.metadata.get("perception")):
+                verification = verify_bound_hierarchical(crop, metadata, binding.metadata)
         metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
         metadata = parse_perception(metadata).model_dump(mode="json")
         if metadata.get("device"):

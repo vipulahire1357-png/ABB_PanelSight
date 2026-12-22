@@ -7,7 +7,7 @@
 {% else %}<a class="button secondary small" href="{% url 'webapp:inspection_results' %}{% if back_query %}?{{ back_query }}{% endif %}">← Back to Results</a>{% endif %}</div>
 {% for message in messages %}<div class="notice" role="status">{{ message }}</div>{% endfor %}
 <section class="page-heading">
-  <div><div class="eyebrow red">INSPECTION REPORT</div><h1>{{ inspection.panel_id }} · {{ inspection.golden_reference.registered_name }}</h1>
+  <div><div class="eyebrow red">INSPECTION REPORT</div><h1>{{ inspection.panel_id }} · {% if selected_device %}{{ selected_device.expected_device_type|default:selected_device.observed_device_type|default:"Device"|title }} · {{ selected_device.label.expected_text|default:selected_device.label.observed_text|default:"ID unavailable" }}{% else %}{{ inspection.golden_reference.registered_name }}{% endif %}</h1>
     <p>{{ inspection.project.name }}{% if archived %} · Archived project{% endif %} · Attempt {{ inspection.attempt_number }}</p></div>
   <span class="review-badge tone-{{ status_tone }}">{{ status_label }}</span>
 </section>
@@ -27,7 +27,8 @@
     {% if record and not current %}<strong>Historical comparison revision {{ record.revision }}.</strong> {% endif %}
     {% if policy_stale %}This comparison used an earlier policy. Recompare the stored evidence to obtain current results.
     {% elif report.status.value == 'REVIEW' or report.status.value == 'INCOMPLETE' %}Required evidence could not be matched. Recapture or reprocess the affected crop.
-    {% elif report %}{{ report.status_reason }}
+    {% elif report.status.value == 'ERROR' %}Comparison could not be completed. Retry the comparison.
+    {% elif report %}{{ status_label }}
     {% elif report_problem %}{{ report_problem }}
     {% else %}A comparison result is not yet available for this inspection.{% endif %}
   </div>
@@ -42,7 +43,7 @@
 </section>
 <section class="panel">
   <div class="section-heading"><div class="section-index">01</div><div><h2>Evidence comparison</h2>
-    <p>{% if phase4_report %}Observed objects use solid outlines. Projected expected positions use dashed outlines.{% elif hierarchical %}Canonical crops for manual review of the device groups.{% else %}Canonical crops with localization from the selected comparison revision.{% endif %}</p></div></div>
+    <p>{% if phase4_report %}Observed objects use solid outlines. Projected expected positions use dashed outlines.{% elif hierarchical %}Device evidence from the selected comparison.{% else %}Canonical crops with localization from the selected comparison revision.{% endif %}</p></div></div>
   <div class="overlay-toolbar" data-overlay-controls>
     <div class="button-group" aria-label="Image display">
       <button type="button" data-image-mode="all" aria-pressed="true">All findings</button>
@@ -67,11 +68,11 @@
   {% if presentation.wiring %}
     {% include "webapp/_wiring_rows.html" with wiring=presentation.wiring %}
   {% else %}
-  {% for device in report.devices %}
+  {% for device in display_devices %}
   <article class="panel">
     <h3>{{ device.reference_device_key|default:device.inspection_device_obs_id }} · {% if device.verdict.value == 'PASS' %}MATCH{% elif device.verdict.value == 'FAIL' %}DEFECT{% else %}Incomplete{% endif %}</h3>
-    <p>Type {{ device.expected_device_type|default:"—" }} · {{ device.observed_device_type|default:"—" }} · {{ device.correspondence_status }}</p>
-    <p>Device label {{ device.label.expected_text|default:"—" }} · {{ device.label.observed_text|default:"—" }} · {{ device.label.status }}</p>
+    <p>Expected type {{ device.expected_device_type|default:"—" }} · Observed type {{ device.observed_device_type|default:"—" }}</p>
+    <p>Device label {{ device.label.expected_text|default:"—" }} · {{ device.label.observed_text|default:"—" }}</p>
     {% if device.upper %}<h4>Upper terminals</h4>{% include "webapp/_hierarchical_slots.html" with row=device.upper only %}{% endif %}
     {% if device.lower %}<h4>Lower terminals</h4>{% include "webapp/_hierarchical_slots.html" with row=device.lower only %}{% endif %}
   </article>
@@ -79,27 +80,9 @@
   {% endif %}
 </section>
 <section class="panel">
-  <div class="section-heading"><div class="section-index">03</div><div><h2>Confirmed defects</h2><p>{{ report.summary.defects }} confirmed findings.</p></div></div>
+  <div class="section-heading"><div class="section-index">03</div><div><h2>Confirmed defects</h2><p>{{ defect_count }} confirmed findings.</p></div></div>
   {% if "defect" in presentation.issue_categories %}{% include "webapp/_review_issues.html" with presentation=presentation category="defect" only %}
   {% else %}<p>No confirmed defects.</p>{% endif %}
-</section>
-<section class="panel">
-  <div class="section-heading"><div class="section-index">04</div><div><h2>Incomplete evidence and processing</h2></div></div>
-  {% if "incomplete" in presentation.issue_categories %}<h3>Incomplete inspection</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="incomplete" only %}{% endif %}
-  {% if "error" in presentation.issue_categories %}<h3>Processing errors</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="error" only %}{% endif %}
-  {% if "incomplete" not in presentation.issue_categories and "error" not in presentation.issue_categories %}<p>No incomplete evidence or processing errors.</p>{% endif %}
-  {% for candidate in absence_reviews %}
-  <form method="post" action="{% url 'webapp:attest_absence' inspection.id %}" class="panel">
-    {% csrf_token %}
-    <h3>{{ candidate.label }} · {{ candidate.target }}</h3>
-    <p>Verify the specified region in the inspection image. Pixel bounds {{ candidate.region|join:", " }}.</p>
-    <input type="hidden" name="revision" value="{{ record.id }}">
-    <input type="hidden" name="kind" value="{{ candidate.kind }}">
-    <input type="hidden" name="target" value="{{ candidate.target }}">
-    <input type="hidden" name="region" value="{{ candidate.region|join:',' }}">
-    <button class="button secondary" type="submit" name="visible_empty" value="yes">Confirm region is visible and empty and compare again</button>
-  </form>
-  {% endfor %}
 </section>
 <section class="panel"><details><summary class="details-heading">Advanced comparison details</summary>
   <dl class="technical-list"><dt>Comparison ID</dt><dd>{{ report.comparison_id }}</dd>
@@ -108,31 +91,7 @@
   <dt>Schema</dt><dd>{{ report.schema_version }}</dd></dl>
 </details></section>
 {% elif hierarchical %}
-<section class="panel">
-  <div class="section-heading"><div class="section-index">02</div><div><h2>Device observations</h2>
-    <p>Review each device and its associated ferrules manually. Hierarchical comparison is unsupported.</p></div></div>
-  {% if hierarchical_evidence %}
-    <h3 class="subheading">Golden Reference</h3>
-    {% if hierarchical_evidence.reference.schema_version == 'panelsight.perception.v2' %}
-      {% include 'webapp/_hierarchy_devices.html' with perception=hierarchical_evidence.reference mode='history' %}
-    {% else %}
-      <p>Legacy reference · {{ hierarchical_evidence.reference.device_id.text|default:'Unresolved device ID' }}</p>
-      {% for obs in hierarchical_evidence.reference.upper %}<p>Upper · {{ obs.text|default:'Unreadable' }} · {{ obs.box_px }}</p>{% endfor %}
-      {% for obs in hierarchical_evidence.reference.lower %}<p>Lower · {{ obs.text|default:'Unreadable' }} · {{ obs.box_px }}</p>{% endfor %}
-      {% for obs in hierarchical_evidence.reference.unassigned %}<p>Unassigned · {{ obs.text|default:'Unreadable' }} · {{ obs.box_px }}</p>{% endfor %}
-    {% endif %}
-    <h3 class="subheading">Inspection</h3>
-    {% include 'webapp/_hierarchy_devices.html' with perception=hierarchical_evidence.inspection mode='history' %}
-  {% else %}<p class="error-banner">Device observations could not be verified.</p>{% endif %}
-</section>
-{% if "defect" in presentation.issue_categories or "incomplete" in presentation.issue_categories %}
-<section class="panel">
-  <div class="section-heading"><div class="section-index">03</div><div><h2>Device label findings</h2>
-    <p>Label findings use the inspected device evidence. Full hierarchical comparison remains unsupported.</p></div></div>
-  {% if "defect" in presentation.issue_categories %}<h3 class="subheading">Confirmed defects</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="defect" only %}{% endif %}
-  {% if "incomplete" in presentation.issue_categories %}<h3 class="subheading">Incomplete inspection</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="incomplete" only %}{% endif %}
-</section>
-{% endif %}
+<section class="panel"><h2>Inspection evidence</h2><p>Comparison is unavailable. Reprocess or recapture the affected image.</p></section>
 {% elif report %}
 <section class="panel">
   <div class="section-heading"><div class="section-index">02</div><div><h2>Device comparison</h2><p>Expected and observed device information.</p></div></div>
@@ -154,12 +113,6 @@
   {% else %}<p class="review-caption">No confirmed defects in this comparison.</p>{% endif %}
 </section>
 <section class="panel">
-  <div class="section-heading"><div class="section-index">05</div><div><h2>Incomplete evidence and processing</h2></div></div>
-  {% if "incomplete" in presentation.issue_categories %}<h3 class="subheading">Incomplete inspection</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="incomplete" only %}{% endif %}
-  {% if "error" in presentation.issue_categories %}<h3 class="subheading">Processing errors</h3>{% include "webapp/_review_issues.html" with presentation=presentation category="error" only %}{% endif %}
-  {% if "incomplete" not in presentation.issue_categories and "error" not in presentation.issue_categories %}<p class="review-caption">No incomplete evidence or processing errors.</p>{% endif %}
-</section>
-<section class="panel">
   <details><summary class="details-heading">Advanced comparison details</summary>
     <dl class="technical-list"><dt>Comparison ID</dt><dd>{{ report.comparison_id }}</dd>
       <dt>Algorithm</dt><dd>{{ report.algorithm_version }}</dd><dt>Configuration</dt><dd>{{ report.config_version }} · {{ report.config_digest }}</dd>
@@ -174,7 +127,7 @@
   <div class="history-links">
     <div><h3 class="subheading">Physical attempts</h3>
       {% for attempt in attempt_links %}<a href="{{ attempt.url }}" class="history-link">Attempt {{ attempt.number }} · {{ attempt.status_label }}{% if attempt.id == inspection.id %} · Viewing{% endif %}</a>{% endfor %}
-      {% if more_attempts %}<p class="review-caption">Showing the most recent 50 attempts. Use All attempts in Results to access the rest.</p>{% endif %}
+      {% if more_attempts %}<p class="review-caption">Showing the most recent 50 attempts. Open Inspection History to access earlier attempts.</p>{% endif %}
     </div>
     <div><h3 class="subheading">Comparison revisions</h3>
       {% for revision in revisions %}<a href="{{ revision.url }}" class="history-link">Revision {{ revision.revision }} · {{ revision.created_at|date:"Y-m-d H:i" }}{% if revision.id == record.id %} · Viewing{% endif %}{% if revision.id == inspection.current_comparison_id %} · Current{% endif %}</a>

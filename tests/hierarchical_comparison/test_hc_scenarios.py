@@ -45,7 +45,7 @@ def test_missing_and_wrong_device_labels():
     assert device(r, "REF-D01").label.status == "MISSING"
     wrong = [replace(ref[0], label="X7"), ref[1]]
     r = run(build_case(ref, wrong, tag="lblwrong"))
-    assert codes(r, "defect") == ["WRONG_DEVICE_ID"] and device(r, "REF-D01").label.observed_text == "X7"
+    assert codes(r, "defect") == ["WRONG_DEVICE_LABEL"] and device(r, "REF-D01").label.observed_text == "X7"
 
 
 def test_device_without_label_remains_compared():
@@ -60,7 +60,7 @@ def test_swapped_device_labels_reported_once():
     ref = two_groups()
     swapped = [replace(ref[0], label="X2"), replace(ref[1], label="X1")]
     r = run(build_case(ref, swapped, tag="lblswap"))
-    assert codes(r, "defect") == ["WRONG_DEVICE_ID"]
+    assert codes(r, "defect") == ["SWAPPED_DEVICE_LABELS"]
     assert {d.label.status for d in r.devices} == {"SWAPPED"}
     assert all(c.label_corroboration == "disagrees" for c in r.correspondences)  # geometry, not OCR, matched devices
 
@@ -163,7 +163,7 @@ def test_ferrule_connected_to_wrong_device_reported_once():
     ref = two_groups()
     insp = [terminal_group(100, 200, "X1", ["-X1-1", "-X2-2"]), terminal_group(200, 300, "X2", ["-X2-1", None])]
     r = run(build_case(ref, insp, tag="wrongdev"))
-    assert codes(r) == ["WRONG_TERMINAL_POSITION"]
+    assert codes(r) == ["FERRULE_WRONG_DEVICE"]
     f = r.findings[0]
     assert f.expected_value == "-X1-2" and f.observed_value == "-X2-2"
     assert slot(r, "REF-D02-U02").status == "RELOCATED_ELSEWHERE" and device(r, "REF-D02").verdict == Verdict.FAIL
@@ -173,7 +173,7 @@ def test_ferrule_connected_to_wrong_row():
     ref = two_groups(lo1=("-X1-3", "-X1-4"), lo2=("-X2-3", "-X2-4"))
     insp = [terminal_group(100, 200, "X1", ["-X1-1", None], ["-X1-3", "-X1-2"]), ref[1]]
     r = run(build_case(ref, insp, tag="wrongrow"))
-    assert codes(r) == ["WRONG_TERMINAL_POSITION"] and r.findings[0].observed_value == "-X1-2"
+    assert codes(r) == ["FERRULE_WRONG_ROW"] and r.findings[0].observed_value == "-X1-2"
 
 
 # 12
@@ -236,6 +236,22 @@ def test_adaptive_verification_resolves_and_conflicts():
     assert r2.findings[0].reason_code == "terminal_not_fully_matched"
 
 
+@pytest.mark.parametrize("obs_id,task,text,code", [
+    ("D01-ID", "device_label", "X0", "WRONG_DEVICE_LABEL"),
+    ("D01-U01", "ferrule_ocr", "-X0-1", "WRONG_FERRULE_ID"),
+])
+def test_confusable_identifier_requires_independent_reading(obs_id, task, text, code):
+    ref = two_groups(up1=("-XO-1", "-XO-2"), labels=("XO", "X2"))
+    obs = two_groups(up1=("-X0-1", "-XO-2"), labels=("X0", "X2"))
+    case = build_case(ref, obs, tag="confusable-" + task)
+    assert run(case).status == Verdict.INCOMPLETE
+    conflict = verification(case, obs_id, text=text, task=task, outcome="conflict", review_required=True)
+    assert run(case, inspection_verification=conflict).status == Verdict.INCOMPLETE
+    evidence = verification(case, obs_id, text=text, task=task)
+    result = run(case, inspection_verification=evidence)
+    assert result.status == Verdict.FAIL and code in codes(result)
+
+
 @pytest.mark.parametrize("obs_id,task", [("D01-U02", "ferrule_ocr"), ("D01-ID", "device_label")])
 def test_positive_primary_match_survives_conflicting_optional_verification(obs_id, task):
     case = build_case(two_groups(), two_groups(), tag="positive-conflict-" + task)
@@ -296,7 +312,7 @@ def test_wrong_device_type_at_corresponding_position():
     ref = [mcb()]
     insp = [replace(mcb(), device_type="fuse")]
     r = run(build_case(ref, insp, tag="wrongtype"))
-    assert not codes(r, "defect") and r.status == Verdict.PASS
+    assert codes(r, "defect") == ["WRONG_DEVICE_TYPE"] and r.status == Verdict.FAIL
 
 
 def test_provisional_slots_match_only_when_positive_evidence_agrees():

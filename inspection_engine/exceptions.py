@@ -17,6 +17,10 @@ class ImageValidationError(PanelSightError):
     code = "image_invalid"
 
 
+class ImageRecaptureRequired(ImageValidationError):
+    code = "recapture_required"
+
+
 class ResponseParseError(PanelSightError):
     code = "response_parse_error"
 

@@ -16,7 +16,7 @@ import pytest
 from hierarchical_comparison.synthetic import DeviceSpec, admin_definitions, build_perception, ferrules, terminal_group
 from webapp.models import (AbsenceAttestationRecord, ComparisonResult, GenerationDraft, GoldenReference,
                            Inspection, InspectionDraft, Project, ProjectAccess)
-from webapp.services.absence_review import absence_candidates
+from tests.phase5.helpers import missing_ferrule_candidate
 from webapp.services.comparison import compare_inspection
 from webapp.services.reporting import parse_report
 
@@ -124,7 +124,7 @@ def test_approved_reference_and_inspection_pass(env, factory, count):
     inspection = inspect(env, ref, specs)
     record = ComparisonResult.objects.get(inspection=inspection)
     report = parse_report(record.result)
-    assert report.schema_version == "panelsight.hierarchical_comparison.v3"
+    assert report.schema_version == "panelsight.hierarchical_comparison.v4"
     assert report.status.value == "PASS", report.status_reason
     assert report.summary.inspection_devices == count
     assert len(report.devices) == count
@@ -218,33 +218,33 @@ def test_defects_review_and_immutable_attestation_history(env):
     old = ComparisonResult.objects.get(inspection=inspection)
     report = parse_report(old.result)
     codes = {f.code for f in report.findings}
-    assert {"SWAPPED_FERRULES", "WRONG_DEVICE_ID", "INSPECTION_INCOMPLETE"} <= codes
+    assert {"SWAPPED_FERRULES", "WRONG_DEVICE_LABEL", "INSPECTION_INCOMPLETE"} <= codes
     assert report.status.value == "FAIL"
-    candidate = next(c for c in absence_candidates(report) if c["kind"] == "ferrule_slot")
+    candidate = missing_ferrule_candidate(report)
     client, _, _, associate = env
     url = reverse("webapp:attest_absence", args=[inspection.id])
     data = {"revision": str(old.id), "kind": candidate["kind"], "target": candidate["target"],
             "region": ",".join(map(str, candidate["region"])), "visible_empty": "yes"}
     client.force_login(associate)
-    assert client.post(url, data).status_code == 403
+    assert client.post(url, data).status_code == 410
+
     client.force_login(env[2])
-    assert client.post(url, {**data, "visible_empty": ""}).status_code == 422
-    assert client.post(url, {**data, "region": "1,2,3,4"}).status_code == 409
-    response = client.post(url, data)
-    assert response.status_code == 302, response.content
-    attestation = AbsenceAttestationRecord.objects.get(inspection=inspection)
-    assert attestation.verified_by == env[2] and attestation.payload["region_px"] == candidate["region"]
+    assert client.post(url, data).status_code == 410
+    assert not AbsenceAttestationRecord.objects.filter(inspection=inspection).exists()
     inspection.refresh_from_db()
-    assert inspection.current_comparison_id != old.id
+    assert inspection.current_comparison_id == old.id
     old.refresh_from_db()
-    assert any(f.supporting_evidence.get("diagnostic_code") == "SUSPECTED_MISSING_FERRULE" for f in parse_report(old.result).findings)
+    assert any(f.supporting_evidence.get("diagnostic_code") == "SUSPECTED_MISSING_FERRULE"
+               for f in parse_report(old.result).findings)
+    compare_inspection(inspection.id, new_revision=True)
+    inspection.refresh_from_db()
     latest = parse_report(inspection.current_comparison.result)
-    assert "MISSING_FERRULE" in {f.code for f in latest.findings}
+    assert "MISSING_FERRULE" not in {f.code for f in latest.findings}
     assert compare_inspection(inspection.id).fingerprint == latest.fingerprint
     inspection.refresh_from_db()
     assert inspection.current_comparison_id != old.id
     assert ComparisonResult.objects.filter(inspection=inspection).count() == 2
-    assert client.post(url, data).status_code == 409
+    assert client.post(url, data).status_code == 410
 
 
 def test_provisional_and_missing_reference_label_gate(env):
@@ -328,3 +328,31 @@ def test_terminal_confirmation_requires_project_admin(env):
          "terminals": [{"start": 0.1, "end": 0.3, "capacity": 1, "expected_ferrule_count": 1}]}]}
     assert post(client, "submit", [draft.id], payload).status_code == 403
     assert not GoldenReference.objects.exists()
+
+
+def test_device_detail_and_partial_batch_cannot_publish_panel_match(env):
+    from webapp.models import PanelInspectionBatch
+    from webapp.services.panel_results import panel_results
+    specs = groups()
+    ref = create_reference(env, specs)
+    inspection = inspect(env, ref, specs)
+    client, project, user, _ = env
+    rows, summary = panel_results(project, inspection.panel_id)
+    assert summary["status"] == "PASS" and len(rows) == len(specs)
+    key = rows[0]["key"]
+    url = reverse("webapp:inspection_review", args=[inspection.id])
+    detail = client.get(url, {"device": key})
+    assert detail.status_code == 200
+    assert detail.context["selected_device"].reference_device_key == key
+    assert len(detail.context["display_devices"]) == 1
+    assert client.get(url, {"device": "invalid"}).status_code == 404
+    batch = PanelInspectionBatch.objects.create(request_key=uuid4(), session_key=client.session.session_key,
+        created_by=user, project=project, panel_id=inspection.panel_id, inspector_name="Inspector", state="submitted")
+    Inspection.objects.filter(pk=inspection.id).update(panel_batch=batch)
+    from webapp.models import InspectionDraft
+    InspectionDraft.objects.filter(pk=inspection.source_draft_id).update(batch=batch)
+    InspectionDraft.objects.create(session_key=client.session.session_key, project=project, golden_reference=ref,
+        panel_id=inspection.panel_id, associate_name="Inspector", batch=batch, state="error",
+        reference_metadata_sha256="0" * 64, reference_image_sha256="0" * 64)
+    _, summary = panel_results(project, inspection.panel_id)
+    assert summary["status"] != "PASS"

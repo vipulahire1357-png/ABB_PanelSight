@@ -32,8 +32,10 @@ def device_summary(draft, result=None):
         priority, label, reason = 3, "Recomparison required", "Stored evidence needs comparison with the current policy."
     elif result and result.comparison_status == "FAIL":
         priority, label, reason = 0, "DEFECT", "Confirmed comparison defect"
-    elif result and result.comparison_status in ("REVIEW", "INCOMPLETE", "ERROR"):
-        priority, label, reason = 2, "Incomplete inspection", "Recapture or reprocess the affected crop."
+    elif result and result.comparison_status == "ERROR":
+        priority, label, reason = 0, "Retry", "Comparison could not be completed."
+    elif result and result.comparison_status in ("REVIEW", "INCOMPLETE"):
+        priority, label, reason = 2, "Recapture required", "Recapture or reprocess the affected crop."
     elif result and result.comparison_status == "PASS":
         priority, label, reason = 3, "MATCH", ""
     elif draft.state == S.READY and operator_perception_notes(p)["status"] != "COMPLETE":
@@ -120,7 +122,7 @@ def build_queue(request, projects):
             label = {B.QUEUED: "Queued", B.PROCESSING: "Processing", B.READY: "Ready for Comparison",
                      B.ERROR: "Processing error", B.SUBMITTING: "Submitting"}.get(batch.state, "Incomplete inspection")
         results_url = reverse("webapp:inspection_results") + "?" + urlencode(
-            {"project": str(batch.project_id), "panel": batch.panel_id, "attempts": "all"})
+            {"project": str(batch.project_id), "panel": batch.panel_id})
         rows.append({"batch": batch, "attempt_id": str(batch.id)[:8], "devices": devices, "counts": counts, "label": label,
                      "percent": round(100 * counts["processed"] / counts["total"]) if counts["total"] else 0,
                      "processing": batch.state in (B.QUEUED, B.PROCESSING, B.SUBMITTING),

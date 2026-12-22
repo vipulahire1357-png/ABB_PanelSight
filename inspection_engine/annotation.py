@@ -1,7 +1,7 @@
 """OpenCV annotation of validated observations (no AI calls).
 
 Colors (BGR): blue = device, cyan = device ID label, green = readable ferrule,
-yellow (dashed, "!") = unreadable / occluded / ambiguous or otherwise needs review.
+gray (dashed) = unresolved observation.
 Green means successful extraction only, never electrical correctness.
 Boxes are half-open pixels; drawn from (x0, y0) to (x1-1, y1-1).
 """
@@ -20,7 +20,8 @@ FONT = cv2.FONT_HERSHEY_SIMPLEX
 COLOR_DEVICE = (255, 96, 0)
 COLOR_DEVICE_ID = (255, 255, 0)
 COLOR_OK = (0, 190, 0)
-COLOR_ATTENTION = (0, 215, 255)
+COLOR_UNRESOLVED = (160, 160, 160)
+COLOR_ATTENTION = COLOR_UNRESOLVED  # Compatibility for historical annotation callers.
 COLOR_DEFECT = (0, 0, 255)
 TEXT_DARK = (0, 0, 0)
 TEXT_LIGHT = (255, 255, 255)
@@ -100,13 +101,12 @@ def _place_label(img, text, box, color, style: _Style, prefer_above: bool, occup
 
 
 def observation_color(obs: Observation) -> tuple[int, int, int]:
-    return COLOR_OK if (obs.status == "ok" and obs.text is not None) else COLOR_ATTENTION
+    return COLOR_OK if (obs.status == "ok" and obs.text is not None and not obs.needs_review) else COLOR_UNRESOLVED
 
 
 def observation_label(obs: Observation) -> str:
     text = obs.text if obs.text is not None else "?"
-    flag = " !" if (obs.needs_review or obs.status != "ok") else ""
-    return ascii_label(f"{obs.obs_id} {text}{flag}")
+    return ascii_label(f"{obs.obs_id} {text}")
 
 
 def annotate(image_rgb: np.ndarray, result: PerceptionResult) -> np.ndarray:
@@ -137,7 +137,7 @@ def annotate(image_rgb: np.ndarray, result: PerceptionResult) -> np.ndarray:
     # Labels after boxes so they stay readable; avoid covering any text box.
     if dev is not None and dev.box_px is not None:
         name = dev.name if dev.name is not None else "?"
-        _place_label(img, ascii_label(f"DEVICE {name}" + (" !" if dev.needs_review else "")), dev.box_px,
+        _place_label(img, ascii_label(f"DEVICE {name}"), dev.box_px,
                      COLOR_DEVICE, style, True, occupied, text_boxes)
     if did is not None and did.box_px is not None:
         _place_label(img, observation_label(did), did.box_px, COLOR_DEVICE_ID, style, True, occupied,
@@ -199,18 +199,15 @@ def annotate_v2(image_rgb: np.ndarray, result) -> np.ndarray:
             draw_box(img, obs.box_px, color(obs), style.thickness, dashed=color(obs) == COLOR_ATTENTION)
     for device in devices:
         if device.device.box_px:
-            warning = " !" if device.needs_review or device.obs_id in partial_ids else ""
             label_warning = " label " + str(device.device_id.label_visibility) if not device.device_id.text else ""
             title = (f"{device.obs_id} MISSING DEVICE LABEL" if device.obs_id in missing_labels else
-                     f"{device.obs_id} {device.device_type}{warning}{label_warning}")
+                     f"{device.obs_id} {device.device_type}{label_warning}")
             body_color = COLOR_DEFECT if device.obs_id in missing_labels else COLOR_DEVICE
             _place_label(img, ascii_label(title), device.device.box_px, body_color, style, True, occupied, text_boxes)
     for obs in observations:
         if not obs.box_px:
             continue
         label = f"{obs.obs_id} {obs.text if obs.text is not None else '?'}"
-        if obs.needs_review or obs.association != "provider_observed":
-            label += " !"
         _place_label(img, ascii_label(label), obs.box_px, color(obs), style, obs.row != "lower", occupied,
                      [b for b in text_boxes if b != tuple(obs.box_px)])
     return img

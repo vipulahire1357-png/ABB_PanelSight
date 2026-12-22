@@ -71,7 +71,7 @@ def build_plan(perception, spatial, image, config: AdaptiveConfig | None = None,
     frames = {f.device_obs_id: f for f in s.frames}
     associations = {a.obs_id: a for a in s.associations}
     required = dict(required_tasks or {})
-    allowed = {"device_structure", "association", "localization", "duplicate_check"}
+    allowed = {"device_structure", "association", "localization", "duplicate_check", "device_label", "ferrule_ocr"}
     if any(k not in (observations.keys() | devices.keys()) or not isinstance(v, (tuple, list, set, frozenset))
            or not v or not set(v) <= allowed for k, v in required.items()):
         raise ValueError("Required tasks must name known observations and supported tasks")
@@ -135,6 +135,8 @@ def build_plan(perception, spatial, image, config: AdaptiveConfig | None = None,
         # A visible, explicitly absent label is absence evidence, not an OCR target.
         absent = o.label_visibility == "absent" and o.absence_evidence and o.expected_area == "visible"
         reasons = [] if absent or (o.status == "ok" and o.text) else ["device_label_uncertain"]
+        if not absent and "device_label" in required.get(o.obs_id, ()):
+            reasons.append("required_ocr_comparison")
         if reasons:
             reasons.extend(c.value for c in codes & LABEL_CODES)
         if reasons:
@@ -162,6 +164,9 @@ def build_plan(perception, spatial, image, config: AdaptiveConfig | None = None,
             tasks.append("ferrule_ocr")
             reasons.extend(c.value for c in codes & OCR_CODES)
             reasons.append("ferrule_text_uncertain")
+        if "ferrule_ocr" in required.get(o.obs_id, ()) and "ferrule_ocr" not in tasks:
+            tasks.append("ferrule_ocr")
+            reasons.append("required_ocr_comparison")
         if not o.box_px:
             tasks.append("localization")
             reasons.extend(c.value for c in codes & LOCATION_CODES)

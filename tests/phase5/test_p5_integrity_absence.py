@@ -95,7 +95,7 @@ def test_absence_plan_is_bounded_and_batched():
 def test_attestation_fallback_for_signature_positions():
     case = _missing_case("att")
     first = run(case)
-    f = next(x for x in first.findings if x.supporting_evidence.get("diagnostic_code") == "SUSPECTED_MISSING_FERRULE")
+    f = next(x for x in first.findings if x.reason_code == "required_ferrule_not_observed")
     att = case.attest("ferrule_slot", f.slot_ids[0], f.projected_expected_box_px)
     r = run(case, absence_attestations=[att])
     assert codes(r) == ["MISSING_FERRULE"] and r.findings[0].reason_code == "absence_attestation"
@@ -141,7 +141,7 @@ def test_historical_reference_without_signature_keeps_phase4_behaviour():
     ref = two()
     case = build_case(ref, ref, admin=True, tag="hist")
     r = run(case)
-    assert r.schema_version == "panelsight.hierarchical_comparison.v3" and r.signature is None
+    assert r.schema_version == "panelsight.hierarchical_comparison.v4" and r.signature is None
     assert r.status == Verdict.PASS
 
 

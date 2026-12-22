@@ -16,14 +16,14 @@ def test_practical_example_swap_and_suspected_missing():
             tb(200, 300, "X2", ["-X2-1", "-X2-2"], ["-X2-3", "-X2-4"], skip_up=(1,))]
     r = run(v5(ref, insp, tag="example"))
     assert r.status == Verdict.FAIL
-    assert codes(r, "defect") == ["SWAPPED_FERRULES"] and codes(r, "incomplete") == ["SUSPECTED_MISSING_FERRULE"]
+    assert codes(r, "defect") == ["SWAPPED_FERRULES"] and codes(r, "incomplete") == ["COMPARISON_INCONCLUSIVE"]
     assert row(r, "REF-D01", "lower").status == "MATCH" and row(r, "REF-D02", "upper").status == "INCOMPLETE"
 
 
 def test_deletion_does_not_shift_identities():
     ref = [tb(100, 400, "X1", ["A", "B", "C", "D"])]
     r = run(v5(ref, [tb(100, 400, "X1", ["A", "B", "C", "D"], skip_up=(1,))], tag="del"))
-    assert codes(r) == ["SUSPECTED_MISSING_FERRULE"]
+    assert codes(r) == ["COMPARISON_INCONCLUSIVE"]
     assert r.findings[0].expected_value == "B" and "WRONG_FERRULE_ID" not in codes(r)
     up = row(r, "REF-D01", "upper")
     assert [f.status for f in up.ferrules] == ["MATCH", "SUSPECTED_MISSING_FERRULE", "MATCH", "MATCH"]
@@ -53,25 +53,22 @@ def test_swap_with_unreliable_position_is_not_confirmed():
     assert "SWAPPED_FERRULES" not in codes(r) and r.status == Verdict.INCOMPLETE
 
 
-def test_sleeve_displacement_to_empty_neighbour_confirms_position_only():
+def test_sleeve_displacement_without_verified_terminals_is_incomplete():
     ref = [tb(100, 400, "X1", ["A", "B", "C", None])]
     insp = [tb(100, 400, "X1", ["A", "B", None, "C"])]
     r = run(v5(ref, insp, tag="reloc"))
-    assert codes(r) == ["WRONG_TERMINAL_POSITION"] and r.status == Verdict.FAIL
-    finding = r.findings[0]
-    assert finding.reason_code == "position_beyond_tolerance"
-    assert finding.supporting_evidence["position_basis"] == "approved_observed_position"
-    assert finding.supporting_evidence["connection_verified"] is False
+    assert not codes(r, "defect") and r.status == Verdict.INCOMPLETE
+    assert r.wiring[0].upper.status == "INCOMPLETE"
 
 
 def test_ferrule_on_wrong_row_and_wrong_device():
     ref = two()
     wrong_row = [tb(100, 200, "X1", ["-X1-1", None], ["-X1-3", "-X1-4", "-X1-2"][:2] + [] if False else ["-X1-3", "-X1-2"]), two()[1]]
     r = run(v5(ref, wrong_row, tag="wrongrow"))
-    assert "WRONG_TERMINAL_POSITION" in codes(r, "defect")
+    assert "FERRULE_WRONG_ROW" in codes(r, "defect")
     wrong_dev = [tb(100, 200, "X1", ["-X1-1", "-X2-2"], ["-X1-3", "-X1-4"]), tb(200, 300, "X2", ["-X2-1", None], ["-X2-3", "-X2-4"])]
     r2 = run(v5(ref, wrong_dev, tag="wrongdev"))
-    assert "WRONG_TERMINAL_POSITION" in codes(r2, "defect") and "WRONG_FERRULE_ID" not in codes(r2)
+    assert "FERRULE_WRONG_DEVICE" in codes(r2, "defect") and "WRONG_FERRULE_ID" not in codes(r2)
 
 
 def test_extra_ferrule_confirmed_at_unapproved_distinct_position():
@@ -89,11 +86,11 @@ def test_extra_ferrule_in_approved_empty_row():
 def test_wrong_missing_and_swapped_device_labels():
     ref = two()
     r = run(v5(ref, [replace(ref[0], label="X7"), ref[1]], tag="lblwrong"))
-    assert codes(r) == ["WRONG_DEVICE_ID"]
+    assert codes(r) == ["WRONG_DEVICE_LABEL"]
     r = run(v5(ref, [replace(ref[0], label=None, label_state="absent"), ref[1]], tag="lblmiss"))
     assert codes(r) == ["MISSING_DEVICE_LABEL"]
     r = run(v5(ref, [replace(ref[0], label="X2"), replace(ref[1], label="X1")], tag="lblswap"))
-    assert codes(r) == ["WRONG_DEVICE_ID"]
+    assert codes(r) == ["SWAPPED_DEVICE_LABELS"]
 
 
 def test_missing_device_suspected_and_extra_device_confirmed():
@@ -106,8 +103,7 @@ def test_missing_device_suspected_and_extra_device_confirmed():
 
 def test_wrong_device_type_and_ambiguous_correspondence():
     r = run(v5([mcb()], [replace(mcb(), device_type="fuse")], tag="type"))
-    assert r.status == Verdict.PASS and not codes(r, "defect")
-    assert "AMBIGUOUS_DEVICE_TYPE" in {d.code for d in r.diagnostics}
+    assert r.status == Verdict.FAIL and codes(r, "defect") == ["WRONG_DEVICE_TYPE"]
     r2 = run(v5(fuses(texts=("F1",)), fuses(texts=("F1", "F1")), tag="ambig"))
     assert r2.status == Verdict.INCOMPLETE and not codes(r2, "defect")
 
@@ -142,7 +138,7 @@ def test_multi_capacity_stacked_terminal():
         return DeviceSpec("terminal_block", (100, 300, 200, 600), "X1", upper=up, upper_positions=1, lower_positions=0)
     assert run(v5([stacked(["P", "Q"])], [stacked(["Q", "P"])], tag="cap")).status == Verdict.PASS
     r = run(v5([stacked(["P", "Q"])], [stacked(["P", None])], tag="capm"))
-    assert codes(r) == ["SUSPECTED_MISSING_FERRULE"] and r.findings[0].expected_value == "Q"
+    assert codes(r) == ["COMPARISON_INCONCLUSIVE"] and r.findings[0].expected_value == "Q"
 
 
 # ---------------------------------------------------------------- randomized sequence regression
@@ -163,7 +159,7 @@ def test_random_single_edit_is_classified_at_its_position(seed):
         obs[k], obs[k + 1] = obs[k + 1], obs[k]
     insp = [tb(100, 100 + 60 * n, "K", obs)]
     r = run(v5(ref, insp, tag=f"rand{seed}"))
-    expected = {"delete": ["SUSPECTED_MISSING_FERRULE"], "substitute": ["WRONG_FERRULE_ID"],
+    expected = {"delete": ["COMPARISON_INCONCLUSIVE"], "substitute": ["WRONG_FERRULE_ID"],
                 "swap": ["SWAPPED_FERRULES"], "none": []}[op]
     assert codes(r) == expected, (op, k, codes(r))
     if op != "none":
