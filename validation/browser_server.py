@@ -9,10 +9,10 @@ import tempfile
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--provision-user", action="store_true", help="Interactively create an account in the temporary test database.")
     args = parser.parse_args()
     os.environ["DJANGO_SETTINGS_MODULE"] = "panelsight.settings"
     os.environ["PANELSIGHT_DEBUG"] = "true"
-    os.environ["PANELSIGHT_REQUIRE_AUTH"] = "false"
     os.environ["ABBY_API_KEY"] = "synthetic-browser-test-only"
     import django
     from django.conf import settings
@@ -23,7 +23,6 @@ def main():
         settings.REFERENCE_ROOT = root / "evidence"
         settings.REFERENCE_ROOT.mkdir()
         settings.ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
-        settings.PANELSIGHT_REQUIRE_AUTH = False
         django.setup()
         from django.core.management import call_command
         from inspection_engine import InspectionEngine
@@ -54,6 +53,8 @@ def main():
         webapp.views.inspect_bytes = synthetic_inspect
         webapp.services.inspections.inspect_bytes = synthetic_inspect
         call_command("migrate", verbosity=0, interactive=False)
+        if args.provision_user:
+            call_command("create_user")
         print("Synthetic browser test server ready on loopback.", flush=True)
         call_command("runserver", f"127.0.0.1:{args.port}", use_reloader=False, verbosity=0)
 

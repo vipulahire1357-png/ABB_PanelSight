@@ -18,7 +18,6 @@ if len(SECRET_KEY) < 50 or len(set(SECRET_KEY)) < 12 or any(
         word in SECRET_KEY.lower() for word in ("development-only", "changeme", "placeholder", "change-before")):
     raise ImproperlyConfigured("Provide a strong, unique Django secret.")
 DEBUG = False
-PANELSIGHT_REQUIRE_AUTH = True
 if not PANELSIGHT_REQUIRE_WIRING_SIGNATURE:
     raise ImproperlyConfigured("Production requires approved wiring signatures for new hierarchical references.")
 ALLOWED_HOSTS = [h.strip() for h in required("PANELSIGHT_ALLOWED_HOSTS").split(",") if h.strip()]
@@ -56,12 +55,6 @@ except ValueError:
     raise ImproperlyConfigured("PANELSIGHT_HSTS_SECONDS must be a nonnegative integer.") from None
 if SECURE_HSTS_SECONDS < 0:
     raise ImproperlyConfigured("PANELSIGHT_HSTS_SECONDS must be a nonnegative integer.")
-AUTH_PASSWORD_VALIDATORS = [
-    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
-    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
-    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
-    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
-]
 from inspection_engine import load_settings as load_engine_settings
 _engine_settings = load_engine_settings()
 if not _engine_settings.verify_ssl:

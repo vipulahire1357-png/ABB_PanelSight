@@ -19,19 +19,24 @@ class Project(models.Model):
     def __str__(self):
         return self.name
 
-class ProjectAccess(models.Model):
-    """Explicit project membership for authenticated deployments."""
-    class Role(models.TextChoices):
-        ADMINISTRATOR = "administrator", "Administrator"
-        ASSOCIATE = "associate", "Associate"
-        REVIEWER = "reviewer", "Quality reviewer"
+class LoginAttempt(models.Model):
+    """Hashed login throttle buckets, shared by application workers."""
+    key = models.CharField(max_length=64, primary_key=True)
+    failures = models.PositiveIntegerField(default=0)
+    window_started = models.DateTimeField()
+    blocked_until = models.DateTimeField(null=True, blank=True)
 
-    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="access_grants")
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="panelsight_access")
-    role = models.CharField(max_length=20, choices=Role.choices)
+
+class RetiredUserAttribution(models.Model):
+    """Attribution retained when a login account is removed."""
+    model_label = models.CharField(max_length=100)
+    record_id = models.CharField(max_length=100)
+    field_name = models.CharField(max_length=64)
+    username = models.CharField(max_length=150)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["project", "user", "role"], name="project_user_role_unique")]
+        constraints = [models.UniqueConstraint(fields=["model_label", "record_id", "field_name"],
+                                               name="retired_user_record_field_unique")]
 
 class GenerationDraft(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -275,7 +280,7 @@ class AbsenceAttestationRecord(models.Model):
     """Administrator statements bound to one immutable inspection and reference."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     inspection = models.ForeignKey(Inspection, on_delete=models.PROTECT, related_name="absence_attestations")
-    verified_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    verified_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     kind = models.CharField(max_length=20)
     target_id = models.CharField(max_length=200)
     payload = models.JSONField()

@@ -1,3 +1,4 @@
+from tests.auth_helpers import admin_client
 import json
 from dataclasses import replace
 from unittest.mock import patch
@@ -14,10 +15,10 @@ from webapp.models import GenerationDraft, GoldenReference, Project
 
 @pytest.mark.django_db(transaction=True)
 def test_local_generate_renders_and_submits_signed_wiring(tmp_path, caplog):
-    with override_settings(PANELSIGHT_REQUIRE_AUTH=False, PANELSIGHT_REQUIRE_WIRING_SIGNATURE=True,
+    with override_settings(PANELSIGHT_REQUIRE_WIRING_SIGNATURE=True,
                            MEDIA_ROOT=tmp_path / "drafts", REFERENCE_ROOT=tmp_path / "references"):
         project = Project.objects.create(name="Local project")
-        client = Client()
+        client = admin_client()
         client.get(reverse("webapp:setup"))
         fields = {"project_id": str(project.id), "device_name": "Assembly", "admin_name": "Operator",
                   "description": "", "crop": json.dumps({"x": 0, "y": 0, "width": 900, "height": 600}),
@@ -45,16 +46,15 @@ def test_local_generate_renders_and_submits_signed_wiring(tmp_path, caplog):
         reference = GoldenReference.objects.get(pk=submitted.json()["reference_id"])
         signature = reference.metadata["phase5"]["wiring_signature"]
         assert signature["signature_sha256"]
-        assert signature["approval"]["approved_by"] == "Local operator (unauthenticated)"
+        assert signature["approval"]["approved_by"] == client._panelsight_user.username
 
 
 def test_local_reviewer_is_unavailable_when_authentication_is_required():
     from django.contrib.auth.models import AnonymousUser
     from webapp.services.phase4 import project_admin, review_actor
-    with override_settings(PANELSIGHT_REQUIRE_AUTH=True):
-        assert not project_admin(AnonymousUser(), None)
-        with pytest.raises(PermissionError):
-            review_actor(AnonymousUser())
+    assert not project_admin(AnonymousUser(), None)
+    with pytest.raises(PermissionError):
+        review_actor(AnonymousUser())
 
 
 def test_image_review_cannot_resolve_uncertain_rows_or_override_proposal():
@@ -88,11 +88,11 @@ def make_draft(client, project, specs):
 
 @pytest.mark.django_db(transaction=True)
 def test_grouped_reference_submits_without_device_row_selections(tmp_path):
-    with override_settings(PANELSIGHT_REQUIRE_AUTH=False, PANELSIGHT_REQUIRE_WIRING_SIGNATURE=True,
+    with override_settings(PANELSIGHT_REQUIRE_WIRING_SIGNATURE=True,
                            PANELSIGHT_ADAPTIVE_VERIFICATION_CONFIG=None,
                            MEDIA_ROOT=tmp_path / "drafts", REFERENCE_ROOT=tmp_path / "references"):
         project = Project.objects.create(name="Grouped devices")
-        client = Client()
+        client = admin_client()
         client.get(reverse("webapp:setup"))
         specs = [replace(d, boundary="ambiguous") for d in groups()]
         draft, proposal = make_draft(client, project, specs)
@@ -117,11 +117,11 @@ def test_conflicting_row_and_unreadable_ocr_are_saved_as_unresolved(tmp_path):
     from webapp.models import ComparisonResult
     from webapp.services.reporting import parse_report
 
-    with override_settings(PANELSIGHT_REQUIRE_AUTH=False, PANELSIGHT_REQUIRE_WIRING_SIGNATURE=True,
+    with override_settings(PANELSIGHT_REQUIRE_WIRING_SIGNATURE=True,
                            PANELSIGHT_ADAPTIVE_VERIFICATION_CONFIG=None,
                            MEDIA_ROOT=tmp_path / "drafts", REFERENCE_ROOT=tmp_path / "references"):
         project = Project.objects.create(name="Uncertain devices")
-        client = Client()
+        client = admin_client()
         client.get(reverse("webapp:setup"))
         specs = groups()
         specs[0] = replace(specs[0], rows=("empty", "empty"))
@@ -146,10 +146,10 @@ def test_conflicting_row_and_unreadable_ocr_are_saved_as_unresolved(tmp_path):
 
 @pytest.mark.django_db(transaction=True)
 def test_correction_refreshes_signed_proposal_for_same_click_submission(tmp_path):
-    with override_settings(PANELSIGHT_REQUIRE_AUTH=False, PANELSIGHT_REQUIRE_WIRING_SIGNATURE=True,
+    with override_settings(PANELSIGHT_REQUIRE_WIRING_SIGNATURE=True,
                            MEDIA_ROOT=tmp_path / "drafts", REFERENCE_ROOT=tmp_path / "references"):
         project = Project.objects.create(name="Corrected devices")
-        client = Client()
+        client = admin_client()
         client.get(reverse("webapp:setup"))
         draft, proposal = make_draft(client, project, groups())
         corrected = post(client, "correct", [draft.id], {"revision": draft.revision,

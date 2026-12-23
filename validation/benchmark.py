@@ -54,7 +54,6 @@ def database(sizes):
         settings.REFERENCE_ROOT = root / "evidence"
         settings.MEDIA_ROOT = root / "drafts"
         settings.ALLOWED_HOSTS = ["testserver", "localhost"]
-        settings.PANELSIGHT_REQUIRE_AUTH = False
         django.setup()
         from django.core.management import call_command
         from django.db import close_old_connections, connection
@@ -63,6 +62,12 @@ def database(sizes):
         from webapp.models import Project, GoldenReference, InspectionDraft, Inspection
         from webapp.services.inspections import allocate_attempt
         call_command("migrate", verbosity=0, interactive=False)
+        from django.contrib.auth import get_user_model
+        from django.contrib.auth.models import Group
+        user = get_user_model().objects.create_user(username="benchmark-operator")
+        user.groups.add(Group.objects.get_or_create(name="ADMIN")[0])
+        client = Client()
+        client.force_login(user)
         settings.REFERENCE_ROOT.mkdir()
         project = Project.objects.create(name="Synthetic benchmark")
         ref = GoldenReference.objects.create(project=project, device_class="Synthetic",
@@ -97,7 +102,7 @@ def database(sizes):
                     from django.test.utils import CaptureQueriesContext
                     with CaptureQueriesContext(connection) as captured:
                         start = time.perf_counter()
-                        response = Client().get(url)
+                        response = client.get(url)
                         elapsed = (time.perf_counter() - start) * 1000
                     _, peak = tracemalloc.get_traced_memory()
                     tracemalloc.stop()

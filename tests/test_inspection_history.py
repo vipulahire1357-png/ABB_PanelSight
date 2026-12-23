@@ -1,4 +1,5 @@
 """Phase 6 history access tests using only temporary synthetic evidence."""
+from tests.auth_helpers import login_admin
 import copy
 import io
 import json
@@ -37,6 +38,7 @@ class InspectionHistoryTests(TestCase):
     _create_inspection = fixtures.ComparisonIntegrationTests._create_inspection
 
     def setUp(self):
+        login_admin(self.client)
         self.root = Path(tempfile.mkdtemp(prefix="panelsight-history-test-"))
         self.addCleanup(shutil.rmtree, self.root, True)
         override = override_settings(REFERENCE_ROOT=self.root)

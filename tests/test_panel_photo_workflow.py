@@ -1,4 +1,5 @@
 """Trace manually annotated photo crops through the application using a scripted provider."""
+from tests.auth_helpers import admin_client
 from collections import Counter
 import io
 import json
@@ -64,7 +65,7 @@ def test_reviewed_photo_evidence_survives_generation_and_storage(tmp_path, case_
     crop.save(stream, format="PNG")
     fake = FakeClient(provider_response(case))
     project = Project.objects.create(name="Photo " + case_name)
-    client = Client()
+    client = admin_client()
     client.get(reverse("webapp:setup"))
     with override_settings(MEDIA_ROOT=tmp_path / "drafts", REFERENCE_ROOT=tmp_path / "references"), \
             patch("webapp.services.perception.AdvancedInspectionEngine",
@@ -160,7 +161,7 @@ def test_photo_label_variants_are_reported_without_losing_ferrules(tmp_path, lab
                 "image": upload_crop(image)}
 
     project = Project.objects.create(name="Photo labels " + label_state)
-    client = Client()
+    client = admin_client()
     client.get(reverse("webapp:setup"))
     fake = FakeClient(provider_response(case))
     with override_settings(MEDIA_ROOT=tmp_path / "drafts", REFERENCE_ROOT=tmp_path / "references"), \

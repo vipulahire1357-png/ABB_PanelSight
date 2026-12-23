@@ -1,5 +1,6 @@
 """Phase 5 application tests (Django). Written for the repository test runner; they were NOT
 executed in the delivery sandbox because the full Django project was unavailable there."""
+from tests.auth_helpers import assign_role
 from django.template.loader import render_to_string
 from django.test import SimpleTestCase, override_settings
 
@@ -45,7 +46,7 @@ from django.urls import reverse
 
 from tests.test_phase4_workflow import groups, inference, picture, post
 from webapp.models import (AbsenceVerificationRecord, ComparisonResult, GenerationDraft, GoldenReference,
-                           Inspection, Project, ProjectAccess)
+                           Inspection, Project)
 from webapp.services.comparison import compare_inspection
 from webapp.services.reporting import parse_report
 
@@ -59,8 +60,8 @@ def pilot_env(tmp_path):
         project = Project.objects.create(name="Phase 5 pilot")
         admin = get_user_model().objects.create_user(username="pilot-admin")
         inspector = get_user_model().objects.create_user(username="pilot-inspector")
-        ProjectAccess.objects.create(project=project, user=admin, role=ProjectAccess.Role.ADMINISTRATOR)
-        ProjectAccess.objects.create(project=project, user=inspector, role=ProjectAccess.Role.ASSOCIATE)
+        assign_role(admin, "ADMIN")
+        assign_role(inspector, "INSPECTOR")
         client = Client()
         client.force_login(admin)
         client.get(reverse("webapp:setup"))
@@ -191,7 +192,7 @@ def test_approval_rejects_stale_tampered_and_unauthorized(pilot_env):
     GenerationDraft.objects.filter(pk=draft.id).update(revision=draft.revision + 1)
     assert post(client, "submit", [draft.id], payload).status_code == 422
     GenerationDraft.objects.filter(pk=draft.id).update(revision=draft.revision)
-    ProjectAccess.objects.filter(project=project, user=admin).delete()
+    admin.groups.clear()
     assert post(client, "submit", [draft.id], payload).status_code == 403
     assert not GoldenReference.objects.exists()
 

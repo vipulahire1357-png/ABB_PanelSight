@@ -1,12 +1,36 @@
-{% extends "webapp/base.html" %}
-{% block title %}Sign in · ABB PanelSight{% endblock %}
-{% block content %}
-<section class="panel">
-  <h1>Sign in</h1>
-  <form method="post">{% csrf_token %}
-    {{ form.as_p }}
-    <input type="hidden" name="next" value="{{ next }}">
-    <button class="button" type="submit">Sign in</button>
-  </form>
-</section>
-{% endblock %}
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · ABB PanelSight</title>
+  <link rel="stylesheet" href="{% static 'webapp/css/login.css' %}">
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <div class="login-brand">
+      <img src="{% static 'webapp/images/abb-logo.svg' %}" width="64" height="26" alt="ABB">
+      <span>PanelSight</span>
+    </div>
+    <h1>Sign in</h1>
+    <p class="login-subtitle">Sign in with your authorized PanelSight account.</p>
+    {% if throttle_error %}<p class="login-error" role="alert">{{ throttle_error }}</p>{% endif %}
+    {% if form.non_field_errors %}<div class="login-error" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+    <form method="post" action="{% url 'login' %}">
+      {% csrf_token %}
+      <div class="login-field">
+        <label for="{{ form.username.id_for_label }}">Username</label>
+        {{ form.username }}
+        {% if form.username.errors %}<div class="login-error" role="alert">{{ form.username.errors }}</div>{% endif %}
+      </div>
+      <div class="login-field">
+        <label for="{{ form.password.id_for_label }}">Password</label>
+        {{ form.password }}
+        {% if form.password.errors %}<div class="login-error" role="alert">{{ form.password.errors }}</div>{% endif %}
+      </div>
+      <button type="submit">Sign in</button>
+    </form>
+    <p class="login-footer">Access is restricted to authorized operators.</p>
+  </main>
+</body>
+</html>

@@ -1,4 +1,5 @@
 """Offline label decisions and evidence tracing through the application."""
+from tests.auth_helpers import admin_client
 import json
 import io
 from unittest.mock import patch
@@ -56,7 +57,7 @@ def test_preview_ignore_regions_reach_primary_and_remain_audited():
 
 def test_reference_image_review_preserves_unresolved_labels(tmp_path):
     project = Project.objects.create(name="Label reference")
-    client = Client()
+    client = admin_client()
     client.get(reverse("webapp:setup"))
     data = groups(["X1", "X2", "X9"], "terminal_block", missing="X2")
     data[2]["label"] = label(None, [450, 650, 500, 900], status="unreadable")
@@ -94,7 +95,7 @@ def test_reference_image_review_preserves_unresolved_labels(tmp_path):
 
 def test_inspection_reports_only_confirmed_missing_label_and_preserves_rows(tmp_path):
     project = Project.objects.create(name="Label inspection")
-    client = Client()
+    client = admin_client()
     client.get(reverse("webapp:setup"))
     labels = ["F201", "F202", "F203", "F204", "F205"]
     fake = FakeClient(response(*groups(labels, "fuse")))
@@ -138,7 +139,7 @@ def test_inspection_reports_only_confirmed_missing_label_and_preserves_rows(tmp_
 
 def test_legacy_reference_uses_legacy_engine_for_new_inspection(tmp_path):
     project = Project.objects.create(name="Legacy reference")
-    client = Client()
+    client = admin_client()
     client.get(reverse("webapp:inspect"))
     image = png()
     small = io.BytesIO()

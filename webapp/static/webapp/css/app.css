@@ -217,3 +217,11 @@ details:not([open])>summary .when-open,details[open]>summary .when-closed{displa
 .panel-image-viewer .viewer-controls{gap:5px}.viewer-dialog .panel-image-viewer .evidence-svg{height:min(65vh,680px)}
 @media(max-width:900px){.panel-evidence-grid{grid-template-columns:1fr}}
 @media(max-width:620px){.panel-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.panel-queue-filters label{flex:1}.panel-queue-actions{justify-content:flex-start}.panel-device-review{padding:6px}}
+
+.panel-identity { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.panel-identity span { font-size: 10px; font-weight: 700; color: #626b74; }
+@media (max-width: 760px) {
+  .sidebar-bottom { font-size: 10px; flex-direction: column; }
+  .panel-identity { text-align: center; }
+  .panel-identity span { font-size: 8px; }
+}

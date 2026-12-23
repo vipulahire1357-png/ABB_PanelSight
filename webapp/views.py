@@ -75,7 +75,7 @@ def setup(request):
         from .services.phase4 import project_admin, reference_evidence
         if not project_admin(request.user, draft.project):
             if context["wiring_required"]:
-                context["wiring_error"] = "An authenticated project administrator is required to review this wiring configuration."
+                context["wiring_error"] = "An authenticated administrator is required to review this wiring configuration."
         else:
             stage = "crop"
             try:
@@ -270,7 +270,7 @@ def correct_draft(request, draft_id):
                 from .services.phase4 import project_admin
                 from .services.phase5 import approval_proposal
                 if not project_admin(request.user, draft.project):
-                    return _json_error("A project administrator must review the wiring configuration.", 403)
+                    return _json_error("An administrator must review the wiring configuration.", 403)
                 try:
                     proposal = approval_proposal(draft.perception, draft_path(draft.crop_image_path).read_bytes(), draft=draft)
                 except (OSError, ValueError, SpatialError) as exc:

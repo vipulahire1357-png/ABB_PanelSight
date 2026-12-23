@@ -1,4 +1,5 @@
 """Offline application tests for the Phase 4 evidence lifecycle."""
+from tests.auth_helpers import assign_role
 from dataclasses import replace
 import hashlib
 import io
@@ -15,7 +16,7 @@ import pytest
 
 from hierarchical_comparison.synthetic import DeviceSpec, admin_definitions, build_perception, ferrules, terminal_group
 from webapp.models import (AbsenceAttestationRecord, ComparisonResult, GenerationDraft, GoldenReference,
-                           Inspection, InspectionDraft, Project, ProjectAccess)
+                           Inspection, InspectionDraft, Project)
 from tests.phase5.helpers import missing_ferrule_candidate
 from webapp.services.comparison import compare_inspection
 from webapp.services.reporting import parse_report
@@ -61,8 +62,8 @@ def env(tmp_path):
         project = Project.objects.create(name="Phase 4")
         user = get_user_model().objects.create_user(username="project-admin")
         associate = get_user_model().objects.create_user(username="associate")
-        ProjectAccess.objects.create(project=project, user=user, role=ProjectAccess.Role.ADMINISTRATOR)
-        ProjectAccess.objects.create(project=project, user=associate, role=ProjectAccess.Role.ASSOCIATE)
+        assign_role(user, "ADMIN")
+        assign_role(associate, "INSPECTOR")
         client = Client()
         client.force_login(user)
         client.get(reverse("webapp:setup"))
@@ -226,7 +227,7 @@ def test_defects_review_and_immutable_attestation_history(env):
     data = {"revision": str(old.id), "kind": candidate["kind"], "target": candidate["target"],
             "region": ",".join(map(str, candidate["region"])), "visible_empty": "yes"}
     client.force_login(associate)
-    assert client.post(url, data).status_code == 410
+    assert client.post(url, data).status_code == 403
 
     client.force_login(env[2])
     assert client.post(url, data).status_code == 410
@@ -322,11 +323,7 @@ def test_terminal_confirmation_requires_project_admin(env):
         response = client.post(reverse("webapp:generate"), {"project_id": str(project.id), "device_name": "Other",
             "admin_name": "Admin", "crop": json.dumps({"x": 0, "y": 0, "width": 900, "height": 600}),
             "generation_key": str(uuid4()), "image": SimpleUploadedFile("crop.png", picture(), content_type="image/png")})
-    draft = GenerationDraft.objects.get(pk=response.json()["draft_id"])
-    payload = {"confirmed": True, "reviewed_devices": ["D01"], "terminal_reviews": [
-        {"reference_device_obs_id": "D01", "row": "upper", "confirmed": True,
-         "terminals": [{"start": 0.1, "end": 0.3, "capacity": 1, "expected_ferrule_count": 1}]}]}
-    assert post(client, "submit", [draft.id], payload).status_code == 403
+    assert response.status_code == 403
     assert not GoldenReference.objects.exists()
 
 

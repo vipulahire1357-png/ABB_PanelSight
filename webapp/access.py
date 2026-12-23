@@ -1,34 +1,45 @@
-"""Project-scoped authorization for authenticated installations."""
+"""Application-wide role policies and ownership checks."""
 from uuid import UUID
 
 from django.conf import settings
+from django.contrib.auth import logout
 from django.contrib.auth.views import redirect_to_login
 from django.db.models import Q
 from django.http import Http404, HttpResponseForbidden, JsonResponse
 from django.urls import reverse
 
-from .models import GenerationDraft, GoldenReference, Inspection, InspectionDraft, PanelInspectionBatch, Project, ProjectAccess
+from .models import GenerationDraft, GoldenReference, Inspection, InspectionDraft, PanelInspectionBatch, Project
 
-ROLES = {
-    "admin": (ProjectAccess.Role.ADMINISTRATOR,),
-    "inspect": (ProjectAccess.Role.ADMINISTRATOR, ProjectAccess.Role.ASSOCIATE),
-    "review": (ProjectAccess.Role.ADMINISTRATOR, ProjectAccess.Role.REVIEWER),
-    "read_reference": tuple(ProjectAccess.Role.values),
+ADMIN = "ADMIN"
+INSPECTOR = "INSPECTOR"
+ROLES = (ADMIN, INSPECTOR)
+ACTIONS = {
+    "admin": (ADMIN,),
+    "review": (ADMIN,),
+    "inspect": ROLES,
+    "results": ROLES,
+    "read_reference": ROLES,
 }
+
+
+def role_for(user):
+    if not user.is_authenticated or not user.is_active:
+        return None
+    names = list(user.groups.values_list("name", flat=True)[:2])
+    return names[0] if len(names) == 1 and names[0] in ROLES else None
+
+
+def role_context(request):
+    return {"panel_role": getattr(request, "panel_role", None)}
 
 
 def projects_for(request, action, *, active=False):
     query = Project.objects.all()
     if active:
         query = query.filter(is_archived=False)
-    if not settings.PANELSIGHT_REQUIRE_AUTH:
-        return query
-    user = request.user
-    if not user.is_authenticated or not user.is_active:
+    if role_for(request.user) not in ACTIONS.get(action, ()):
         return query.none()
-    if user.is_superuser:
-        return query
-    return query.filter(access_grants__user=user, access_grants__role__in=ROLES[action]).distinct()
+    return query
 
 
 def actor(request):
@@ -36,16 +47,13 @@ def actor(request):
 
 
 def advanced_preview_allowed(request):
-    user = request.user
-    return bool(settings.PANELSIGHT_ADVANCED_PREVIEW and user.is_authenticated and user.is_active and
-                (user.is_superuser or ProjectAccess.objects.filter(
-                    user=user, role=ProjectAccess.Role.ADMINISTRATOR, project__is_archived=False).exists()))
+    return bool(settings.PANELSIGHT_ADVANCED_PREVIEW and role_for(request.user) == ADMIN)
 
 
-# Every application route must be listed. New routes fail closed until assigned a policy.
+# New application routes are denied until a policy is assigned.
 POLICIES = {
     "advanced_preview": ("admin", None),
-    "setup": ("admin", None), "project_create": ("create", None),
+    "setup": ("admin", None), "project_create": ("admin", None),
     "project_archive": ("admin", "project"), "generate": ("admin", "post"),
     "correct": ("admin", "generation"), "submit": ("admin", "generation"),
     "draft_image": ("admin", "generation"), "reference_detail": ("read_reference", "reference"),
@@ -53,20 +61,24 @@ POLICIES = {
     "project_references": ("inspect", "project"), "inspection_generate": ("inspect", "post"),
     "inspection_correct": ("inspect", "inspection_draft"), "inspection_reanalyse": ("inspect", "inspection_draft"),
     "inspection_discard": ("inspect", "inspection_draft"), "inspection_submit": ("inspect", "inspection_draft"),
-    "inspection_draft_image": ("inspect", "inspection_draft"), "inspection_results": ("review", None),
-    "result_options": ("review", None),
-    "inspection_review": ("review", "inspection"), "inspection_review_image": ("review", "inspection"),
-    "inspection_retry": ("review", "inspection"), "history": ("review", "query"),
-    "attest_absence": ("admin", "inspection"),
-    "history_references": ("review", "project"), "history_directory": ("review", "project"),
-    "history_attempt": ("review", "project"),
-    "history_folder": ("review", "project"), "history_file": ("review", "project"),
-    "panel_references": ("inspect", "project"), "panel_prepare": ("inspect", "post"),
-    "panel_remove": ("inspect", "inspection_draft"), "panel_start": ("inspect", "project"),
-    "panel_queue": ("inspect", None), "panel_retry": ("inspect", "inspection_draft"),
-    "panel_device_output": ("inspect", "inspection_draft"), "panel_thumbnail": ("inspect", "inspection_draft"),
-    "panel_submit": ("inspect", "batch"), "panel_resume": ("inspect", None),
-    "setup_references": ("admin", "project"),
+    "inspection_draft_image": ("inspect", "inspection_draft"), "inspection_results": ("results", None),
+    "result_options": ("results", "project"), "inspection_review": ("results", "inspection"),
+    "inspection_review_image": ("results", "inspection"), "inspection_retry": ("review", "inspection"),
+    "history": ("admin", "query"), "attest_absence": ("admin", "inspection"),
+    "history_references": ("admin", "project"), "history_directory": ("admin", "project"),
+    "history_attempt": ("admin", "project"), "history_folder": ("admin", "project"),
+    "history_file": ("admin", "project"), "panel_references": ("inspect", "project"),
+    "panel_prepare": ("inspect", "post"), "panel_remove": ("inspect", "inspection_draft"),
+    "panel_start": ("inspect", "project"), "panel_queue": ("inspect", None),
+    "panel_retry": ("inspect", "inspection_draft"), "panel_device_output": ("inspect", "inspection_draft"),
+    "panel_thumbnail": ("inspect", "inspection_draft"), "panel_submit": ("inspect", "batch"),
+    "panel_resume": ("inspect", None), "setup_references": ("admin", "project"),
+}
+
+RESOURCE_ROUTES = {
+    "setup_references", "project_references", "panel_references", "result_options", "history_references",
+    "draft_image", "reference_image", "inspection_draft_image", "inspection_review_image", "history_file",
+    "panel_queue", "panel_device_output", "panel_thumbnail", "panel_resume",
 }
 
 
@@ -78,25 +90,23 @@ class AccessMiddleware:
         return self.get_response(request)
 
     def process_view(self, request, view, args, kwargs):
-        if not settings.PANELSIGHT_REQUIRE_AUTH:
-            return None
         match = request.resolver_match
-        if match and match.app_name == "admin":
-            if not request.user.is_authenticated:
-                return redirect_to_login(request.get_full_path(), reverse("login"))
-            return None if request.user.is_active and request.user.is_superuser else HttpResponseForbidden()
         if not match or match.namespace != "webapp":
             return None
-        if not request.user.is_authenticated or not request.user.is_active:
-            if request.method != "GET" or match.url_name in {"project_references", "history_references"}:
-                return JsonResponse({"ok": False, "error": "Authentication required."}, status=401)
+        user = request.user
+        if not user.is_authenticated or not user.is_active:
+            if request.method != "GET" or match.url_name in RESOURCE_ROUTES or request.headers.get("X-Requested-With") == "XMLHttpRequest":
+                return JsonResponse({"ok": False, "error": "Authentication required."}, status=403)
             return redirect_to_login(request.get_full_path(), reverse("login"))
+        role = role_for(user)
+        request.panel_role = role
         policy = POLICIES.get(match.url_name)
-        if not policy:
-            return HttpResponseForbidden()
+        if not role or not policy or role not in ACTIONS[policy[0]]:
+            return HttpResponseForbidden("Access denied.")
+        if role == INSPECTOR and match.url_name in {"inspection_review", "inspection_review_image"} and (
+                request.GET.get("history") == "1" or request.GET.get("device_history") == "1"):
+            return HttpResponseForbidden("History access is restricted to administrators.")
         action, target = policy
-        if action == "create":
-            return None if request.user.has_perm("webapp.add_project") else HttpResponseForbidden()
         if not target:
             return None
         project_id = None
@@ -113,22 +123,20 @@ class AccessMiddleware:
         elif target == "reference":
             project_id = GoldenReference.objects.filter(pk=kwargs["reference_id"]).values_list("project_id", flat=True).first()
         elif target == "inspection":
-            project_id = Inspection.objects.filter(pk=kwargs["inspection_id"]).values_list("golden_reference__project_id", flat=True).first()
+            inspection = Inspection.objects.filter(pk=kwargs["inspection_id"])
+            if role == INSPECTOR:
+                inspection = inspection.filter(Q(panel_batch__created_by=user) | Q(panel_batch__isnull=True, submitted_by=user))
+            project_id = inspection.values_list("golden_reference__project_id", flat=True).first()
         elif target == "batch":
             project_id = PanelInspectionBatch.objects.filter(pk=kwargs["batch_id"], session_key=request.session.session_key,
-                created_by=request.user).values_list("project_id", flat=True).first()
+                created_by=user).values_list("project_id", flat=True).first()
         else:
             key = request.session.session_key
             if target == "generation":
                 query = GenerationDraft.objects.filter(session_key=key)
             else:
                 query = InspectionDraft.objects.filter(Q(batch__isnull=True, session_key=key) | Q(batch__session_key=key))
-            project_id = query.filter(pk=kwargs["draft_id"], created_by=request.user).values_list("project_id", flat=True).first()
+            project_id = query.filter(pk=kwargs["draft_id"], created_by=user).values_list("project_id", flat=True).first()
         if not project_id or not projects_for(request, action).filter(pk=project_id).exists():
-            if match.url_name in {"inspection_review", "inspection_review_image"} and project_id:
-                own = Inspection.objects.filter(pk=kwargs["inspection_id"]).filter(
-                    Q(panel_batch__created_by=request.user) | Q(panel_batch__isnull=True, submitted_by=request.user)).exists()
-                if own and projects_for(request, "inspect").filter(pk=project_id).exists():
-                    return None
             raise Http404
         return None

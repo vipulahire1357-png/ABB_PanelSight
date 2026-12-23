@@ -1,3 +1,4 @@
+from tests.auth_helpers import admin_client
 import hashlib
 import json
 from pathlib import Path
@@ -67,7 +68,7 @@ def test_reference_list_exposes_only_id_and_class_and_requires_active_project(tm
     project = Project.objects.create(name="Inspect API")
     with override_settings(REFERENCE_ROOT=tmp_path):
         ref = make_reference(project, tmp_path)
-        client = Client()
+        client = admin_client()
         response = client.get(reverse("webapp:project_references", args=[project.id]))
         assert response.status_code == 200
         assert response.json()["references"] == [{"reference_id": str(ref.id), "device_class": "Breaker"}]
@@ -81,7 +82,7 @@ def test_reference_list_exposes_only_id_and_class_and_requires_active_project(tm
 def test_inspection_generation_uses_cropped_image_and_is_session_scoped(tmp_path):
     project = Project.objects.create(name="Generation")
     fixture = Path(__file__).parent / "fixtures" / "synthetic_device.png"
-    client = Client()
+    client = admin_client()
     client.get(reverse("webapp:inspect"))
     session_key = client.session.session_key
     with override_settings(MEDIA_ROOT=tmp_path / "drafts", REFERENCE_ROOT=tmp_path / "references"):
@@ -98,7 +99,7 @@ def test_inspection_generation_uses_cropped_image_and_is_session_scoped(tmp_path
         assert draft.state == InspectionDraft.State.READY
         assert (tmp_path / "drafts" / draft.crop_image_path).is_file()
         assert (tmp_path / "drafts" / draft.source_image_path).is_file()
-        other = Client()
+        other = admin_client()
         assert other.get(reverse("webapp:inspection_draft_image", args=[draft.id, "crop"])).status_code == 404
         draft_folder = (tmp_path / "drafts" / draft.crop_image_path).parent
         discarded = client.post(reverse("webapp:inspection_discard", args=[draft.id]), data="{}", content_type="application/json")
@@ -114,7 +115,7 @@ def test_needs_review_can_submit_and_attempt_is_persisted_with_reference_binding
     out = io.BytesIO(); source.save(out, format="PNG"); crop_bytes = out.getvalue()
     with override_settings(MEDIA_ROOT=tmp_path / "drafts", REFERENCE_ROOT=tmp_path / "references"):
         ref = make_reference(project, tmp_path / "references")
-        session = Client(); session.get(reverse("webapp:inspect")); session_key = session.session.session_key
+        session = admin_client(); session.get(reverse("webapp:inspect")); session_key = session.session.session_key
         folder = tmp_path / "drafts" / "sessionhash" / str(uuid4()); folder.mkdir(parents=True)
         crop_path, source_path = folder / "crop.png", folder / "source.png"
         crop_path.write_bytes(crop_bytes); source_path.write_bytes(crop_bytes)
@@ -123,7 +124,7 @@ def test_needs_review_can_submit_and_attempt_is_persisted_with_reference_binding
         metadata = perception_for(crop_bytes)
         from webapp.services.inspections import get_reference_binding
         binding = get_reference_binding(project.id, ref.id)
-        draft = InspectionDraft.objects.create(session_key=session_key, project=project, golden_reference=ref,
+        draft = InspectionDraft.objects.create(created_by=session._panelsight_user, session_key=session_key, project=project, golden_reference=ref,
             panel_id="0007-A", associate_name="Operator", source_image_path=relative_source,
             crop_image_path=relative_crop, crop_box={"x": 0, "y": 0, "width": 400, "height": 300},
             original_perception=metadata, perception=metadata, state=InspectionDraft.State.READY,
@@ -171,13 +172,13 @@ def test_correction_allowlist_preserves_original_ai_text_and_audits_label_edit(t
 @pytest.mark.django_db
 def test_total_error_is_blocked_from_submission(tmp_path):
     project = Project.objects.create(name="Error result")
-    client = Client(); client.get(reverse("webapp:inspect")); session_key = client.session.session_key
+    client = admin_client(); client.get(reverse("webapp:inspect")); session_key = client.session.session_key
     with override_settings(REFERENCE_ROOT=tmp_path / "references"):
         ref = make_reference(project, tmp_path / "references")
         from webapp.services.inspections import get_reference_binding
         binding = get_reference_binding(project.id, ref.id)
         error_result = perception_for(b"unrelated", status="ERROR")
-        draft = InspectionDraft.objects.create(session_key=session_key, project=project, golden_reference=ref,
+        draft = InspectionDraft.objects.create(created_by=client._panelsight_user, session_key=session_key, project=project, golden_reference=ref,
             panel_id="P-ERR", associate_name="Reviewer", original_perception=error_result,
             perception=error_result, state=InspectionDraft.State.ERROR,
             reference_metadata_sha256=binding.metadata_sha256, reference_image_sha256=binding.image_sha256,

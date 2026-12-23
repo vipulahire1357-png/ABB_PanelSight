@@ -1,4 +1,5 @@
 """Phase 5 read-only review, navigation and security tests using synthetic evidence."""
+from tests.auth_helpers import assign_role, login_admin
 import json
 import shutil
 import tempfile
@@ -27,6 +28,7 @@ class InspectionReviewTests(TestCase):
     _create_inspection = fixtures.ComparisonIntegrationTests._create_inspection
 
     def setUp(self):
+        login_admin(self.client)
         self.root = Path(tempfile.mkdtemp(prefix="panelsight-p5-"))
         self.addCleanup(shutil.rmtree, self.root, True)
         self.settings_override = override_settings(REFERENCE_ROOT=self.root)
@@ -354,13 +356,11 @@ class InspectionReviewTests(TestCase):
         self.assertNotContains(response, "Filtered inspection summary")
         self.assertNotIn(other.id, {r["inspection"].id for r in response.context["rows"]})
 
-    @override_settings(PANELSIGHT_REQUIRE_AUTH=True)
     def test_associate_options_and_legacy_reports_are_ownership_scoped(self):
         from django.contrib.auth import get_user_model
-        from webapp.models import ProjectAccess
         user = get_user_model().objects.create_user(username="owner")
         stranger = get_user_model().objects.create_user(username="other")
-        ProjectAccess.objects.create(project=self.project, user=user, role=ProjectAccess.Role.ASSOCIATE)
+        assign_role(user, "INSPECTOR")
         Inspection.objects.filter(pk=self.inspection.id).update(submitted_by=user)
         other = self._create_inspection(self.case, self.reference, panel_id="PRIVATE")
         Inspection.objects.filter(pk=other.id).update(submitted_by=stranger)

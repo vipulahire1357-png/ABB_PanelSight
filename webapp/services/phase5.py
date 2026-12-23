@@ -87,7 +87,7 @@ def reference_signature(payload, user, draft, phase4, reference_id, version):
             raise ValueError("Wiring configuration data is missing. Reload the reference and submit again.")
         return None
     if not project_admin(user, draft.project):
-        raise PermissionError("An authenticated project administrator must approve the wiring configuration.")
+        raise PermissionError("An authenticated administrator must approve the wiring configuration.")
     from django.core import signing
     try:
         token = signing.loads(payload["wiring_approval"].get("token", ""), salt="panelsight.wiring.approval")

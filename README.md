@@ -11,6 +11,19 @@ The [hierarchical perception v2 engine](ADVANCED_INSPECTION_PHASE_01_REPORT.md)
 supports multiple devices per crop. New references use v2 and existing references retain
 their original schema.
 
+## Authentication and access
+
+Sign-in is required in every environment. Create accounts interactively with
+`python manage.py create_user` and choose `ADMIN` or `INSPECTOR`. ADMIN accounts
+can use Setup, Inspect, Results and History. INSPECTOR accounts can use Inspect
+and their results. There are no default accounts or web registration. See the
+[Phase 1.1 authentication report](Docs/Phase_1_1_Authentication.md) for permissions,
+reset safeguards and verification.
+
+Development generates a temporary Django secret when `PANELSIGHT_DJANGO_SECRET` is
+unset, so sessions expire when the server restarts. Set a unique secret for stable
+sessions and use the production settings for network deployments.
+
 ## Advanced inspection Phase 4
 
 The application compares hierarchical references and inspections using deterministic spatial
@@ -52,8 +65,8 @@ The protected preview and CLI run the existing Phase 1–3 orchestration. Produc
 inspection continues to use v1. Preview results are never published to inspection
 history or Golden References.
 
-Enable the preview for a local validation session, sign in as an active project
-administrator or superuser, and open **Advanced multi-device validation** from
+Enable the preview for a local validation session, sign in as an ADMIN, and open
+**Advanced multi-device validation** from
 the `/inspect/` page. Upload an original image or use the camera, confirm the
 crop, select the profile, and explicitly authorize the ABBY request. The preview
 shows the active v2 engine, all devices, independent upper and lower rows,
@@ -518,9 +531,8 @@ HTTPS. Image upload remains available when camera permission or hardware is unav
 - Remove unsubmitted drafts older than the retention period with
   `manage.py cleanup_drafts --days 30`. Submitted reference files are not affected.
 
-The application defaults to localhost and does not implement a fake authentication system.
-Authentication, authorization, TLS, secret management, backups, and deployment hardening are
-required before access from other users or networks.
+The application defaults to localhost and requires a provisioned account. Use the
+production settings, TLS, a unique secret and protected backups before network deployment.
 
 ### Phase 2 verification
 
@@ -595,11 +607,11 @@ Open [Inspection History](http://127.0.0.1:8000/history/) to browse registered e
 .\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
 ```
 
-Phase 6 requires no migration or additional dependency. History is read-only and makes no AI requests. See [Docs/Docs6.md](Docs/Docs6.md) for routes, security, verification, and limitations. The local application has no authenticated role authorization.
+Phase 6 introduced read-only history without additional dependencies or AI requests. See [Docs/Docs6.md](Docs/Docs6.md) for the historical implementation. Phase 1.1 now enforces application-wide roles locally and in production.
 
 ## Phase 7 · Validation and production preparation
 
-Phase 7 adds production authentication, project roles, evidence auditing, backup and recovery, offline validation and performance measurements. The release classification is **PRODUCTION ACCEPTANCE PENDING**. Industrial validation and ABB approvals remain outstanding.
+Phase 7 added evidence auditing, backup and recovery, offline validation and performance measurements. Its project roles have been superseded by Phase 1.1 application roles. The release classification is **PRODUCTION ACCEPTANCE PENDING**. Industrial validation and ABB approvals remain outstanding.
 
 See [Phase 7](Docs/Docs7.md), the [deployment guide](Docs/DEPLOYMENT_GUIDE.md), and the [release checklist](reports/release_checklist.md). The local development server remains suitable for loopback use. Production requires the new migration and approved configuration.
 

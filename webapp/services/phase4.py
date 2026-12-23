@@ -1,32 +1,24 @@
 """Application bindings for hierarchical evidence and administrator review."""
 from __future__ import annotations
 
-from django.conf import settings
 from django.utils import timezone
 from inspection_engine.v2_labels import label_assessment
 from inspection_engine.v2_schemas import PerceptionV2
 from spatial_engine import analyze_spatial, generate_terminal_slot_model, load_spatial_config
 from spatial_engine.slot_schemas import AdminSlotDefinition
 
-from ..models import ProjectAccess
+from ..access import ADMIN, role_for
 
 
 def project_admin(user, project):
-    # Local mode grants project access through projects_for().
-    if not settings.PANELSIGHT_REQUIRE_AUTH and not user.is_authenticated:
-        return True
-    return bool(user.is_authenticated and user.is_active and
-                (user.is_superuser or ProjectAccess.objects.filter(
-                    project=project, user=user, role=ProjectAccess.Role.ADMINISTRATOR).exists()))
+    return role_for(user) == ADMIN
 
 
 def review_actor(user):
     """Identify authenticated reviewers and explicitly mark local reviews as unverified."""
     if user.is_authenticated and user.is_active:
         return user.get_username()
-    if not settings.PANELSIGHT_REQUIRE_AUTH and not user.is_authenticated:
-        return "Local operator (unauthenticated)"
-    raise PermissionError("An authenticated project administrator is required.")
+    raise PermissionError("An authenticated administrator is required.")
 
 
 def reference_label_errors(perception):
@@ -78,7 +70,7 @@ def review_definitions(payload, user, project, perception):
     if not isinstance(rows, list) or len(rows) > 256:
         raise ValueError("Terminal reviews must be a bounded list.")
     if rows and not project_admin(user, project):
-        raise PermissionError("An authenticated project administrator must confirm terminal configurations.")
+        raise PermissionError("An authenticated administrator must confirm terminal configurations.")
     known = {d.obs_id for d in PerceptionV2.model_validate(perception).devices}
     result, seen = [], set()
     timestamp = timezone.now().isoformat()

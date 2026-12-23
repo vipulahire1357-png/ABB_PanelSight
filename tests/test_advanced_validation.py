@@ -1,4 +1,5 @@
 """Offline validation and protected preview regression tests."""
+from tests.auth_helpers import assign_role
 import hashlib
 import json
 import tomllib
@@ -20,7 +21,7 @@ from adaptive_verification.validation_cli import main as validate_cli
 from inspection_engine import Settings
 from inspection_engine.prompts import HIERARCHICAL_PROMPT_VERSION
 from inspection_engine.v2_schemas import PerceptionV2
-from webapp.models import GoldenReference, Inspection, InspectionDraft, Project, ProjectAccess
+from webapp.models import GoldenReference, Inspection, InspectionDraft, Project
 
 from .conftest import make_response, make_synthetic_image
 from .test_advanced_perception import device, response
@@ -183,16 +184,16 @@ def test_cli_requires_authorization_and_writes_complete_evidence(tmp_path):
 
 
 @pytest.mark.django_db
-@override_settings(PANELSIGHT_ADVANCED_PREVIEW=True, PANELSIGHT_REQUIRE_AUTH=False)
+@override_settings(PANELSIGHT_ADVANCED_PREVIEW=True)
 def test_preview_authorization_and_no_production_records():
     user = get_user_model().objects.create_user(username="preview-admin", password="test-password")
     project = Project.objects.create(name="Preview project")
     client = Client()
     url = "/validation/advanced/"
-    assert client.get(url).status_code == 403
+    assert client.get(url).status_code == 302
     client.force_login(user)
     assert client.get(url).status_code == 403
-    ProjectAccess.objects.create(user=user, project=project, role=ProjectAccess.Role.ADMINISTRATOR)
+    assign_role(user, "ADMIN")
     assert client.get(url).status_code == 200
     with override_settings(PANELSIGHT_ADVANCED_PREVIEW=False):
         assert client.get(url).status_code == 404
@@ -215,18 +216,20 @@ def test_preview_authorization_and_no_production_records():
 
 
 @pytest.mark.django_db
-@override_settings(PANELSIGHT_ADVANCED_PREVIEW=True, PANELSIGHT_REQUIRE_AUTH=False)
+@override_settings(PANELSIGHT_ADVANCED_PREVIEW=True)
 def test_preview_requires_csrf_even_for_administrator():
     user = get_user_model().objects.create_superuser("preview-root", password="test-password")
+    assign_role(user, "ADMIN")
     client = Client(enforce_csrf_checks=True)
     client.force_login(user)
     assert client.post("/validation/advanced/", {"authorize_live": "yes"}).status_code == 403
 
 
 @pytest.mark.django_db
-@override_settings(PANELSIGHT_ADVANCED_PREVIEW=True, PANELSIGHT_REQUIRE_AUTH=False)
+@override_settings(PANELSIGHT_ADVANCED_PREVIEW=True)
 def test_inspection_page_links_to_multi_device_preview_without_legacy_fallback():
     user = get_user_model().objects.create_superuser("routing-admin", password="test-password")
+    assign_role(user, "ADMIN")
     client = Client()
     client.force_login(user)
     page = client.get("/inspect/")
@@ -248,9 +251,10 @@ def test_inspection_page_links_to_multi_device_preview_without_legacy_fallback()
 
 
 @pytest.mark.django_db
-@override_settings(PANELSIGHT_ADVANCED_PREVIEW=True, PANELSIGHT_REQUIRE_AUTH=False)
+@override_settings(PANELSIGHT_ADVANCED_PREVIEW=True)
 def test_invalid_exclusions_do_not_send_a_live_request():
     user = get_user_model().objects.create_superuser("exclusion-admin", password="test-password")
+    assign_role(user, "ADMIN")
     client = Client()
     client.force_login(user)
     fields = {"image": SimpleUploadedFile("source.png", png(), content_type="image/png"),

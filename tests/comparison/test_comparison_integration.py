@@ -231,6 +231,8 @@ class ComparisonIntegrationTests(TestCase):
         self.assertFalse((folder / "Comparisons").exists())
 
     def test_submission_commits_before_comparison_and_repeated_post_is_idempotent(self):
+        from tests.auth_helpers import login_admin
+        user = login_admin(self.client)
         from unittest.mock import patch
         from django.test import override_settings
         from django.urls import reverse
@@ -241,7 +243,7 @@ class ComparisonIntegrationTests(TestCase):
         with override_settings(MEDIA_ROOT=self.root / "drafts"):
             self.client.get(reverse("webapp:inspect"))
             draft = InspectionDraft.objects.create(
-                session_key=self.client.session.session_key, project=self.project, golden_reference=self.reference,
+                created_by=user, session_key=self.client.session.session_key, project=self.project, golden_reference=self.reference,
                 panel_id="PNL-002", associate_name="Associate", state=InspectionDraft.State.READY,
                 original_perception=self.case.insp_meta["original_perception"],
                 perception=self.case.insp_meta["perception"], corrections=[],
@@ -274,6 +276,8 @@ class ComparisonIntegrationTests(TestCase):
             self.assertFalse(folder.exists())
 
     def test_submission_survives_comparison_failure(self):
+        from tests.auth_helpers import login_admin
+        user = login_admin(self.client)
         from unittest.mock import patch
         from django.test import override_settings
         from django.urls import reverse
@@ -283,7 +287,7 @@ class ComparisonIntegrationTests(TestCase):
         with override_settings(MEDIA_ROOT=self.root / "drafts"):
             self.client.get(reverse("webapp:inspect"))
             draft = InspectionDraft.objects.create(
-                session_key=self.client.session.session_key, project=self.project, golden_reference=self.reference,
+                created_by=user, session_key=self.client.session.session_key, project=self.project, golden_reference=self.reference,
                 panel_id="PNL-003", associate_name="Associate", state=InspectionDraft.State.READY,
                 original_perception=self.case.insp_meta["original_perception"],
                 perception=self.case.insp_meta["perception"], corrections=[],

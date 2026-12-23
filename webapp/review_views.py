@@ -30,8 +30,8 @@ def result_projects(request):
 
 
 def result_owner(request, project):
-    return (request.user if request.user.is_authenticated and
-            not projects_for(request, "review").filter(pk=project.pk).exists() else None)
+    from .access import ADMIN, role_for
+    return request.user if role_for(request.user) != ADMIN else None
 
 
 def _filters(params, *, request, default_project=None, default_panel=None):

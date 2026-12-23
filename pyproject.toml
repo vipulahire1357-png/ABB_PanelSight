@@ -32,7 +32,7 @@ packages = ["inspection_engine", "comparison_engine", "hierarchical_comparison",
 include-package-data = true
 
 [tool.setuptools.package-data]
-webapp = ["templates/webapp/*.html", "static/webapp/css/*.css", "static/webapp/js/*.js"]
+webapp = ["templates/webapp/*.html", "static/webapp/css/*.css", "static/webapp/js/*.js", "static/webapp/images/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

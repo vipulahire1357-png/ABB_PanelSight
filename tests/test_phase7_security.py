@@ -1,4 +1,5 @@
 """Project access, evidence publication and production configuration regressions."""
+from tests.auth_helpers import assign_role, login_admin
 import hashlib
 import io
 import json
@@ -10,7 +11,6 @@ from pathlib import Path
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
 from django.test import Client, override_settings
 from django.urls import reverse
 from PIL import Image
@@ -18,43 +18,40 @@ import pytest
 
 from inspection_engine.exceptions import ResponseParseError
 from inspection_engine.validation import clean_status, parse_model_json
-from webapp.models import GenerationDraft, GoldenReference, Project, ProjectAccess
+from webapp.models import GenerationDraft, GoldenReference, Project
 from tests.test_inspections import perception_for
 
 
 @pytest.mark.django_db
-@override_settings(PANELSIGHT_REQUIRE_AUTH=True)
-def test_project_roles_are_enforced_on_pages_and_direct_routes():
+def test_application_roles_are_enforced_on_pages_and_direct_routes():
     user = get_user_model().objects.create_user(username="associate")
     project = Project.objects.create(name="Permitted")
     other = Project.objects.create(name="Private")
-    ProjectAccess.objects.create(user=user, project=project, role=ProjectAccess.Role.ASSOCIATE)
+    assign_role(user, "INSPECTOR")
     client = Client()
     assert client.get(reverse("webapp:history")).status_code == 302
     client.force_login(user)
     page = client.get(reverse("webapp:inspect"))
-    assert b"Permitted" in page.content and b"Private" not in page.content
+    assert page.status_code == 200
     assert client.get(reverse("webapp:project_references", args=[project.id])).status_code == 200
-    assert client.get(reverse("webapp:project_references", args=[other.id])).status_code == 404
-    assert client.post(reverse("webapp:project_archive", args=[project.id])).status_code == 404
-    assert client.get(reverse("webapp:history_references", args=[project.id])).status_code == 404
+    assert client.get(reverse("webapp:project_references", args=[other.id])).status_code == 200
+    assert client.post(reverse("webapp:project_archive", args=[project.id])).status_code == 403
+    assert client.get(reverse("webapp:history_references", args=[project.id])).status_code == 403
     assert client.post(reverse("webapp:project_create"), {"name": "Unauthorized"}).status_code == 403
-    assert client.get(reverse("webapp:inspection_results"), {"project": str(other.id)}).status_code == 400
-    ProjectAccess.objects.filter(user=user).delete()
-    assert client.get(reverse("webapp:project_references", args=[project.id])).status_code == 404
+    user.groups.clear()
+    assert client.get(reverse("webapp:project_references", args=[project.id])).status_code == 403
 
 
 @pytest.mark.django_db
-@override_settings(PANELSIGHT_REQUIRE_AUTH=True)
-def test_project_creator_gets_membership_and_draft_requires_owner():
+def test_project_creator_needs_no_membership_and_draft_requires_owner():
     user = get_user_model().objects.create_user(username="creator")
-    user.user_permissions.add(Permission.objects.get(content_type__app_label="webapp", codename="add_project"))
+    assign_role(user, "ADMIN")
     client = Client()
     client.force_login(user)
     client.get(reverse("webapp:setup"))
     response = client.post(reverse("webapp:project_create"), {"name": "Created"})
     project = Project.objects.get(pk=response.json()["id"])
-    assert ProjectAccess.objects.filter(user=user, project=project, role="administrator").exists()
+    assert project.name == "Created"
     draft = GenerationDraft.objects.create(project=project, session_key=client.session.session_key,
                                            device_class="Class", admin_name="Attribution", created_by=None)
     assert client.get(reverse("webapp:draft_image", args=[draft.id, "crop"])).status_code == 404
@@ -86,6 +83,7 @@ def test_reference_submission_and_hash_mismatch(tmp_path):
     project = Project.objects.create(name="Submission")
     with override_settings(MEDIA_ROOT=tmp_path / "drafts", REFERENCE_ROOT=tmp_path / "evidence"):
         client = Client()
+        user = login_admin(client)
         client.get(reverse("webapp:setup"))
         folder = tmp_path / "drafts" / "fixture"
         folder.mkdir(parents=True)
@@ -93,7 +91,7 @@ def test_reference_submission_and_hash_mismatch(tmp_path):
         (folder / "crop.png").write_bytes(data)
         perception = perception_for(data)
         perception["devices_reported"] = 1
-        draft = GenerationDraft.objects.create(session_key=client.session.session_key, project=project,
+        draft = GenerationDraft.objects.create(created_by=user, session_key=client.session.session_key, project=project,
             device_class="Breaker", admin_name="Synthetic", source_image_path="fixture/source.png",
             crop_image_path="fixture/crop.png", perception=perception, original_perception=perception, state="ready")
         url = reverse("webapp:submit", args=[draft.id])
@@ -114,10 +112,11 @@ def test_reference_submission_and_hash_mismatch(tmp_path):
 def test_reference_status_correction_is_persisted_and_audited(tmp_path):
     project = Project.objects.create(name="Correction")
     client = Client()
+    user = login_admin(client)
     client.get(reverse("webapp:setup"))
     perception = perception_for(b"synthetic")
     perception["upper"][0]["status"] = "ambiguous"
-    draft = GenerationDraft.objects.create(session_key=client.session.session_key, project=project,
+    draft = GenerationDraft.objects.create(created_by=user, session_key=client.session.session_key, project=project,
         device_class="Breaker", admin_name="Synthetic", crop_image_path="fixture/crop.png",
         perception=perception, original_perception=perception, state="ready")
     from unittest.mock import patch
@@ -136,7 +135,7 @@ def test_production_settings_fail_closed(tmp_path):
         "PANELSIGHT_ALLOWED_HOSTS": "localhost", "PANELSIGHT_DATABASE_PATH": str(tmp_path / "db.sqlite3"),
         "PANELSIGHT_REFERENCE_ROOT": str(tmp_path / "evidence"), "PANELSIGHT_MEDIA_ROOT": str(tmp_path / "drafts"),
         "ABBY_VERIFY_SSL": "true", "ABBY_MODEL": "gemini-3.8-flash"})
-    cmd = [sys.executable, "-c", "from django.conf import settings; assert not settings.DEBUG and settings.PANELSIGHT_REQUIRE_AUTH"]
+    cmd = [sys.executable, "-c", "from django.conf import settings; assert not settings.DEBUG and 'webapp.access.AccessMiddleware' in settings.MIDDLEWARE"]
     assert subprocess.run(cmd, env=env, capture_output=True).returncode == 0
     for key, value in (("PANELSIGHT_DJANGO_SECRET", "changeme"), ("PANELSIGHT_ALLOWED_HOSTS", "*"),
                        ("PANELSIGHT_ALLOWED_HOSTS", ".example.com"), ("ABBY_VERIFY_SSL", "false"),

@@ -11,15 +11,15 @@
 <body class="{% block body_class %}{% endblock %}">
   <div class="shell">
     <aside class="sidebar" aria-label="Main navigation">
-      <a class="brand" href="{% url 'webapp:setup' %}"><span class="brand-mark">ABB</span><span>PanelSight</span></a>
+      <a class="brand" href="{% if panel_role == 'ADMIN' %}{% url 'webapp:setup' %}{% else %}{% url 'webapp:inspect' %}{% endif %}"><span class="brand-mark">ABB</span><span>PanelSight</span></a>
       <div class="nav-caption">WORKSPACE</div>
       <nav>
-        <a class="nav-item {% if active_page == 'setup' %}active{% endif %}" href="{% url 'webapp:setup' %}" aria-label="Inspection Setup" title="Inspection Setup" {% if active_page == 'setup' %}aria-current="page"{% endif %}><span class="nav-icon">01</span>Inspection Setup</a>
+        {% if panel_role == 'ADMIN' %}<a class="nav-item {% if active_page == 'setup' %}active{% endif %}" href="{% url 'webapp:setup' %}" aria-label="Inspection Setup" title="Inspection Setup" {% if active_page == 'setup' %}aria-current="page"{% endif %}><span class="nav-icon">01</span>Inspection Setup</a>{% endif %}
         <a class="nav-item {% if active_page == 'inspect' %}active{% endif %}" href="{% url 'webapp:inspect' %}" aria-label="Image Preparation and Inspect" title="Image Preparation and Inspect" {% if active_page == 'inspect' %}aria-current="page"{% endif %}><span class="nav-icon">02</span>Image Preparation and Inspect</a>
         <a class="nav-item {% if active_page == 'results' %}active{% endif %}" href="{% url 'webapp:inspection_results' %}" aria-label="Inspection Results" title="Inspection Results" {% if active_page == 'results' %}aria-current="page"{% endif %}><span class="nav-icon">03</span>Inspection Results</a>
-        <a class="nav-item {% if active_page == 'history' %}active{% endif %}" href="{% url 'webapp:history' %}" aria-label="Inspection History" title="Inspection History" {% if active_page == 'history' %}aria-current="page"{% endif %}><span class="nav-icon">04</span>Inspection History</a>
+        {% if panel_role == 'ADMIN' %}<a class="nav-item {% if active_page == 'history' %}active{% endif %}" href="{% url 'webapp:history' %}" aria-label="Inspection History" title="Inspection History" {% if active_page == 'history' %}aria-current="page"{% endif %}><span class="nav-icon">04</span>Inspection History</a>{% endif %}
       </nav>
-      <div class="sidebar-bottom"><span class="status-dot"></span> Local workspace
+      <div class="sidebar-bottom"><div class="panel-identity"><strong>{{ user.get_username }}</strong><span>{{ panel_role }}</span></div>
         {% if user.is_authenticated %}<form action="{% url 'logout' %}" method="post">{% csrf_token %}<button type="submit" class="button secondary">Sign out</button></form>{% endif %}
       </div>
     </aside>

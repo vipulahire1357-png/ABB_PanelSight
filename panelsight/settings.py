@@ -2,15 +2,15 @@
 from __future__ import annotations
 
 import os
+import secrets
 from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-SECRET_KEY = os.environ.get("PANELSIGHT_DJANGO_SECRET", "local-development-only-change-before-network-deployment")
+SECRET_KEY = os.environ.get("PANELSIGHT_DJANGO_SECRET") or secrets.token_urlsafe(64)
 DEBUG = os.environ.get("PANELSIGHT_DEBUG", "true").lower() in {"1", "true", "yes"}
 if not DEBUG and os.environ.get("DJANGO_SETTINGS_MODULE", "panelsight.settings") == "panelsight.settings":
     raise ImproperlyConfigured("Use panelsight.production for production deployment.")
-PANELSIGHT_REQUIRE_AUTH = not DEBUG or os.environ.get("PANELSIGHT_REQUIRE_AUTH", "").lower() in {"1", "true", "yes"}
 PANELSIGHT_ADVANCED_PREVIEW = os.environ.get("PANELSIGHT_ADVANCED_PREVIEW", "").lower() in {"1", "true", "yes"}
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get("PANELSIGHT_ALLOWED_HOSTS", "127.0.0.1,localhost").split(",") if h.strip()]
 INSTALLED_APPS = [
@@ -36,12 +36,18 @@ TEMPLATES = [{
     "OPTIONS": {"context_processors": [
         "django.template.context_processors.request", "django.contrib.auth.context_processors.auth",
         "django.contrib.messages.context_processors.messages",
+        "webapp.access.role_context",
     ]},
 }]
 WSGI_APPLICATION = "panelsight.wsgi.application"
 ASGI_APPLICATION = "panelsight.asgi.application"
 DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "data" / "panelsight.sqlite3", "OPTIONS": {"timeout": 20}}}
-AUTH_PASSWORD_VALIDATORS = []
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 14}},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_I18N = True

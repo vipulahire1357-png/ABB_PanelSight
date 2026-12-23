@@ -1,4 +1,5 @@
 """Offline regression tests for hierarchical Golden References and their consumers."""
+from tests.auth_helpers import admin_client
 from copy import deepcopy
 import json
 from unittest.mock import patch
@@ -80,7 +81,7 @@ def test_reference_round_trip(tmp_path, kind, labels, missing):
     image = png()
     fake = FakeClient(response(*groups(labels, kind, missing)))
     project = Project.objects.create(name="Hierarchy " + kind)
-    client = Client()
+    client = admin_client()
     client.get(reverse("webapp:setup"))
     with override_settings(MEDIA_ROOT=tmp_path / "drafts", REFERENCE_ROOT=tmp_path / "references"), \
             patch("webapp.services.perception.AdvancedInspectionEngine",
@@ -144,7 +145,7 @@ def test_reference_round_trip(tmp_path, kind, labels, missing):
 
 def test_zero_devices_and_invalid_evidence_cannot_submit(tmp_path):
     project = Project.objects.create(name="Empty")
-    client = Client()
+    client = admin_client()
     client.get(reverse("webapp:setup"))
     fake = FakeClient(response())
     with override_settings(MEDIA_ROOT=tmp_path / "drafts", REFERENCE_ROOT=tmp_path / "references"), \
@@ -160,7 +161,7 @@ def test_zero_devices_and_invalid_evidence_cannot_submit(tmp_path):
 
 def test_hierarchical_inspection_history_and_comparison(tmp_path):
     project = Project.objects.create(name="Inspection hierarchy")
-    client = Client()
+    client = admin_client()
     client.get(reverse("webapp:setup"))
     fake = FakeClient(response(*groups(["X1", "X2", "X9"], "terminal_block")))
     image = png()
@@ -217,7 +218,7 @@ def test_existing_v1_reference_still_loads(tmp_path):
 
 def test_panel_queue_preserves_hierarchy_and_history(tmp_path):
     project = Project.objects.create(name="Panel queue")
-    client = Client()
+    client = admin_client()
     client.get(reverse("webapp:setup"))
     fake = FakeClient(response(*groups(["F201", "F202", "F203", "F204", "F205"], "fuse")))
     image = png()
@@ -274,7 +275,7 @@ def test_panel_queue_preserves_hierarchy_and_history(tmp_path):
 
 def test_corrupt_geometry_and_crop_are_rejected(tmp_path):
     project = Project.objects.create(name="Integrity")
-    client = Client()
+    client = admin_client()
     client.get(reverse("webapp:setup"))
     data = groups(["X1", "X2"], "terminal_block")
     data[1]["box"] = [900, 500, 200, 600]

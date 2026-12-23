@@ -1,4 +1,5 @@
 """Offline acceptance tests for panel preparation, perception and comparison."""
+from tests.auth_helpers import admin_client, assign_role
 import copy
 import hashlib
 import io
@@ -19,7 +20,7 @@ import pytest
 
 from comparison_engine import synthetic as syn
 from webapp.models import (ComparisonResult, GoldenReference, Inspection, InspectionDraft,
-                           PanelInspectionBatch, Project, ProjectAccess)
+                           PanelInspectionBatch, Project)
 from webapp.services import panels
 from webapp.services.storage import draft_file, reference_file
 
@@ -39,7 +40,7 @@ def workspace(tmp_path):
     case = syn.make_case()
     with override_settings(MEDIA_ROOT=tmp_path / "drafts", REFERENCE_ROOT=tmp_path / "references"):
         project = Project.objects.create(name="INLVS")
-        client = Client()
+        client = admin_client()
         client.get(reverse("webapp:setup"))
 
         def perception(image, *args):
@@ -156,7 +157,7 @@ def test_subset_isolation_retry_and_atomic_publication(workspace):
     assert prepare(client, project, refs[1], case, panel="OTHER").status_code == 400
     assert prepare(client, project, refs[1], case, inspector="Other").status_code == 400
     second = prepare(client, project, refs[1], case).json()["draft_id"]
-    other = Client()
+    other = admin_client()
     other.get(reverse("webapp:inspect"))
     assert start(other, project, [first, second]).status_code == 409
     assert other.get(reverse("webapp:inspection_draft_image", args=[first, "crop"])).status_code == 404
@@ -301,33 +302,32 @@ def test_authenticated_owner_can_resume_in_new_session(workspace):
     owner = users.objects.create_user(username="owner")
     other = users.objects.create_user(username="other")
     for user in (owner, other):
-        ProjectAccess.objects.create(project=project, user=user, role=ProjectAccess.Role.ASSOCIATE)
-    with override_settings(PANELSIGHT_REQUIRE_AUTH=True):
-        original, resumed, stranger = Client(), Client(), Client()
-        for client, user in ((original, owner), (resumed, owner), (stranger, other)):
-            client.force_login(user)
-            assert client.get(reverse("webapp:inspect")).status_code == 200
-        draft_id = prepare(original, project, refs[0], case).json()["draft_id"]
-        with patch("webapp.panel_views.panels.dispatch"):
-            batch_id = start(original, project, [draft_id]).json()["batch_id"]
-        assert stranger.post(reverse("webapp:panel_resume", args=[batch_id])).status_code == 404
-        with patch("webapp.panel_views.panels.dispatch"):
-            assert "Resume previous panels" in resumed.get(reverse("webapp:inspect")).content.decode()
-        assert resumed.post(reverse("webapp:panel_resume", args=[batch_id])).status_code == 302
-        assert original.get(reverse("webapp:inspection_draft_image", args=[draft_id, "crop"])).status_code == 404
-        assert resumed.get(reverse("webapp:inspection_draft_image", args=[draft_id, "crop"])).status_code == 200
-        with patch("webapp.services.panels.run_inspection", side_effect=perception):
-            panels.process_device(draft_id)
-        for route in ("panel_device_output", "panel_thumbnail"):
-            assert stranger.get(reverse("webapp:" + route, args=[draft_id])).status_code == 404
-            assert resumed.get(reverse("webapp:" + route, args=[draft_id])).status_code == 200
-        draft = InspectionDraft.objects.get(pk=draft_id)
-        with patch("webapp.services.corrections.regenerate_overlay", return_value=b"overlay"):
-            response = post_json(resumed, "inspection_correct", [draft.id],
-                                 {"revision": draft.revision, "edits": {"U01": "-RESUMED"}})
-        assert response.status_code == 200, response.content
-        assert post_json(resumed, "panel_submit", [batch_id], {}).status_code == 200
-        assert post_json(original, "panel_submit", [batch_id], {}).status_code == 404
+        assign_role(user, "INSPECTOR")
+    original, resumed, stranger = Client(), Client(), Client()
+    for client, user in ((original, owner), (resumed, owner), (stranger, other)):
+        client.force_login(user)
+        assert client.get(reverse("webapp:inspect")).status_code == 200
+    draft_id = prepare(original, project, refs[0], case).json()["draft_id"]
+    with patch("webapp.panel_views.panels.dispatch"):
+        batch_id = start(original, project, [draft_id]).json()["batch_id"]
+    assert stranger.post(reverse("webapp:panel_resume", args=[batch_id])).status_code == 404
+    with patch("webapp.panel_views.panels.dispatch"):
+        assert "Resume previous panels" in resumed.get(reverse("webapp:inspect")).content.decode()
+    assert resumed.post(reverse("webapp:panel_resume", args=[batch_id])).status_code == 302
+    assert original.get(reverse("webapp:inspection_draft_image", args=[draft_id, "crop"])).status_code == 404
+    assert resumed.get(reverse("webapp:inspection_draft_image", args=[draft_id, "crop"])).status_code == 200
+    with patch("webapp.services.panels.run_inspection", side_effect=perception):
+        panels.process_device(draft_id)
+    for route in ("panel_device_output", "panel_thumbnail"):
+        assert stranger.get(reverse("webapp:" + route, args=[draft_id])).status_code == 404
+        assert resumed.get(reverse("webapp:" + route, args=[draft_id])).status_code == 200
+    draft = InspectionDraft.objects.get(pk=draft_id)
+    with patch("webapp.services.corrections.regenerate_overlay", return_value=b"overlay"):
+        response = post_json(resumed, "inspection_correct", [draft.id],
+                             {"revision": draft.revision, "edits": {"U01": "-RESUMED"}})
+    assert response.status_code == 200, response.content
+    assert post_json(resumed, "panel_submit", [batch_id], {}).status_code == 200
+    assert post_json(original, "panel_submit", [batch_id], {}).status_code == 404
 
 
 def test_queue_progress_attention_order_and_authorized_lazy_evidence(workspace):
@@ -384,7 +384,7 @@ def test_queue_progress_attention_order_and_authorized_lazy_evidence(workspace):
     with Image.open(io.BytesIO(thumb.content)) as image:
         assert image.width <= 160 and image.height <= 110
     assert client.get(thumb_url, HTTP_IF_NONE_MATCH=thumb["ETag"]).status_code == 304
-    stranger = Client()
+    stranger = admin_client()
     stranger.get(reverse("webapp:inspect"))
     assert stranger.get(detail_url).status_code == 404
     assert stranger.get(thumb_url).status_code == 404
@@ -396,7 +396,7 @@ def test_queue_is_bounded_and_search_distinguishes_attempts(workspace):
     client, project, _, _, _, _ = workspace
     key = client.session.session_key
     PanelInspectionBatch.objects.bulk_create([
-        PanelInspectionBatch(request_key=uuid4(), session_key=key, project=project,
+        PanelInspectionBatch(request_key=uuid4(), session_key=key, project=project, created_by=client._panelsight_user,
                              panel_id="REPEATED" if i < 2 else f"PANEL-{i:03}", inspector_name="Inspector")
         for i in range(25)
     ])

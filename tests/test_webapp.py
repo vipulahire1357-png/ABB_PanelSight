@@ -1,3 +1,4 @@
+from tests.auth_helpers import admin_client
 import io
 from pathlib import Path
 from unittest.mock import patch
@@ -24,7 +25,7 @@ def sample_perception():
 
 @pytest.mark.django_db
 def test_project_creation_rejects_blank_and_casefold_duplicate():
-    client = Client()
+    client = admin_client()
     blank = client.post(reverse("webapp:project_create"), {"name": "   "})
     assert blank.status_code == 400
     first = client.post(reverse("webapp:project_create"), {"name": "Line A"})
@@ -39,7 +40,7 @@ def test_archiving_removes_project_from_active_list_and_preserves_references():
     reference = GoldenReference.objects.create(project=project, device_class="Breaker", device_name="MCCB",
         admin_name="Admin", image_path="a/source.jpg", cropped_image_path="a/crop.png", metadata_path="a/metadata.json",
         metadata={"kept": True}, original_metadata={"ai": True})
-    client = Client()
+    client = admin_client()
     result = client.post(reverse("webapp:project_archive", args=[project.id]))
     assert result.status_code == 200
     assert not Project.objects.filter(is_archived=False).exists()
@@ -66,7 +67,7 @@ def test_project_create_endpoint_enforces_csrf():
 @pytest.mark.django_db
 def test_project_archive_is_idempotent_and_historical_project_is_retained():
     project = Project.objects.create(name="Archive once")
-    client = Client()
+    client = admin_client()
     assert client.post(reverse("webapp:project_archive", args=[project.id])).status_code == 200
     assert Project.objects.filter(id=project.id).exists()
     assert Project.objects.get(id=project.id).archived_at is not None
@@ -74,7 +75,7 @@ def test_project_archive_is_idempotent_and_historical_project_is_retained():
 @pytest.mark.django_db
 def test_generation_uses_cropped_upload_once_and_scopes_draft_to_session(tmp_path):
     project = Project.objects.create(name="Mocked engine")
-    client = Client()
+    client = admin_client()
     client.get(reverse("webapp:setup"))
     session_key = client.session.session_key
     fixture = Path(__file__).parent / "fixtures" / "synthetic_device.png"
@@ -89,18 +90,18 @@ def test_generation_uses_cropped_upload_once_and_scopes_draft_to_session(tmp_pat
         assert draft.state == "ready"
         assert draft.crop_box == {"x": 10, "y": 10, "width": 400, "height": 300}
         assert (tmp_path / draft.crop_image_path).is_file()
-        other = Client()
+        other = admin_client()
         assert other.get(reverse("webapp:draft_image", args=[draft.id, "crop"])).status_code == 404
 
 @pytest.mark.django_db
 def test_corrections_reject_coordinates_and_keep_ai_result(tmp_path):
     project = Project.objects.create(name="Correction test")
-    client = Client()
+    client = admin_client()
     client.get(reverse("webapp:setup"))
     crop = tmp_path / "draft" / "crop.png"
     crop.parent.mkdir(parents=True)
     crop.write_bytes((Path(__file__).parent / "fixtures" / "synthetic_device.png").read_bytes())
-    draft = GenerationDraft.objects.create(session_key=client.session.session_key, project=project,
+    draft = GenerationDraft.objects.create(session_key=client.session.session_key, project=project, created_by=client._panelsight_user,
         device_class="Breaker", admin_name="Operator", crop_image_path="draft/crop.png", perception=sample_perception(),
         original_perception=sample_perception(), state="ready")
     url = reverse("webapp:correct", args=[draft.id])
