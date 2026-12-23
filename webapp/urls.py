@@ -5,6 +5,7 @@ from . import review_views
 from . import history_views
 from . import panel_views
 from . import advanced_views
+from . import reference_group_views as reference_groups
 
 app_name = "webapp"
 urlpatterns = [
@@ -13,6 +14,18 @@ urlpatterns = [
     path("projects/create/", views.project_create, name="project_create"),
     path("projects/<uuid:project_id>/archive/", views.project_archive, name="project_archive"),
     path("projects/<uuid:project_id>/setup-references/", views.setup_references, name="setup_references"),
+    path("reference-groups/create/", reference_groups.create, name="group_create"),
+    path("reference-groups/<uuid:group_id>/resume/", reference_groups.resume, name="group_resume"),
+    path("reference-groups/<uuid:group_id>/status/", reference_groups.status, name="group_status"),
+    path("reference-groups/<uuid:group_id>/detail/", reference_groups.detail, name="group_detail"),
+    path("reference-groups/<uuid:group_id>/prepare/", reference_groups.prepare, name="group_prepare"),
+    path("reference-groups/<uuid:group_id>/remove/", reference_groups.remove, name="group_remove"),
+    path("reference-groups/<uuid:group_id>/generate/", reference_groups.generate, name="group_generate"),
+    path("reference-devices/<uuid:draft_id>/retry/", reference_groups.retry, name="group_retry"),
+    path("reference-devices/<uuid:draft_id>/detail/", reference_groups.device_detail, name="group_device_detail"),
+    path("reference-devices/<uuid:draft_id>/correct/", reference_groups.correct, name="group_correct"),
+    path("reference-devices/<uuid:draft_id>/publish/", reference_groups.publish, name="group_publish"),
+    path("reference-devices/<uuid:draft_id>/image/<str:kind>/", reference_groups.image, name="group_image"),
     path("references/generate/", views.generate_reference, name="generate"),
     path("drafts/<uuid:draft_id>/correct/", views.correct_draft, name="correct"),
     path("drafts/<uuid:draft_id>/submit/", views.submit_reference, name="submit"),

@@ -1,0 +1,15 @@
+<div class="reference-workspace-list">
+  {% if not can_edit %}<p class="reference-progress" role="status"><b>{{ group.get_state_display }}</b> · {{ completed }} of {{ total }} devices completed</p>{% endif %}
+  {% if can_edit %}
+    <h3>Prepared devices</h3>
+    {% for row in rows %}<article class="reference-row prepared-reference">
+      <img loading="lazy" src="{% url 'webapp:group_image' row.draft.id 'crop' %}" alt="">
+      <div class="reference-main"><b>{{ row.draft.device_class }}</b><small>Prepared</small></div>
+      <button class="button secondary small" type="button" data-replace-id="{{ row.draft.id }}" data-replace-name="{{ row.draft.device_class }}">Replace</button>
+      <button class="button danger-outline small" type="button" data-remove-url="{% url 'webapp:group_remove' group.id %}" data-draft-id="{{ row.draft.id }}">Remove</button>
+    </article>{% empty %}<p class="table-note">No device images prepared yet.</p>{% endfor %}
+    <div class="form-actions"><button class="button primary" type="button" data-generate-url="{% url 'webapp:group_generate' group.id %}" {% if not rows %}disabled{% endif %}>Generate Golden Reference</button></div>
+  {% else %}
+    {% include 'webapp/_reference_devices.html' %}
+  {% endif %}
+</div>

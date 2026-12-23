@@ -19,7 +19,7 @@ from django.utils import timezone
 from inspection_engine import load_settings
 from inspection_engine.redaction import redact
 from inspection_engine.schemas import ProcessingStatus
-from ..models import Inspection, InspectionDraft, PanelInspectionBatch
+from ..models import GenerationDraft, Inspection, InspectionDraft, PanelInspectionBatch
 from .phase5 import compare_and_verify_safely
 from .inspections import get_reference_binding, publish_inspection, run_hierarchical_inspection, run_inspection
 from .hierarchy import is_hierarchical, parse_perception, structural_errors, validate_reviewed
@@ -260,8 +260,10 @@ def process_device(draft_id):
             claimable).update(state=S.PROCESSING, claim_token=token, claim_until=now + lease)
         if changed:
             # The initial write serializes claims on the application's SQLite database.
-            active = InspectionDraft.objects.filter(panel_preparation=True, state=S.PROCESSING,
-                                                     claim_until__gte=now).count()
+            active = (InspectionDraft.objects.filter(panel_preparation=True, state=S.PROCESSING,
+                                                     claim_until__gte=now).count() +
+                      GenerationDraft.objects.filter(reference_group__isnull=False, state="processing",
+                                                     claim_until__gte=now).count())
             if active > settings.max_concurrency:
                 InspectionDraft.objects.filter(pk=draft_id, claim_token=token).update(
                     state=S.QUEUED, claim_token=None, claim_until=None)

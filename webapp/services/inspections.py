@@ -64,6 +64,13 @@ def validate_reference(reference: GoldenReference, project: Project | None = Non
             raise ReferenceUnavailable("Golden Reference identity is inconsistent.")
         if metadata.get("project", {}).get("id") != str(reference.project_id):
             raise ReferenceUnavailable("Golden Reference project identity is inconsistent.")
+        if reference.reference_group_id:
+            group = reference.reference_group
+            expected_group = {"id": str(group.pk), "project_id": str(reference.project_id),
+                              "source_panel_id": group.panel_id, "vertical_id": group.vertical_id,
+                              "device_name": reference.device_class}
+            if group.project_id != reference.project_id or metadata.get("reference_group") != expected_group:
+                raise ReferenceUnavailable("Golden Reference vertical identity is inconsistent.")
         if metadata.get("device_class", {}).get("name") != reference.device_class:
             raise ReferenceUnavailable("Golden Reference Device Class is inconsistent.")
         expected_image_hash = metadata.get("image_hashes", {}).get("canonical_sha256")
@@ -98,7 +105,7 @@ def validate_reference(reference: GoldenReference, project: Project | None = Non
         raise ReferenceUnavailable("Golden Reference files or metadata are unavailable or invalid.") from exc
 
 def eligible_references(project: Project):
-    references = GoldenReference.objects.filter(project=project).select_related("project").order_by("device_class", "submitted_at")
+    references = GoldenReference.objects.filter(project=project, reference_group__isnull=True).select_related("project").order_by("device_class", "submitted_at")
     result = []
     for reference in references:
         try:
@@ -115,6 +122,8 @@ def get_reference_binding(project_id, reference_id) -> ReferenceBinding:
     reference = GoldenReference.objects.filter(id=reference_id).select_related("project").first()
     if reference is None:
         raise ReferenceUnavailable("Select a submitted Golden Reference.")
+    if reference.reference_group_id:
+        raise ReferenceUnavailable("Vertical references are unavailable in the current Inspection workflow.")
     return validate_reference(reference, project)
 
 def run_inspection(crop_bytes: bytes, filename: str):

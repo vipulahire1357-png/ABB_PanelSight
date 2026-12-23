@@ -1,0 +1,27 @@
+{% if draft and draft.perception %}
+<div class="legacy-reference-review" id="generated-output">
+  {% if wiring_error %}<p class="error-banner" role="alert" data-wiring-error>{{ wiring_error }}</p>{% endif %}
+  <div class="section-heading"><div><h2>Legacy reference in progress</h2><p>Review the reference image and correct any OCR labels before submission.</p></div><span class="result-badge {% if operator_notes.status == 'ERROR' %}error{% elif operator_notes.status == 'COMPLETE' %}complete{% else %}operational{% endif %}">{{ operator_notes.status }}</span></div>
+  {% if draft.perception.error %}<div class="error-banner">{{ draft.perception.error.code }}: {{ draft.perception.error.message }}</div>{% endif %}
+  {% if draft.perception.schema_version %}
+  <div class="result-layout">
+    <div class="result-images"><figure><img src="{% url 'webapp:draft_image' draft.id 'annotated' %}" alt="OpenCV annotated Golden Reference"><figcaption>OpenCV annotation · crop coordinates remain read-only{% include "webapp/_wiring_approval.html" %}</figcaption></figure><details><summary>View cropped source</summary><img src="{% url 'webapp:draft_image' draft.id 'crop' %}" alt="Cropped source image"></details></div>
+      <div class="result-data"><div class="metadata-strip"><span><small>PROJECT</small>{{ draft.project.name }}</span><span><small>DEVICE NAME</small>{{ draft.device_class }}</span><span><small>ADMIN</small>{{ draft.admin_name }}</span></div>
+      {% if draft.perception.schema_version == 'panelsight.perception.v2' %}
+        {% include 'webapp/_hierarchy_devices.html' with perception=draft.perception mode='reference' %}
+      {% else %}
+      <div class="observation-table-wrap"><table class="observation-table"><thead><tr><th>Observation</th><th>Extracted label <span class="edit-tag">EDITABLE</span></th><th>Status</th><th>Box (px)</th></tr></thead><tbody>
+      {% if draft.perception.device %}<tr><td>Device <code>DEVICE</code></td><td>{{ draft.device_class }}</td><td>{{ draft.perception.device.status }}</td><td>{{ draft.perception.device.box_px|default:'Unavailable' }}</td></tr>{% endif %}
+      {% if draft.perception.device_id %}<tr><td>Device ID <code>DEVICE_ID</code></td><td><input class="edit-label" data-obs="DEVICE_ID" data-field="text" value="{{ draft.perception.device_id.text|default:'' }}" maxlength="200"></td><td>{% if draft.perception.device_id.status == 'ok' %}OK{% endif %}</td><td>{{ draft.perception.device_id.box_px|default:'Unavailable' }}</td></tr>{% endif %}
+      {% for obs in draft.perception.upper %}<tr><td>Upper Ferrule <code>{{ obs.obs_id }}</code></td><td><input class="edit-label" data-obs="{{ obs.obs_id }}" data-field="text" value="{{ obs.text|default:'' }}" maxlength="200"></td><td>{% if obs.status == 'ok' %}OK{% endif %}</td><td>{{ obs.box_px|default:'Unavailable' }}</td></tr>{% endfor %}
+      {% for obs in draft.perception.lower %}<tr><td>Lower Ferrule <code>{{ obs.obs_id }}</code></td><td><input class="edit-label" data-obs="{{ obs.obs_id }}" data-field="text" value="{{ obs.text|default:'' }}" maxlength="200"></td><td>{% if obs.status == 'ok' %}OK{% endif %}</td><td>{{ obs.box_px|default:'Unavailable' }}</td></tr>{% endfor %}
+      {% for obs in draft.perception.unassigned %}<tr><td>Unassigned <code>{{ obs.obs_id }}</code></td><td><input class="edit-label" data-obs="{{ obs.obs_id }}" data-field="text" value="{{ obs.text|default:'' }}" maxlength="200"></td><td>{% if obs.status == 'ok' %}OK{% endif %}</td><td>{{ obs.box_px|default:'Unavailable' }}</td></tr>{% endfor %}
+      </tbody></table></div>
+      {% endif %}
+      <div class="result-actions"><button id="save-corrections" class="button secondary" type="button" data-url="{% url 'webapp:correct' draft.id %}" data-revision="{{ draft.revision }}">Save corrections and refresh overlay</button><button id="cancel-edits" class="button secondary" type="button">Cancel unsaved edits</button><button id="submit-reference" class="button primary" type="button" data-url="{% url 'webapp:submit' draft.id %}" {% if wiring_required %}data-wiring-required{% endif %}>Submit Golden Reference</button></div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+

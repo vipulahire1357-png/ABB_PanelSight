@@ -1,0 +1,34 @@
+<div class="panel-device-review" data-device-review data-revision="{{ draft.revision }}"
+     data-correct-url="{% url 'webapp:group_correct' draft.id %}" data-publish-url="{% url 'webapp:group_publish' draft.id %}">
+  <div class="metadata-strip"><span><small>REFERENCE DEVICE NAME</small>{{ draft.device_class }}</span><span><small>VERTICAL</small>{{ draft.reference_group.vertical_id }}</span></div>
+  {% if image_width and image_height %}{% include 'webapp/_reference_viewer.html' %}{% endif %}
+  <p class="table-note">Select an observation or box to highlight its location.</p>
+  <div class="panel-observations"><h3>Device and ferrule observations</h3>
+    {% for section in observation_groups %}
+      <h4>{{ section.id|default:'Observations' }}{% if section.type %} · {{ section.type }}{% endif %}{% if section.name %} · {{ section.name }}{% endif %}</h4>
+      <div class="observation-table-wrap"><table class="observation-table">
+        <thead><tr><th>Observation</th><th>Position</th><th>OCR / value</th><th>Status</th></tr></thead>
+        <tbody>{% for obs in section.rows %}
+          <tr class="reference-observation" data-observation="{{ obs.id }}">
+            <td><button type="button" class="button secondary small" data-select-observation="{{ obs.id }}">{{ obs.group }} · {{ obs.id }}</button></td>
+            <td>{{ obs.position|default_if_none:'—'|default:'—' }}</td>
+            <td>{% if editable and obs.editable %}<input class="panel-edit-label" data-reference-edit data-original="{{ obs.text|default_if_none:'' }}" value="{{ obs.text|default_if_none:'' }}" maxlength="200" aria-label="Correct {{ obs.group }} {{ obs.id }}">
+              {% else %}{{ obs.text|default:'Unavailable' }}{% endif %}</td>
+            <td><span class="observation-status">{{ obs.display_status }}</span></td>
+          </tr>{% endfor %}</tbody>
+      </table></div>
+    {% empty %}<p>No observations available.</p>{% endfor %}
+  </div>
+  <details class="history-json-section"><summary>Structured metadata</summary><pre>{{ metadata_json }}</pre></details>
+  {% if editable %}
+    {% if wiring_error %}<p class="error-banner">{{ wiring_error }}</p>{% endif %}
+    {% if wiring_required and wiring_proposal %}<input type="hidden" data-wiring-token value="{{ wiring_proposal.token }}">
+      <label class="check-label reference-image-review"><input type="checkbox" data-review-confirm> I reviewed this reference image and its wiring configuration</label>
+    {% endif %}
+    <div class="result-actions">
+      <button type="button" class="button secondary" data-save-reference>Save corrections</button>
+      <button type="button" class="button primary" data-publish-reference {% if wiring_required and not wiring_proposal %}disabled{% endif %}>Approve reference</button>
+    </div>
+  {% endif %}
+  <p class="panel-edit-status" data-reference-message role="status"></p>
+</div>

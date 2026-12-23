@@ -56,3 +56,21 @@ class InspectionForm(forms.Form):
         if not value:
             raise forms.ValidationError("Associate Name is required.")
         return value
+from django import forms
+
+
+class ReferenceGroupForm(forms.Form):
+    project_id = forms.UUIDField()
+    panel_id = forms.CharField(max_length=120, strip=True)
+    vertical_id = forms.CharField(max_length=120, strip=True)
+    admin_name = forms.CharField(max_length=120, strip=True)
+    description = forms.CharField(required=False)
+    request_key = forms.UUIDField()
+
+
+class ReferenceDeviceForm(forms.Form):
+    device_name = forms.CharField(max_length=120, strip=True)
+    image = forms.FileField()
+    crop = forms.JSONField()
+    request_key = forms.UUIDField()
+    replace_id = forms.UUIDField(required=False)

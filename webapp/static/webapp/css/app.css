@@ -225,3 +225,20 @@ details:not([open])>summary .when-open,details[open]>summary .when-closed{displa
   .panel-identity { text-align: center; }
   .panel-identity span { font-size: 8px; }
 }
+
+/* Vertical reference setup */
+.reference-group-row,.reference-device{border:1px solid var(--line);border-radius:5px;padding:12px;margin:8px 0;background:#fff}
+.reference-group-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.reference-group-head .reference-main{flex:1;min-width:130px}
+.reference-group-content,.reference-device-list{margin-top:10px}
+.reference-device{background:#fafbfc}
+.reference-device>details,.legacy-references{margin-top:10px}
+.reference-device>details>summary,.legacy-references>summary{cursor:pointer;color:#47515a;font-weight:650;font-size:12px}
+.reference-workspace-list{margin-top:18px}
+.reference-progress{padding:10px 12px;background:#f3f5f6;border-radius:4px;font-size:13px}
+.prepared-reference img{width:64px;height:44px;object-fit:contain;background:#eef0f2;border:1px solid var(--line)}
+#reference-device-form{margin-top:18px}
+.reference-device .panel-device-review{margin-top:10px}
+.reference-device .panel-edit-label{flex:1;min-width:100px}
+.reference-observation.selected-row{background:#eff6fc;box-shadow:inset 3px 0 #397dad}
+@media(max-width:620px){.reference-group-row,.reference-device{padding:9px}.reference-group-head{gap:6px}}

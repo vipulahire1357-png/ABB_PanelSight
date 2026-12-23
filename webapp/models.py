@@ -38,12 +38,58 @@ class RetiredUserAttribution(models.Model):
         constraints = [models.UniqueConstraint(fields=["model_label", "record_id", "field_name"],
                                                name="retired_user_record_field_unique")]
 
+class ReferenceGroup(models.Model):
+    """One source panel's golden evidence for a project and vertical."""
+    class State(models.TextChoices):
+        PREPARING = "preparing", "Preparing"
+        QUEUED = "queued", "Queued"
+        PROCESSING = "processing", "Processing"
+        COMPLETED = "completed", "Completed"
+        ATTENTION = "attention", "Needs attention"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    request_key = models.UUIDField(unique=True, editable=False)
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="reference_groups")
+    panel_id = models.CharField(max_length=120)
+    vertical_id = models.CharField(max_length=120)
+    vertical_key = models.CharField(max_length=400, editable=False)
+    admin_name = models.CharField(max_length=120)
+    description = models.TextField(blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    session_key = models.CharField(max_length=64, db_index=True)
+    state = models.CharField(max_length=20, choices=State.choices, default=State.PREPARING, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    frozen_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(fields=["project", "vertical_key"], name="reference_group_vertical_unique")]
+
+    def save(self, *args, **kwargs):
+        self.vertical_id = self.vertical_id.strip()
+        self.vertical_key = self.vertical_id.casefold()
+        super().save(*args, **kwargs)
+
+
 class GenerationDraft(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     generation_key = models.UUIDField(unique=True, default=uuid.uuid4, editable=False)
     session_key = models.CharField(max_length=64, db_index=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="drafts")
+    reference_group = models.ForeignKey(ReferenceGroup, null=True, blank=True, on_delete=models.PROTECT, related_name="devices")
+    device_key = models.CharField(max_length=400, blank=True)
+    source_sha256 = models.CharField(max_length=64, blank=True)
+    crop_sha256 = models.CharField(max_length=64, blank=True)
+    annotation_path = models.CharField(max_length=500, blank=True)
+    annotation_sha256 = models.CharField(max_length=64, blank=True)
+    claim_token = models.UUIDField(null=True, blank=True, editable=False)
+    claim_until = models.DateTimeField(null=True, blank=True, editable=False)
+    processing_error = models.CharField(max_length=500, blank=True)
+    published_reference = models.OneToOneField("GoldenReference", null=True, blank=True, on_delete=models.PROTECT, related_name="source_draft")
     supersedes_reference = models.ForeignKey("GoldenReference", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     device_class = models.CharField(max_length=120)
     admin_name = models.CharField(max_length=120)
@@ -63,10 +109,14 @@ class GenerationDraft(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(fields=["reference_group", "device_key"],
+            condition=models.Q(reference_group__isnull=False), name="reference_draft_device_unique")]
 
 class GoldenReference(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="golden_references")
+    reference_group = models.ForeignKey(ReferenceGroup, null=True, blank=True, on_delete=models.PROTECT, related_name="references")
+    device_key = models.CharField(max_length=400, blank=True)
     version = models.PositiveIntegerField(default=1)
     supersedes = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT, related_name="successors")
     submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
@@ -86,8 +136,12 @@ class GoldenReference(models.Model):
 
     class Meta:
         ordering = ["-submitted_at"]
-        constraints = [models.UniqueConstraint(models.F("project"), models.functions.Lower("device_class"), "version",
-                                               name="reference_class_version_ci_unique")]
+        constraints = [
+            models.UniqueConstraint(models.F("project"), models.functions.Lower("device_class"), "version",
+                condition=models.Q(reference_group__isnull=True), name="reference_class_version_ci_unique"),
+            models.UniqueConstraint(fields=["reference_group", "device_key"],
+                condition=models.Q(reference_group__isnull=False), name="reference_group_device_unique"),
+        ]
 
     def __str__(self):
         return f"{self.project.name} / {self.registered_name}"

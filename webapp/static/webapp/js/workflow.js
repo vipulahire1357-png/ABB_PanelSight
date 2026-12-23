@@ -29,20 +29,23 @@
       const response = await fetch(projectForm.action, {method: 'POST', headers: {'X-CSRFToken': csrf()}, body: new FormData(projectForm)});
       const data = await response.json();
       if (!response.ok || data.ok === false) throw new Error(data.error || 'Could not create project.');
-      const url = new URL(location.href); url.searchParams.set('project', data.id); navigateWithNotice('Project created and selected.', url);
+      const url = new URL(location.href); url.searchParams.set('project', data.id); url.searchParams.set('filter_project', data.id);
+      url.searchParams.delete('group'); url.searchParams.delete('vertical'); navigateWithNotice('Project created and selected.', url);
     } catch (err) { showNotice(err.message, true); button.disabled = false; }
   });
 
   const projectSelect = $('#project-select');
   projectSelect?.addEventListener('change', () => {
-    const url = new URL(location.href); url.searchParams.set('project', projectSelect.value); location.assign(url);
+    const url = new URL(location.href); url.searchParams.set('project', projectSelect.value);
+    url.searchParams.set('filter_project', projectSelect.value); url.searchParams.delete('group'); url.searchParams.delete('vertical'); location.assign(url);
   });
   $('#archive-project')?.addEventListener('click', async () => {
     if (!projectSelect?.value || !confirm('Archive this project? It will leave active project lists. Existing Golden References and images will be preserved for history.')) return;
     const button = $('#archive-project'); button.disabled = true;
     try {
       await postJSON(`/projects/${projectSelect.value}/archive/`, {});
-      const url = new URL(location.href); url.searchParams.delete('project'); navigateWithNotice('Project archived. Existing references and stored images were preserved.', url);
+      const url = new URL(location.href); url.searchParams.delete('project'); url.searchParams.delete('group');
+      url.searchParams.delete('vertical'); url.searchParams.delete('filter_project'); navigateWithNotice('Project archived. Existing references and stored images were preserved.', url);
     } catch (err) { showNotice(err.message, true); button.disabled = false; }
   });
 
@@ -108,7 +111,8 @@
     if (input) input.value = ''; if (fileName) fileName.textContent = 'JPG, PNG or WEBP · validated against engine limits';
   };
   if (canvas) {
-    window.PanelSightCrop = {clear: clearImage};
+    window.PanelSightCrop = {clear: clearImage, getFile: () => selectedFile,
+      getCrop: () => cropIsConfirmed && cropValue.value ? JSON.parse(cropValue.value) : null};
     window.addEventListener('resize', paint);
     if ('ResizeObserver' in window) new ResizeObserver(paint).observe(canvas);
   }

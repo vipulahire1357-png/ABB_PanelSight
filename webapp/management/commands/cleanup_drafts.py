@@ -21,7 +21,7 @@ class Command(BaseCommand):
             self.stderr.write("--days must be at least 1")
             return
         cutoff = timezone.now() - timedelta(days=days)
-        drafts = GenerationDraft.objects.filter(updated_at__lt=cutoff).exclude(state="submitted")
+        drafts = GenerationDraft.objects.filter(updated_at__lt=cutoff, reference_group__isnull=True).exclude(state="submitted")
         removed = 0
         root = Path(settings.MEDIA_ROOT).resolve()
         for draft in drafts.iterator():

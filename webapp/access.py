@@ -4,11 +4,11 @@ from uuid import UUID
 from django.conf import settings
 from django.contrib.auth import logout
 from django.contrib.auth.views import redirect_to_login
-from django.db.models import Q
+from django.db.models import F, Q
 from django.http import Http404, HttpResponseForbidden, JsonResponse
 from django.urls import reverse
 
-from .models import GenerationDraft, GoldenReference, Inspection, InspectionDraft, PanelInspectionBatch, Project
+from .models import GenerationDraft, GoldenReference, Inspection, InspectionDraft, PanelInspectionBatch, Project, ReferenceGroup
 
 ADMIN = "ADMIN"
 INSPECTOR = "INSPECTOR"
@@ -73,12 +73,19 @@ POLICIES = {
     "panel_retry": ("inspect", "inspection_draft"), "panel_device_output": ("inspect", "inspection_draft"),
     "panel_thumbnail": ("inspect", "inspection_draft"), "panel_submit": ("inspect", "batch"),
     "panel_resume": ("inspect", None), "setup_references": ("admin", "project"),
+    "group_create": ("admin", None), "group_resume": ("admin", "group_resume"),
+    "group_status": ("admin", "group_read"), "group_detail": ("admin", "group_read"),
+    "group_prepare": ("admin", "group_owner"), "group_remove": ("admin", "group_owner"),
+    "group_generate": ("admin", "group_owner"), "group_retry": ("admin", "group_draft"),
+    "group_device_detail": ("admin", "group_draft_read"), "group_correct": ("admin", "group_draft"),
+    "group_publish": ("admin", "group_draft"), "group_image": ("admin", "group_draft_read"),
 }
 
 RESOURCE_ROUTES = {
     "setup_references", "project_references", "panel_references", "result_options", "history_references",
     "draft_image", "reference_image", "inspection_draft_image", "inspection_review_image", "history_file",
     "panel_queue", "panel_device_output", "panel_thumbnail", "panel_resume",
+    "group_status", "group_detail", "group_device_detail", "group_image",
 }
 
 
@@ -121,7 +128,10 @@ class AccessMiddleware:
             except (ValueError, TypeError, AttributeError):
                 raise Http404 from None
         elif target == "reference":
-            project_id = GoldenReference.objects.filter(pk=kwargs["reference_id"]).values_list("project_id", flat=True).first()
+            refs = GoldenReference.objects.filter(pk=kwargs["reference_id"])
+            if role == INSPECTOR:
+                refs = refs.filter(reference_group__isnull=True)
+            project_id = refs.values_list("project_id", flat=True).first()
         elif target == "inspection":
             inspection = Inspection.objects.filter(pk=kwargs["inspection_id"])
             if role == INSPECTOR:
@@ -130,10 +140,26 @@ class AccessMiddleware:
         elif target == "batch":
             project_id = PanelInspectionBatch.objects.filter(pk=kwargs["batch_id"], session_key=request.session.session_key,
                 created_by=user).values_list("project_id", flat=True).first()
+        elif target in {"group_resume", "group_read", "group_owner"}:
+            groups = ReferenceGroup.objects.filter(pk=kwargs["group_id"])
+            if target == "group_resume":
+                groups = groups.filter(created_by=user)
+            elif target == "group_read":
+                groups = groups.filter(Q(created_by=user, session_key=request.session.session_key) | Q(state="completed"))
+            else:
+                groups = groups.filter(created_by=user, session_key=request.session.session_key)
+            project_id = groups.values_list("project_id", flat=True).first()
+        elif target in {"group_draft", "group_draft_read"}:
+            drafts = GenerationDraft.objects.filter(pk=kwargs["draft_id"], reference_group__isnull=False,
+                project_id=F("reference_group__project_id"))
+            owned = Q(reference_group__created_by=user, reference_group__session_key=request.session.session_key)
+            if target == "group_draft_read":
+                owned |= Q(state="submitted", published_reference__isnull=False)
+            project_id = drafts.filter(owned).values_list("project_id", flat=True).first()
         else:
             key = request.session.session_key
             if target == "generation":
-                query = GenerationDraft.objects.filter(session_key=key)
+                query = GenerationDraft.objects.filter(session_key=key, reference_group__isnull=True)
             else:
                 query = InspectionDraft.objects.filter(Q(batch__isnull=True, session_key=key) | Q(batch__session_key=key))
             project_id = query.filter(pk=kwargs["draft_id"], created_by=user).values_list("project_id", flat=True).first()

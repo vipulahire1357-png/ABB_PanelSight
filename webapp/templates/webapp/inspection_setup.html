@@ -1,14 +1,15 @@
 {% extends 'webapp/base.html' %}
+{% load static %}
 {% block title %}Inspection Setup | ABB PanelSight{% endblock %}
 {% block content %}
-<section class="page-heading"><div><div class="eyebrow red">CONFIGURATION</div><h1>Inspection Setup</h1><p>Create a project and register reviewed Golden References for each device configuration.</p></div><div class="step-chip"><b>PHASE 2</b><span>Setup workspace</span></div></section>
+<section class="page-heading"><div><div class="eyebrow red">CONFIGURATION</div><h1>Inspection Setup</h1><p>Prepare and generate Golden References for each project vertical.</p></div></section>
 <div id="notice" class="notice" role="status" hidden></div>
 {% if advanced_preview_allowed %}<p><a class="button secondary" href="{% url 'webapp:advanced_preview' %}">Advanced inspection validation</a></p>{% endif %}
 <div class="workflow-grid">
   <section class="panel project-panel">
-    <div class="section-heading"><div class="section-index">01</div><div><h2>Create Project</h2><p>Organize reference devices by project.</p></div></div>
+    <div class="section-heading"><div class="section-index">01</div><div><h2>Create Project</h2><p>Organize vertical references by project.</p></div></div>
     <form id="project-form" action="{% url 'webapp:project_create' %}" method="post" class="stack-form">{% csrf_token %}
-      <label>Project Name <span class="required">*</span><input name="name" maxlength="120" required placeholder="e.g. MCC Line 4" autocomplete="off"></label>
+      <label>Project Name <span class="required">*</span><input name="name" maxlength="120" required placeholder="e.g. INLVS" autocomplete="off"></label>
       <label>Description <span class="optional">OPTIONAL</span><textarea name="description" rows="2" placeholder="Project notes"></textarea></label>
       <button class="button primary" type="submit">Create Project</button>
     </form>
@@ -16,63 +17,80 @@
     <label class="field-label" for="project-select">Active projects</label>
     <div class="inline-controls"><select id="project-select" {% if not projects %}disabled{% endif %}>{% for project in projects %}<option value="{{ project.id }}" {% if selected_project == project.id|stringformat:'s' %}selected{% endif %}>{{ project.name }}</option>{% empty %}<option value="">No active projects</option>{% endfor %}</select><button id="archive-project" class="button danger-outline" type="button" {% if not projects %}disabled{% endif %}>Archive</button></div>
   </section>
-
   <section class="panel create-panel">
-    <div class="section-heading"><div class="section-index">02</div><div><h2>Create Golden Reference</h2><p>Capture the reference devices and confirm their crop before perception.</p></div></div>
-    <form id="generate-form" action="{% url 'webapp:generate' %}" method="post" enctype="multipart/form-data">{% csrf_token %}
-      <input type="hidden" name="generation_key" value="{{ generation_key }}"><input type="hidden" name="crop" id="crop-value" value="">
-      {% if supersedes %}<input type="hidden" name="supersedes_reference_id" value="{{ supersedes.id }}">
-      <p class="notice">Creating a new version of {{ supersedes.device_class }}. The previous version remains available.</p>{% endif %}
+    <div class="section-heading"><div class="section-index">02</div><div><h2>Create Golden Reference</h2><p>Set the source panel and vertical for the complete reference.</p></div></div>
+    <form id="reference-group-form" action="{% url 'webapp:group_create' %}" method="post" class="stack-form">{% csrf_token %}
+      <input type="hidden" name="request_key" value="{{ group_request_key }}">
       <div class="form-grid">
         <label>Select Project <span class="required">*</span><select name="project_id" required {% if not projects %}disabled{% endif %}>{% for project in projects %}<option value="{{ project.id }}" {% if selected_project == project.id|stringformat:'s' %}selected{% endif %}>{{ project.name }}</option>{% endfor %}</select></label>
-        <label>Device Name <span class="required">*</span><input name="device_name" maxlength="120" required placeholder="e.g. VMR" value="{{ supersedes.device_class|default:'' }}" {% if supersedes %}readonly{% endif %}></label>
-        <label>Admin Name <span class="required">*</span><input name="admin_name" maxlength="120" required value="{{ request.session.panelsight_admin|default:'' }}" placeholder="Administrator name"></label>
-        <label>Description <span class="optional">OPTIONAL</span><input name="description" placeholder="Reference notes"></label>
+        <label>Panel ID <span class="required">*</span><input name="panel_id" value="{{ current_group.panel_id|default:'' }}" list="panel-suggestions" maxlength="120" required placeholder="e.g. Panel 01"><datalist id="panel-suggestions"></datalist></label>
+        <label>Vertical ID (Type) <span class="required">*</span><input name="vertical_id" value="{{ current_group.vertical_id|default:'' }}" list="vertical-suggestions" maxlength="120" required placeholder="e.g. Vertical 01"><datalist id="vertical-suggestions"></datalist></label>
+        <label>Admin Name <span class="required">*</span><input name="admin_name" maxlength="120" required value="{{ admin_name }}" placeholder="Administrator name"></label>
+        <label>Description <span class="optional">OPTIONAL</span><input name="description" value="{{ current_group.description|default:'' }}" placeholder="Reference notes"></label>
       </div>
-      <div class="upload-row"><label class="button secondary upload-button">Upload Image<input id="image-input" name="image" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden></label><button id="open-camera" class="button secondary" type="button">Take Photo</button><span id="file-name" class="file-hint">JPG, PNG or WEBP · validated against engine limits</span></div>
-      <div id="crop-area" class="crop-area" hidden>
-        <div class="crop-toolbar"><div><b>Manual Crop</b><span>Drag crosshair across the device area. Confirm the crop to continue.</span></div><div class="crop-tools"><button id="reset-crop" type="button" class="text-button">Reset Crop</button><button id="replace-image" type="button" class="text-button">Replace Image</button><button id="clear-image" type="button" class="text-button muted">Clear Image</button></div></div>
-        <div class="canvas-wrap"><canvas id="crop-canvas" aria-label="Image crop selection canvas"></canvas></div>
-        <div class="crop-footer"><span id="crop-size">Full image selected</span><button id="confirm-crop" class="button small secondary" type="button">Confirm Crop</button><span id="crop-confirmed" class="confirmed" hidden>✓ Crop confirmed</span></div><div id="crop-preview-wrap" class="crop-preview" hidden><span>Confirmed crop preview</span><img id="crop-preview" alt="Preview of confirmed device crop"></div>
-      </div>
-      <div class="form-actions"><button class="button primary generate-button" type="submit" {% if not projects %}disabled{% endif %}>Generate Golden Reference <span>→</span></button><span class="action-note">ABBY is called only after this action.</span></div>
+      <div class="form-actions"><button class="button primary" type="submit" {% if not projects %}disabled{% endif %}>Create Reference Group</button></div>
     </form>
+    {{ suggestions|json_script:"reference-suggestions" }}
   </section>
 </div>
-
-{% if draft and draft.perception %}
-<section class="panel generated-panel" id="generated-output">
-  {% if wiring_error %}<p class="error-banner" role="alert" data-wiring-error>{{ wiring_error }}</p>{% endif %}
-  <div class="section-heading"><div class="section-index">03</div><div><h2>Generated Golden Reference</h2><p>Review the reference image and correct any OCR labels before submission.</p></div><span class="result-badge {% if operator_notes.status == 'ERROR' %}error{% elif operator_notes.status == 'COMPLETE' %}complete{% else %}operational{% endif %}">{{ operator_notes.status }}</span></div>
-  {% if draft.perception.error %}<div class="error-banner">{{ draft.perception.error.code }}: {{ draft.perception.error.message }}</div>{% endif %}
-  {% if draft.perception.schema_version %}
-  <div class="result-layout">
-    <div class="result-images"><figure><img src="{% url 'webapp:draft_image' draft.id 'annotated' %}" alt="OpenCV annotated Golden Reference"><figcaption>OpenCV annotation · crop coordinates remain read-only{% include "webapp/_wiring_approval.html" %}</figcaption></figure><details><summary>View cropped source</summary><img src="{% url 'webapp:draft_image' draft.id 'crop' %}" alt="Cropped source image"></details></div>
-      <div class="result-data"><div class="metadata-strip"><span><small>PROJECT</small>{{ draft.project.name }}</span><span><small>DEVICE NAME</small>{{ draft.device_class }}</span><span><small>ADMIN</small>{{ draft.admin_name }}</span></div>
-      {% if draft.perception.schema_version == 'panelsight.perception.v2' %}
-        {% include 'webapp/_hierarchy_devices.html' with perception=draft.perception mode='reference' %}
-      {% else %}
-      <div class="observation-table-wrap"><table class="observation-table"><thead><tr><th>Observation</th><th>Extracted label <span class="edit-tag">EDITABLE</span></th><th>Status</th><th>Box (px)</th></tr></thead><tbody>
-      {% if draft.perception.device %}<tr><td>Device <code>DEVICE</code></td><td>{{ draft.device_class }}</td><td>{{ draft.perception.device.status }}</td><td>{{ draft.perception.device.box_px|default:'Unavailable' }}</td></tr>{% endif %}
-      {% if draft.perception.device_id %}<tr><td>Device ID <code>DEVICE_ID</code></td><td><input class="edit-label" data-obs="DEVICE_ID" data-field="text" value="{{ draft.perception.device_id.text|default:'' }}" maxlength="200"></td><td>{% if draft.perception.device_id.status == 'ok' %}OK{% endif %}</td><td>{{ draft.perception.device_id.box_px|default:'Unavailable' }}</td></tr>{% endif %}
-      {% for obs in draft.perception.upper %}<tr><td>Upper Ferrule <code>{{ obs.obs_id }}</code></td><td><input class="edit-label" data-obs="{{ obs.obs_id }}" data-field="text" value="{{ obs.text|default:'' }}" maxlength="200"></td><td>{% if obs.status == 'ok' %}OK{% endif %}</td><td>{{ obs.box_px|default:'Unavailable' }}</td></tr>{% endfor %}
-      {% for obs in draft.perception.lower %}<tr><td>Lower Ferrule <code>{{ obs.obs_id }}</code></td><td><input class="edit-label" data-obs="{{ obs.obs_id }}" data-field="text" value="{{ obs.text|default:'' }}" maxlength="200"></td><td>{% if obs.status == 'ok' %}OK{% endif %}</td><td>{{ obs.box_px|default:'Unavailable' }}</td></tr>{% endfor %}
-      {% for obs in draft.perception.unassigned %}<tr><td>Unassigned <code>{{ obs.obs_id }}</code></td><td><input class="edit-label" data-obs="{{ obs.obs_id }}" data-field="text" value="{{ obs.text|default:'' }}" maxlength="200"></td><td>{% if obs.status == 'ok' %}OK{% endif %}</td><td>{{ obs.box_px|default:'Unavailable' }}</td></tr>{% endfor %}
-      </tbody></table></div>
-      {% endif %}
-      <div class="result-actions"><button id="save-corrections" class="button secondary" type="button" data-url="{% url 'webapp:correct' draft.id %}" data-revision="{{ draft.revision }}">Save corrections and refresh overlay</button><button id="cancel-edits" class="button secondary" type="button">Cancel unsaved edits</button><button id="submit-reference" class="button primary" type="button" data-url="{% url 'webapp:submit' draft.id %}" {% if wiring_required %}data-wiring-required{% endif %}>Submit Golden Reference</button></div>
+<section class="panel generated-panel" id="reference-preparation">
+  <div class="section-heading"><div class="section-index">03</div><div><h2>Reference Preparation</h2><p>Prepare each device image, then generate the vertical reference together.</p></div></div>
+  {% if current_group %}
+    <div class="metadata-strip"><span><small>PROJECT</small>{{ current_group.project.name }}</span><span><small>SOURCE PANEL</small>{{ current_group.panel_id }}</span><span><small>VERTICAL</small>{{ current_group.vertical_id }}</span><span><small>ADMIN</small>{{ current_group.admin_name }}</span></div>
+    {% if current_group.description %}<p class="table-note">{{ current_group.description }}</p>{% endif %}
+    {% if group_context.can_edit %}
+    <form id="reference-device-form" action="{% url 'webapp:group_prepare' current_group.id %}" method="post" enctype="multipart/form-data" class="stack-form">{% csrf_token %}
+      <input type="hidden" name="request_key" value="{{ device_request_key }}"><input type="hidden" name="replace_id" value="">
+      <input type="hidden" name="crop" id="crop-value">
+      <label>Device Name <span class="required">*</span><input name="device_name" maxlength="120" required placeholder="e.g. Device group A" autocomplete="off"></label>
+      <div class="upload-row"><label class="button secondary upload-button">Upload Image<input id="image-input" name="image" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden></label><button id="open-camera" class="button secondary" type="button">Take Photo</button><span id="file-name" class="file-hint">JPG, PNG or WEBP</span></div>
+      <div id="crop-area" class="crop-area" hidden>
+        <div class="crop-toolbar"><div><b>Manual Crop</b><span>Drag the crop boundary and confirm the crop.</span></div><div class="crop-tools"><button id="reset-crop" type="button" class="text-button">Reset Crop</button><button id="replace-image" type="button" class="text-button">Replace Image</button><button id="clear-image" type="button" class="text-button muted">Clear Image</button></div></div>
+        <div class="canvas-wrap"><canvas id="crop-canvas" aria-label="Image crop selection canvas"></canvas></div>
+        <div class="crop-footer"><span id="crop-size">Full image selected</span><button id="confirm-crop" class="button small secondary" type="button">Confirm Crop</button><span id="crop-confirmed" class="confirmed" hidden>✓ Crop confirmed</span></div>
+        <div id="crop-preview-wrap" class="crop-preview" hidden><span>Confirmed crop preview</span><img id="crop-preview" alt="Preview of confirmed device crop"></div>
+      </div>
+      <div class="form-actions"><button class="button primary" type="submit">Submit Device</button><button id="cancel-replace" class="button secondary" type="button" hidden>Cancel Replace</button><span class="action-note">ABBY runs when the group is generated.</span></div>
+    </form>
+    {% endif %}
+    <div id="reference-workspace" data-status-url="{% url 'webapp:group_status' current_group.id %}" data-state="{{ current_group.state }}" data-signature="{{ group_context.signature }}">
+      {% include 'webapp/_reference_workspace.html' with group=group_context.group rows=group_context.rows completed=group_context.completed total=group_context.total can_edit=group_context.can_edit %}
     </div>
+  {% else %}
+    <p class="notice">Create a reference group above, or open an existing group below. Prepared devices stay with their group when you switch.</p>
+  {% endif %}
+  {% include "webapp/_legacy_reference_review.html" %}
+</section>
+<section class="panel submitted-panel">
+  <div class="section-heading"><div class="section-index">04</div><div><h2>Submitted References</h2><p>Browse references by vertical and source panel.</p></div></div>
+  <form method="get" class="form-grid" id="reference-filters">
+    {% if current_group %}<input type="hidden" name="group" value="{{ current_group.id }}">{% endif %}
+    {% if selected_project %}<input type="hidden" name="project" value="{{ selected_project }}">{% endif %}
+    <label>Project<select name="filter_project" data-auto-filter><option value="all" {% if filter_project == 'all' %}selected{% endif %}>All Projects</option>{% for project in projects %}<option value="{{ project.id }}" {% if filter_project == project.id|stringformat:'s' %}selected{% endif %}>{{ project.name }}</option>{% endfor %}</select></label>
+    <label>Vertical ID (Type)<select name="vertical" data-auto-filter><option value="">All Verticals</option>{% for key, label in verticals %}<option value="{{ key }}" {% if vertical == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <noscript><button type="submit" class="button secondary">Filter</button></noscript>
+  </form>
+  <div class="reference-list">
+    {% for group in groups %}
+    <article class="reference-group-row" {% if group.can_open %}data-status-url="{% url 'webapp:group_status' group.id %}"{% endif %} {% if group.can_poll %}data-poll-url="{% url 'webapp:group_status' group.id %}" data-state="{{ group.state }}"{% endif %}>
+      <div class="reference-group-head"><div class="reference-main"><b>{{ group.vertical_id }}</b><small>{{ group.project.name }} · Source {{ group.panel_id }} · {{ group.device_count }} device{{ group.device_count|pluralize }}</small></div>
+        <span class="count-pill" data-group-progress>{{ group.get_state_display }} · {{ group.completed_count }} of {{ group.device_count }}</span>
+        {% if group.can_open %}<button type="button" class="button secondary small" data-open-group="{% url 'webapp:group_detail' group.id %}" aria-expanded="false">Open</button>
+        {% elif group.can_resume %}<button type="button" class="button secondary small" data-resume-group="{% url 'webapp:group_resume' group.id %}" data-group-id="{{ group.id }}">Resume</button>{% endif %}
+      </div><div class="reference-group-content" hidden></div>
+    </article>
+    {% empty %}<div class="empty-state"><b>No vertical references</b><span>Create a group to begin preparing devices.</span></div>{% endfor %}
   </div>
+  {% if legacy_references %}
+  <details class="legacy-references"><summary>Legacy references · hierarchy unknown</summary>
+    <div class="reference-list">{% for ref in legacy_references %}
+      <article class="reference-row"><img loading="lazy" src="{% url 'webapp:reference_image' ref.id 'annotated' %}" alt=""><div class="reference-main"><b>{{ ref.registered_name }} · v{{ ref.version }}</b><small>{{ ref.project.name }} · {{ ref.admin_name }}</small></div>
+      <a class="button secondary small" href="{% url 'webapp:reference_detail' ref.id %}" target="_blank" rel="noopener">View metadata</a></article>
+    {% endfor %}</div>
+  </details>
   {% endif %}
 </section>
-{% endif %}
-
-<section class="panel submitted-panel"><div class="section-heading"><div class="section-index">04</div><div><h2>Submitted Golden References</h2><p>Saved references for the selected active project.</p></div><span class="count-pill">{{ references|length }} RECORD{{ references|length|pluralize|upper }}</span></div>
-  <div class="form-grid"><label>Filter by Project<select id="reference-project-filter">{% for project in projects %}<option value="{{ project.id }}" {% if selected_project == project.id|stringformat:'s' %}selected{% endif %}>{{ project.name }}</option>{% empty %}<option value="">No active projects</option>{% endfor %}</select></label></div>
-  <div id="submitted-references">
-  {% if references %}<div class="reference-list">{% for ref in references %}<article class="reference-row"><img src="{% url 'webapp:reference_image' ref.id 'annotated' %}" alt=""><div class="reference-main"><b>{{ ref.registered_name }} · v{{ ref.version }}</b><small>{{ ref.project.name }} · submitted by {{ ref.admin_name }} · {{ ref.submitted_at|date:'Y-m-d H:i' }} UTC</small></div><a class="button small secondary" href="{% url 'webapp:reference_detail' ref.id %}" target="_blank" rel="noopener">View metadata</a>{% if ref.can_supersede %}<a class="button small secondary" href="?project={{ ref.project_id }}&amp;supersedes={{ ref.id }}">Create new version</a>{% endif %}</article>{% endfor %}</div>{% else %}<div class="empty-state"><span class="empty-icon">◇</span><b>No Golden References yet</b><span>Generate and submit a reviewed reference to see it here.</span></div>{% endif %}
-  </div>
-</section>
-
+<dialog class="viewer-dialog" id="panel-viewer-dialog"><div class="dialog-head"><h2>Enlarged evidence</h2><button type="button" class="button secondary" data-close-panel-viewer>Close</button></div><div data-panel-dialog-content></div></dialog>
 <dialog id="camera-dialog" class="camera-dialog"><div class="dialog-head"><div><h2>Take Photo</h2><p>Frame the device and capture a clear image.</p></div><button id="close-camera" class="close-button" type="button" aria-label="Close camera">×</button></div><label class="camera-select-label">Camera<select id="camera-select"></select></label><video id="camera-video" autoplay playsinline></video><canvas id="capture-canvas" hidden></canvas><div class="dialog-actions"><button id="retake-photo" class="button secondary" type="button" hidden>Retake</button><button id="capture-photo" class="button primary" type="button">Capture Photo</button><button id="use-photo" class="button primary" type="button" hidden>Use Photo</button></div><div id="camera-error" class="inline-error" role="alert"></div></dialog>
 {% endblock %}
+{% block scripts %}<script src="{% static 'webapp/js/reference_workflow.js' %}" defer></script><script src="{% static 'webapp/js/panel_viewer.js' %}" defer></script>{% endblock %}

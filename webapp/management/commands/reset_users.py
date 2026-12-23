@@ -28,7 +28,7 @@ def authenticated_sessions():
 
 def check_idle():
     busy = (
-        GenerationDraft.objects.filter(state__in=["processing", "submitting"]).exists()
+        GenerationDraft.objects.filter(state__in=["queued", "processing", "submitting"]).exists()
         or InspectionDraft.objects.filter(state__in=["queued", "processing", "submitting"]).exists()
         or PanelInspectionBatch.objects.filter(state__in=["queued", "processing", "submitting"]).exists()
         or Inspection.objects.filter(comparison_claim__isnull=False).exists()
