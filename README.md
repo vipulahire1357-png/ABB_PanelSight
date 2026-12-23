@@ -594,6 +594,8 @@ Start locally with PowerShell.
 ```powershell
 .\.venv\Scripts\python.exe manage.py check
 .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run
+.\.venv\Scripts\python.exe manage.py migrate
+.\.venv\Scripts\python.exe manage.py create_user
 .\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
 ```
 
