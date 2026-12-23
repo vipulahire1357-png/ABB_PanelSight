@@ -20,6 +20,7 @@ from .services.phase5 import approval_proposal, signature_required
 from .services.storage import draft_file
 from .services.history import HistoryError, file_spec, open_verified
 from . import views
+from inspection_engine.exceptions import PanelSightError
 
 
 def error(message, status=400):
@@ -72,6 +73,8 @@ def prepare(request, group_id):
                                       upload=form.cleaned_data["image"],
                                       crop_box=form.cleaned_data["crop"], device_name=form.cleaned_data["device_name"],
                                       request_key=form.cleaned_data["request_key"], replace_id=form.cleaned_data["replace_id"])
+    except PanelSightError as exc:
+        return error(f"{exc.code}: {exc}", 409)
     except (ValueError, OSError) as exc:
         return error(exc, 409)
     except Exception:
@@ -96,7 +99,7 @@ def generate(request, group_id):
     try:
         groups.start_group(group, user=request.user, session_key=request.session.session_key)
     except (ValueError, OSError) as exc:
-        return error(exc, 409)
+        return error(f"{exc.code}: {exc}" if isinstance(exc, groups.ReferenceFailure) else exc, 409)
     return JsonResponse({"ok": True})
 
 
@@ -120,6 +123,8 @@ def device_rows(group):
         ferrules = sum(len(d.get(k, [])) for d in devices for k in ("upper", "lower", "unassigned")) + len(p.get("unassigned", []))
         rows.append({"draft": draft, "device_count": len(devices), "ferrule_count": ferrules,
                      "publishing": bool(draft.claim_token),
+                     "approval_pending": draft.processing_error.startswith("wiring_approval_pending:"),
+                     "validation_pending": draft.processing_error.startswith(("reference_validation:", "reference_publication_failed:")),
                      "can_expand": bool(p and not draft.claim_token and draft.state in ("ready", "attention", "submitted"))})
     return rows
 
@@ -211,7 +216,9 @@ def correct(request, draft_id):
     if response.status_code == 200:
         draft = GenerationDraft.objects.get(pk=draft_id)
         GenerationDraft.objects.filter(pk=draft.pk, state="attention").update(
-            processing_error="Review the corrected reference before approval.")
+            processing_error=("wiring_approval_pending: Review the corrected reference before approval."
+                              if is_hierarchical(draft.perception) and signature_required()
+                              else "reference_validation: Review the corrected reference before approval."))
         groups.refresh_state(draft.reference_group_id)
     return response
 
@@ -238,7 +245,10 @@ def publish(request, draft_id):
     draft.state = "ready"
     response = views.publish_reference(draft, payload, user=request.user, session_key=request.session.session_key)
     if response.status_code != 200:
-        GenerationDraft.objects.filter(pk=draft.pk, state="ready", revision=draft.revision).update(state="attention")
+        message = ("reference_publication_failed: The reference could not be stored. Try again."
+                   if response.status_code >= 500 else "reference_validation: Review the reference before approval.")
+        GenerationDraft.objects.filter(pk=draft.pk, state="ready", revision=draft.revision).update(
+            state="attention", processing_error=message)
     groups.refresh_state(draft.reference_group_id)
     return response
 

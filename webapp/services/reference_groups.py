@@ -4,21 +4,25 @@ from datetime import timedelta
 import hashlib
 import json
 import logging
+from functools import wraps
 from pathlib import Path
 import shutil
 import threading
 import time
 import uuid
+from urllib.parse import urlsplit
 
 from django.conf import settings
-from django.db import IntegrityError, close_old_connections, transaction
+from django.db import IntegrityError, OperationalError, close_old_connections, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
 from inspection_engine import load_settings
+from inspection_engine.exceptions import ConfigError, PanelSightError
 from inspection_engine.redaction import redact
 from ..models import GenerationDraft, InspectionDraft, ReferenceGroup
 from .hierarchy import is_hierarchical, parse_perception, structural_errors
+from .admission import AdmissionTimeout
 from .panels import clean_label
 from .perception import (adaptive_configured, crop_png, decode_upload, inspect_adaptive_bytes,
                          inspect_hierarchical_bytes, regenerate_overlay)
@@ -26,8 +30,96 @@ from .storage import draft_dir, draft_file, write_bytes
 
 log = logging.getLogger(__name__)
 _lock = threading.Lock()
+_publication_lock = threading.Lock()
 _executor = None
 _running = set()
+
+
+def retry_locked(function):
+    """Retry short database operations on SQLite lock contention."""
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        for attempt in range(80):
+            try:
+                return function(*args, **kwargs)
+            except OperationalError as exc:
+                if "locked" not in str(exc).lower() or attempt == 79:
+                    raise
+                time.sleep(min(.02 * (attempt + 1), .2))
+    return wrapped
+
+
+@retry_locked
+def update_draft(query, **values):
+    return query.update(**values)
+
+
+@retry_locked
+def get_draft(draft_id):
+    return GenerationDraft.objects.select_related("reference_group__created_by", "project").get(pk=draft_id)
+
+
+class ReferenceFailure(ValueError):
+    def __init__(self, code, message):
+        self.code = code
+        super().__init__(message)
+
+
+def reference_settings():
+    """Validate local ABBY configuration without opening a connection."""
+    try:
+        cfg = load_settings()
+        key = cfg.require_api_key()
+        if any(ord(c) < 32 or ord(c) > 126 for c in key):
+            raise ConfigError("ABBY_API_KEY contains invalid header characters.")
+        if any(ord(c) < 32 or ord(c) == 127 for c in cfg.endpoint):
+            raise ConfigError("ABBY endpoint contains invalid characters.")
+        endpoint = urlsplit(cfg.endpoint)
+        if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username or endpoint.password or
+                endpoint.query or endpoint.fragment or not endpoint.path or endpoint.port == 0):
+            raise ConfigError("ABBY endpoint must be an HTTPS URL without credentials, query or fragment.")
+        if not cfg.model.strip() or any(ord(c) < 32 or ord(c) == 127 for c in cfg.model + cfg.auth_scheme):
+            raise ConfigError("ABBY model or authentication scheme is invalid.")
+        cfg.tls_verify()
+        return cfg
+    except (ConfigError, ValueError, OSError) as exc:
+        # URL parsing errors can contain supplied values. Report only known configuration messages.
+        message = str(exc) if isinstance(exc, ConfigError) else "ABBY endpoint or TLS configuration is invalid."
+        if "cfg" in locals():
+            message = redact(message, cfg.secrets())
+        raise ReferenceFailure("config_error", message) from None
+
+
+def _check_perception(metadata, crop):
+    error = metadata.get("error") or {}
+    raw = metadata.get("raw_provider_evidence") or {}
+    if raw.get("truncated"):
+        raise ReferenceFailure("abby_response_truncated", "ABBY returned a truncated response. Check output limits before retrying.")
+    if error:
+        raise ReferenceFailure(error.get("code") or "inference_error", error.get("message") or "ABBY inference failed.")
+    if metadata.get("status") == "ERROR":
+        issues = metadata.get("issues") or []
+        if any(i.get("code") == "PROVIDER_ISSUE" for i in issues):
+            detail = " ".join(i.get("message", "") for i in issues if i.get("code") == "PROVIDER_ISSUE")
+            raise ReferenceFailure("image_invalid", detail or "Image quality requires recapture or a new crop.")
+    try:
+        result = parse_perception(metadata)
+        if not is_hierarchical(metadata) or not result.image or result.image.sha256 != digest(crop):
+            raise ValueError("The generated evidence does not match the prepared crop.")
+        errors = structural_errors(result)
+        if errors:
+            raise ValueError(" ".join(errors))
+        return result
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ReferenceFailure("evidence_validation", str(exc)) from None
+
+
+def _diagnostic(exc, cfg):
+    code = getattr(exc, "code", None) or "processing_error"
+    message = str(exc)
+    if code == "response_parse_error" and "truncat" in message.lower():
+        code = "abby_response_truncated"
+    return redact(f"{code}: {message}", cfg.secrets() if cfg else [])[:500]
 
 
 def digest(data):
@@ -63,10 +155,13 @@ def create_group(*, project, panel_id, vertical_id, admin_name, description, req
 
 
 def image_bytes(draft):
-    source = draft_file(draft, draft.source_image_path).read_bytes()
-    crop = draft_file(draft, draft.crop_image_path).read_bytes()
+    try:
+        source = draft_file(draft, draft.source_image_path).read_bytes()
+        crop = draft_file(draft, draft.crop_image_path).read_bytes()
+    except (ValueError, OSError):
+        raise ReferenceFailure("evidence_validation", "The prepared image is unavailable.") from None
     if digest(source) != draft.source_sha256 or digest(crop) != draft.crop_sha256:
-        raise ValueError("The prepared image failed its integrity check.")
+        raise ReferenceFailure("evidence_validation", "The prepared image failed its integrity check.")
     return crop
 
 
@@ -172,6 +267,7 @@ def remove_device(group, draft_id, *, user, session_key):
         transaction.on_commit(lambda: _remove_files(draft))
 
 
+@retry_locked
 def start_group(group, *, user, session_key):
     with transaction.atomic():
         current = _lock_group(group)
@@ -179,6 +275,7 @@ def start_group(group, *, user, session_key):
         if current.frozen_at:
             return current
         _editable(current)
+        reference_settings()
         devices = list(current.devices.all())
         if not devices:
             raise ValueError("Prepare at least one reference device.")
@@ -195,6 +292,7 @@ def start_group(group, *, user, session_key):
     return current
 
 
+@retry_locked
 def refresh_state(group_id):
     with transaction.atomic():
         ReferenceGroup.objects.filter(pk=group_id).update(updated_at=timezone.now())
@@ -238,10 +336,8 @@ def retry_device(draft, *, user, session_key):
     refresh_state(draft.reference_group_id)
 
 
-def process_device(draft_id):
-    token = uuid.uuid4()
-    now = timezone.now()
-    cfg = load_settings()
+@retry_locked
+def claim_device(draft_id, token, now, cfg):
     lease = now + timedelta(seconds=max(120, cfg.total_deadline_s + 90))
     with transaction.atomic():
         changed = GenerationDraft.objects.filter(pk=draft_id, reference_group__frozen_at__isnull=False).filter(
@@ -255,11 +351,28 @@ def process_device(draft_id):
                 GenerationDraft.objects.filter(pk=draft_id, claim_token=token).update(
                     state="queued", claim_token=None, claim_until=None)
                 changed = 0
-    if not changed:
+    return bool(changed)
+
+
+def process_device(draft_id):
+    token = uuid.uuid4()
+    now = timezone.now()
+    try:
+        cfg = load_settings()
+    except ConfigError:
+        affected = GenerationDraft.objects.filter(pk=draft_id, reference_group__frozen_at__isnull=False).filter(
+            Q(state="queued") | Q(state="processing", claim_until__lt=now))
+        group_id = affected.values_list("reference_group_id", flat=True).first()
+        if update_draft(affected, state="failed", processing_error="config_error: Invalid ABBY configuration.",
+                        claim_token=None, claim_until=None) and group_id:
+            refresh_state(group_id)
         return
-    draft = GenerationDraft.objects.select_related("reference_group", "project").get(pk=draft_id)
+    if not claim_device(draft_id, token, now, cfg):
+        return
+    draft = get_draft(draft_id)
     refresh_state(draft.reference_group_id)
     try:
+        cfg = reference_settings()
         group = draft.reference_group
         if (draft.project_id != group.project_id or draft.created_by_id != group.created_by_id or
                 draft.device_key != draft.device_class.strip().casefold()):
@@ -273,14 +386,14 @@ def process_device(draft_id):
         else:
             metadata, _ = inspect_hierarchical_bytes(crop, "reference.png")
         metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), cfg.secrets()))
-        result = parse_perception(metadata)
-        if not result.image or result.image.sha256 != digest(crop) or structural_errors(result):
-            raise ValueError("The generated evidence is incomplete or does not match the crop. Retry this device.")
+        if verification is not None:
+            verification = json.loads(redact(json.dumps(verification, ensure_ascii=False), cfg.secrets()))
+        _check_perception(metadata, crop)
         overlay = regenerate_overlay(draft_file(draft, draft.crop_image_path), metadata)
         # Each claim gets its own annotation path, so an expired worker cannot overwrite newer evidence.
         annotation = draft_file(draft, draft.crop_image_path).parent / f"annotated-{token}.jpg"
         write_bytes(annotation, overlay)
-        changed = GenerationDraft.objects.filter(pk=draft_id, claim_token=token, state="processing").update(
+        changed = update_draft(GenerationDraft.objects.filter(pk=draft_id, claim_token=token, state="processing"),
             perception=metadata, original_perception=metadata, verification=verification, corrections=[],
             annotation_path=annotation.relative_to(settings.MEDIA_ROOT).as_posix(), annotation_sha256=digest(overlay),
             state="ready", processing_error="", claim_until=timezone.now() + timedelta(seconds=120),
@@ -288,7 +401,7 @@ def process_device(draft_id):
         if not changed:
             annotation.unlink(missing_ok=True)
             return
-        draft.refresh_from_db()
+        draft = get_draft(draft_id)
         from .phase5 import signature_required
         from ..views import publish_reference, _submission_errors
         errors = _submission_errors(draft, {})
@@ -296,38 +409,70 @@ def process_device(draft_id):
             from .phase4 import reference_label_errors
             errors.extend(reference_label_errors(metadata))
         if not errors and not (is_hierarchical(metadata) and signature_required()):
-            response = publish_reference(draft, {}, user=group.created_by)
+            # Publication writes files and several related rows. Serialize it within
+            # this process while leaving inference concurrent.
+            with _publication_lock:
+                response = retry_locked(publish_reference)(draft, {}, user=group.created_by)
             if response.status_code == 200:
                 refresh_state(group.pk)
                 return
-            errors = ["Reference validation needs attention. Open the device to review it."]
-        message = (" ".join(errors) if errors else "Review the image and approve its wiring configuration.")
-        GenerationDraft.objects.filter(pk=draft_id, state="ready").update(
-            state="attention", processing_error=message[:500], claim_token=None, claim_until=None)
+            try:
+                details = json.loads(response.content)
+                reason = details.get("error") or " ".join(details.get("errors") or [])
+            except (ValueError, TypeError):
+                reason = ""
+            errors = [f"reference_publication_failed: {reason or 'Open the device to review it.'}"]
+        message = ("reference_validation: " + " ".join(errors) if errors and not errors[0].startswith("reference_publication_failed:")
+                   else errors[0] if errors else "wiring_approval_pending: Review the image and approve its wiring configuration.")
+        update_draft(GenerationDraft.objects.filter(pk=draft_id, state="ready", revision=draft.revision).filter(
+            Q(claim_token=token) | Q(claim_token__isnull=True)),
+            state="attention", processing_error=redact(message, cfg.secrets())[:500], claim_token=None, claim_until=None)
+    except AdmissionTimeout:
+        update_draft(GenerationDraft.objects.filter(pk=draft_id, claim_token=token, state="processing"),
+            state="queued", processing_error="capacity_busy: Waiting for inference capacity.", claim_token=None, claim_until=None)
     except Exception as exc:
         log.warning("Reference processing failed for %s (%s)", draft_id, type(exc).__name__)
-        error = redact(str(exc), cfg.secrets())[:500] if isinstance(exc, ValueError) else "Processing failed. Retry this device."
-        GenerationDraft.objects.filter(pk=draft_id, claim_token=token, state="processing").update(
+        error = (_diagnostic(exc, cfg) if isinstance(exc, (PanelSightError, ValueError))
+                 else "processing_error: Processing failed. Retry this device.")
+        update_draft(GenerationDraft.objects.filter(pk=draft_id, claim_token=token, state="processing"),
             state="failed", processing_error=error, claim_token=None, claim_until=None)
         # Publication or annotation failures after the claim was released remain reviewable.
-        GenerationDraft.objects.filter(pk=draft_id, state="ready").update(
+        update_draft(GenerationDraft.objects.filter(pk=draft_id, state="ready", claim_token=token),
             state="attention", processing_error=error, claim_token=None, claim_until=None)
     finally:
         refresh_state(draft.reference_group_id)
 
 
+@retry_locked
+def is_queued(draft_id):
+    return GenerationDraft.objects.filter(pk=draft_id, state="queued").exists()
+
+
 def _run(draft_id):
     close_old_connections()
+    released = False
     try:
-        process_device(draft_id)
+        while True:
+            process_device(draft_id)
+            # Check and release the local slot together so a concurrent retry
+            # cannot be skipped by dispatch while this job is exiting.
+            with _lock:
+                if not is_queued(draft_id):
+                    _running.discard(str(draft_id))
+                    released = True
+                    break
+            # A competing queue may temporarily own all capacity.
+            time.sleep(1)
     except Exception:
         log.exception("Reference queue job failed for %s", draft_id)
     finally:
         close_old_connections()
-        with _lock:
-            _running.discard(str(draft_id))
+        if not released:
+            with _lock:
+                _running.discard(str(draft_id))
 
 
+@retry_locked
 def dispatch(group_id=None):
     global _executor
     now = timezone.now()
@@ -345,7 +490,11 @@ def dispatch(group_id=None):
         return
     with _lock:
         if _executor is None:
-            _executor = ThreadPoolExecutor(max_workers=load_settings().max_concurrency, thread_name_prefix="reference")
+            try:
+                limit = load_settings().max_concurrency
+            except ConfigError:
+                limit = 1  # Workers record configuration failures without contacting ABBY.
+            _executor = ThreadPoolExecutor(max_workers=limit, thread_name_prefix="reference")
         for draft_id in ids:
             if str(draft_id) not in _running:
                 _running.add(str(draft_id))

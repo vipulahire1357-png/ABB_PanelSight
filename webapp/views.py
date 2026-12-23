@@ -8,7 +8,7 @@ import uuid
 from datetime import timedelta
 from pathlib import Path
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, transaction
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
@@ -610,12 +610,16 @@ def publish_reference(draft, payload, *, user, session_key=None):
             reset = reset.filter(claim_token=claim_token)
         reset.update(state="ready", claim_token=None, claim_until=None)
         return _json_error("A Golden Reference for this Device Class was submitted concurrently.", 409)
-    except Exception:
+    except Exception as exc:
         if created_folder and folder.exists():
             shutil.rmtree(folder)
         reset = GenerationDraft.objects.filter(id=draft.id, state="submitting", revision=draft.revision)
         if group:
             reset = reset.filter(claim_token=claim_token)
+        if group and isinstance(exc, OperationalError):
+            from .services.reference_groups import update_draft
+            update_draft(reset, state="ready", claim_token=None, claim_until=None)
+            raise
         reset.update(state="ready", claim_token=None, claim_until=None)
         return _json_error("Could not store this Golden Reference. The draft remains available for retry.", 500)
     return JsonResponse({"ok": True, "reference_id": str(reference.id)})

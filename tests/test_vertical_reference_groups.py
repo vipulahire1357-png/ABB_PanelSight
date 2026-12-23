@@ -29,7 +29,8 @@ def picture():
 
 
 @pytest.fixture
-def env(tmp_path):
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("ABBY_API_KEY", "offline-test-key")
     with override_settings(MEDIA_ROOT=tmp_path / "drafts", REFERENCE_ROOT=tmp_path / "references",
                            PANELSIGHT_ADAPTIVE_VERIFICATION_CONFIG=None, PANELSIGHT_REQUIRE_WIRING_SIGNATURE=False):
         admin = get_user_model().objects.create_user(username="admin")
@@ -230,11 +231,14 @@ def test_inline_review_correction_and_signed_publication(env):
         assert response.status_code == 200, response.content
         draft.refresh_from_db()
         assert draft.revision == 2 and draft.corrections
+        assert draft.processing_error.startswith("wiring_approval_pending:")
         def publish(token):
             return client.post(reverse("webapp:group_publish", args=[draft_id]), json.dumps({
                 "revision": draft.revision, "wiring_approval": {"token": token, "image_reviewed": True}}),
                 content_type="application/json")
         assert publish(token).status_code == 422
+        draft.refresh_from_db()
+        assert draft.processing_error.startswith("reference_validation:")
         token = approval_proposal(draft.perception, groups.image_bytes(draft), draft=draft)["token"]
         response = publish(token)
         assert response.status_code == 200, response.content
