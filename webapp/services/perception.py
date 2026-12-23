@@ -7,6 +7,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image
+from django.conf import settings as django_settings
 from inspection_engine import (AdvancedInspectionEngine, AdvancedInspectionOptions, InspectionEngine,
                                InspectionOptions, load_settings)
 from inspection_engine.annotation import annotate, annotate_v2
@@ -18,8 +19,14 @@ from .hierarchy import is_hierarchical
 
 log = logging.getLogger(__name__)
 
+def load_web_engine_settings():
+    """Resolve the same project configuration in web requests and queue workers."""
+    env_file = Path(django_settings.BASE_DIR) / ".env"
+    return load_settings(env_file=env_file if env_file.is_file() else None, use_dotenv=env_file.is_file())
+
+
 def _settings():
-    return load_settings()
+    return load_web_engine_settings()
 
 def decode_upload(data: bytes, filename: str):
     engine_settings = _settings()
@@ -56,12 +63,12 @@ def inspect_bytes(data: bytes, filename: str, *, verify=False):
         annotated = buffer.tobytes()
     return result.perception.model_dump(mode="json"), annotated
 
-def inspect_hierarchical_bytes(data: bytes, filename: str):
+def inspect_hierarchical_bytes(data: bytes, filename: str, *, annotate=True):
     """One primary completion for the entire crop, retaining the full device array."""
     settings = _settings()
     with admit(settings.max_concurrency), measure("perception"):
         result = AdvancedInspectionEngine(settings).inspect_sync(
-            data, AdvancedInspectionOptions(name=Path(filename).name, annotate=True))
+            data, AdvancedInspectionOptions(name=Path(filename).name, annotate=annotate))
     annotated = None
     if result.annotated_bgr is not None:
         ok, buffer = cv2.imencode(".jpg", result.annotated_bgr, [cv2.IMWRITE_JPEG_QUALITY, 94])
@@ -71,12 +78,17 @@ def inspect_hierarchical_bytes(data: bytes, filename: str):
     return result.perception.model_dump(mode="json"), annotated
 
 
+def inspect_reference_hierarchical_bytes(data: bytes, filename: str):
+    """Save reference inference before generating its canonical annotation."""
+    return inspect_hierarchical_bytes(data, filename, annotate=False)
+
+
 def adaptive_configured():
     from django.conf import settings
     return bool(getattr(settings, "PANELSIGHT_ADAPTIVE_VERIFICATION_CONFIG", None))
 
 
-def inspect_adaptive_bytes(data: bytes, filename: str, spatial_config=None):
+def inspect_adaptive_bytes(data: bytes, filename: str, spatial_config=None, *, annotate=True):
     """Opt-in Phase 3 inference with one primary run and bounded targeted verification."""
     from django.conf import settings as django_settings
     from adaptive_verification import AdaptiveConfig, AdaptiveInspectionEngine
@@ -84,7 +96,7 @@ def inspect_adaptive_bytes(data: bytes, filename: str, spatial_config=None):
     settings = _settings()
     with admit(settings.max_concurrency), measure("perception"):
         result = AdaptiveInspectionEngine(settings, config=config, spatial_config=spatial_config).inspect_sync(
-            data, AdvancedInspectionOptions(name=Path(filename).name, annotate=True))
+            data, AdvancedInspectionOptions(name=Path(filename).name, annotate=annotate))
     annotated = None
     if result.primary.annotated_bgr is not None:
         ok, buffer = cv2.imencode(".jpg", result.primary.annotated_bgr, [cv2.IMWRITE_JPEG_QUALITY, 94])
@@ -93,6 +105,10 @@ def inspect_adaptive_bytes(data: bytes, filename: str, spatial_config=None):
         annotated = buffer.tobytes()
     verification = result.verification.model_dump(mode="json") if result.verification else None
     return result.primary.perception.model_dump(mode="json"), annotated, verification
+
+
+def inspect_reference_adaptive_bytes(data: bytes, filename: str):
+    return inspect_adaptive_bytes(data, filename, annotate=False)
 
 
 def inspect_bound_hierarchical_bytes(data, filename, reference_metadata):

@@ -1,6 +1,7 @@
 <div class="panel-device-review" data-device-review data-revision="{{ draft.revision }}"
      data-correct-url="{% url 'webapp:group_correct' draft.id %}" data-publish-url="{% url 'webapp:group_publish' draft.id %}">
   <div class="metadata-strip"><span><small>REFERENCE DEVICE NAME</small>{{ draft.device_class }}</span><span><small>VERTICAL</small>{{ draft.reference_group.vertical_id }}</span></div>
+  <p><a class="button secondary small" href="{% url 'webapp:group_image' draft.id 'crop' %}" target="_blank" rel="noopener">View original crop</a></p>
   {% if image_width and image_height %}{% include 'webapp/_reference_viewer.html' %}{% endif %}
   <p class="table-note">Select an observation or box to highlight its location.</p>
   <div class="panel-observations"><h3>Device and ferrule observations</h3>

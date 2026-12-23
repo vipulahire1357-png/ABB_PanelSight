@@ -2,15 +2,20 @@
 from __future__ import annotations
 
 import os
-import secrets
 from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
+from dotenv import dotenv_values
+from .dev_secret import development_secret
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-SECRET_KEY = os.environ.get("PANELSIGHT_DJANGO_SECRET") or secrets.token_urlsafe(64)
 DEBUG = os.environ.get("PANELSIGHT_DEBUG", "true").lower() in {"1", "true", "yes"}
 if not DEBUG and os.environ.get("DJANGO_SETTINGS_MODULE", "panelsight.settings") == "panelsight.settings":
     raise ImproperlyConfigured("Use panelsight.production for production deployment.")
+_env_file = BASE_DIR / ".env"
+_file_secret = dotenv_values(_env_file).get("PANELSIGHT_DJANGO_SECRET") if _env_file.is_file() else None
+_production = os.environ.get("DJANGO_SETTINGS_MODULE") == "panelsight.production"
+SECRET_KEY = (os.environ.get("PANELSIGHT_DJANGO_SECRET") or _file_secret or
+              ("" if _production else development_secret(BASE_DIR)))
 PANELSIGHT_ADVANCED_PREVIEW = os.environ.get("PANELSIGHT_ADVANCED_PREVIEW", "").lower() in {"1", "true", "yes"}
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get("PANELSIGHT_ALLOWED_HOSTS", "127.0.0.1,localhost").split(",") if h.strip()]
 INSTALLED_APPS = [

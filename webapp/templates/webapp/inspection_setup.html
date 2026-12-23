@@ -38,8 +38,8 @@
   {% if current_group %}
     <div class="metadata-strip"><span><small>PROJECT</small>{{ current_group.project.name }}</span><span><small>SOURCE PANEL</small>{{ current_group.panel_id }}</span><span><small>VERTICAL</small>{{ current_group.vertical_id }}</span><span><small>ADMIN</small>{{ current_group.admin_name }}</span></div>
     {% if current_group.description %}<p class="table-note">{{ current_group.description }}</p>{% endif %}
-    {% if group_context.can_edit %}
-    <form id="reference-device-form" action="{% url 'webapp:group_prepare' current_group.id %}" method="post" enctype="multipart/form-data" class="stack-form">{% csrf_token %}
+    {% if group_context.can_edit or group_context.can_manage %}
+    <form id="reference-device-form" action="{% url 'webapp:group_prepare' current_group.id %}" method="post" enctype="multipart/form-data" class="stack-form" {% if not group_context.can_edit %}data-replacement-only hidden{% endif %}>{% csrf_token %}
       <input type="hidden" name="request_key" value="{{ device_request_key }}"><input type="hidden" name="replace_id" value="">
       <input type="hidden" name="crop" id="crop-value">
       <label>Device Name <span class="required">*</span><input name="device_name" maxlength="120" required placeholder="e.g. Device group A" autocomplete="off"></label>
@@ -72,7 +72,7 @@
   </form>
   <div class="reference-list">
     {% for group in groups %}
-    <article class="reference-group-row" {% if group.can_open %}data-status-url="{% url 'webapp:group_status' group.id %}"{% endif %} {% if group.can_poll %}data-poll-url="{% url 'webapp:group_status' group.id %}" data-state="{{ group.state }}"{% endif %}>
+    <article class="reference-group-row" data-group-id="{{ group.id }}" {% if group.can_open %}data-status-url="{% url 'webapp:group_status' group.id %}" data-state="{{ group.state }}"{% endif %}>
       <div class="reference-group-head"><div class="reference-main"><b>{{ group.vertical_id }}</b><small>{{ group.project.name }} · Source {{ group.panel_id }} · {{ group.device_count }} device{{ group.device_count|pluralize }}</small></div>
         <span class="count-pill" data-group-progress>{{ group.get_state_display }} · {{ group.completed_count }} of {{ group.device_count }}</span>
         {% if group.can_open %}<button type="button" class="button secondary small" data-open-group="{% url 'webapp:group_detail' group.id %}" aria-expanded="false">Open</button>

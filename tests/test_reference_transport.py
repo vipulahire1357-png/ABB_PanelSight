@@ -26,7 +26,7 @@ from inspection_engine import Settings, load_settings
 from inspection_engine.abby_client import AbbyClient
 from inspection_engine.image_processing import load_image, preprocess
 from tests.auth_helpers import admin_client
-from tests.test_advanced_perception import device, response
+from tests.test_advanced_perception import absent, device, ferrule, label, response
 from webapp.models import GenerationDraft, GoldenReference, Project, ReferenceGroup
 from webapp.services import admission, reference_groups
 from webapp.services.inspections import validate_reference
@@ -62,6 +62,7 @@ class Transport:
         self.fail_once = set()
         self.labels = {}
         self.modes = {}
+        self.payloads = {}
         self.hold = None
         self.started = threading.Event()
 
@@ -105,9 +106,11 @@ class Transport:
                     {"message": {"content": json.dumps(response())}, "finish_reason": "stop"}]})
             if fail:
                 return httpx.Response(429, json={"error": {"message": "Rate limited"}})
-            content = response(device(label, type="mcb"))
-            content["devices"][0]["upper"][0]["text"] = "-" + label + "-1"
-            content["devices"][0]["lower"][0]["text"] = "-" + label + "-2"
+            content = self.payloads.get(key)
+            if content is None:
+                content = response(device(label, type="mcb"))
+                content["devices"][0]["upper"][0]["text"] = "-" + label + "-1"
+                content["devices"][0]["lower"][0]["text"] = "-" + label + "-2"
             return httpx.Response(200, json={"model": body["model"], "choices": [
                 {"message": {"content": json.dumps(content)}, "finish_reason": "stop"}],
                 "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30}})
@@ -323,14 +326,16 @@ def test_capacity_timeout_requeues_without_browser_polling(transport_env, monkey
     assert ReferenceGroup.objects.get(pk=group).state == "completed"
 
 
-def test_worker_recovers_expired_claim_without_browser(transport_env):
+@pytest.mark.parametrize("lease", ["expired", "missing"])
+def test_worker_recovers_expired_claim_without_browser(transport_env, lease):
     client, project, transport = transport_env
     group = create_group(client, project)
     ids, keys = prepare(client, group, transport, 2)
     with patch.object(reference_groups, "dispatch"):
         generate(client, group)
     GenerationDraft.objects.filter(pk=ids[0]).update(
-        state="processing", claim_token=uuid4(), claim_until=timezone.now() - timedelta(seconds=1))
+        state="processing", claim_token=uuid4(),
+        claim_until=timezone.now() - timedelta(seconds=1) if lease == "expired" else None)
     call_command("process_reference_queue", verbosity=0)
     assert transport.calls == Counter(keys)
     assert ReferenceGroup.objects.get(pk=group).state == "completed"
@@ -414,3 +419,95 @@ def test_retry_racing_worker_exit_is_scheduled(transport_env, monkeypatch):
     reference_groups.wait_for_workers()
     assert transport.calls == Counter({keys[0]: 2})
     assert ReferenceGroup.objects.get(pk=group).state == "completed"
+
+
+def test_four_images_detail_with_issues_and_retry(transport_env):
+    from webapp.services.panel_output import review_data
+    client, project, transport = transport_env
+    group = create_group(client, project)
+    ids, keys = prepare(client, group, transport, 4)
+    transport.payloads[keys[0]] = response(device("F201", type="mcb"), issues=["Review image lighting."])
+    unreadable = device("F202", 400, type="mcb",
+                        label=label(None, [450, 450, 500, 550], status="unreadable"))
+    partial = device(None, 700, type="mcb", fraction=.25, visibility="partial",
+                     label=absent(visibility="not_visible", area="partial", absence_evidence=False))
+    extra = {**ferrule("-X9", [50, 700, 100, 800]), "kind": "ferrule", "row": "unassigned"}
+    transport.payloads[keys[1]] = response(device("F203", type="mcb"), unreadable, partial,
+                                           unassigned=[extra], issues=["Check the label."])
+    transport.fail_once.add(keys[2])
+    transport.hold = threading.Event()
+    try:
+        generate(client, group)
+        assert transport.started.wait(10)
+        for _ in range(2):
+            assert client.get(reverse("webapp:group_status", args=[group])).status_code == 200
+        generate(client, group)
+    finally:
+        transport.hold.set()
+    reference_groups.wait_for_workers()
+    assert transport.calls == Counter(keys) and transport.maximum == 2
+    published = GenerationDraft.objects.get(pk=ids[0])
+    pending = GenerationDraft.objects.get(pk=ids[1])
+    assert published.state == "submitted" and published.published_reference.metadata["perception"]["issues"]
+    assert pending.state == "attention" and pending.perception["partial_devices"]
+    assert pending.perception["unassigned"]
+    for draft in (published, pending):
+        result = client.get(reverse("webapp:group_device_detail", args=[draft.pk]))
+        assert result.status_code == 200 and "Structured metadata" in result.json()["html"]
+        assert "Upper ferrule" in result.json()["html"] and "Lower ferrule" in result.json()["html"]
+    metadata = pending.perception
+    metadata["issues"].extend([
+        {"code": "UNREADABLE_LABEL", "message": "Unreadable label", "severity": "review"},
+        {"code": "DUPLICATE_DETECTION", "message": "Technical diagnostic", "severity": "review"},
+    ])
+    assert [i["code"] for i in review_data(pending)["warnings"]].count("UNREADABLE_LABEL") >= 1
+    assert "DUPLICATE_DETECTION" not in [i["code"] for i in review_data(pending)["warnings"]]
+    assert client.post(reverse("webapp:group_retry", args=[ids[2]])).status_code == 200
+    reference_groups.wait_for_workers()
+    assert transport.calls == Counter([*keys, keys[2]])
+    assert GoldenReference.objects.filter(reference_group_id=group).count() == 3
+    validate_reference(published.published_reference, project)
+
+
+def test_annotation_retry_reuses_saved_inference(transport_env):
+    client, project, transport = transport_env
+    group = create_group(client, project)
+    ids, keys = prepare(client, group, transport, 1)
+    with patch.object(reference_groups, "regenerate_overlay", side_effect=OSError("storage unavailable")):
+        generate(client, group)
+        reference_groups.wait_for_workers()
+    draft = GenerationDraft.objects.get(pk=ids[0])
+    assert draft.state == "attention" and draft.perception
+    assert draft.processing_error.startswith("annotation_failed:")
+    assert client.post(reverse("webapp:group_retry", args=[draft.pk])).status_code == 200
+    reference_groups.wait_for_workers()
+    draft.refresh_from_db()
+    assert draft.state == "submitted" and transport.calls == Counter(keys)
+
+
+def test_replace_invalid_capture_preserves_previous_evidence(transport_env):
+    client, project, transport = transport_env
+    group = create_group(client, project)
+    image = io.BytesIO()
+    Image.new("RGB", (940, 640), "#aaaaaa").save(image, "PNG")
+    result = client.post(reverse("webapp:group_prepare", args=[group]), {
+        "device_name": "Device", "request_key": str(uuid4()), "crop": json.dumps(CROP),
+        "image": SimpleUploadedFile("uniform.png", image.getvalue(), content_type="image/png")})
+    pk = result.json()["draft_id"]
+    generate(client, group)
+    reference_groups.wait_for_workers()
+    draft = GenerationDraft.objects.get(pk=pk)
+    assert draft.state == "failed" and not transport.calls
+    old_source = reference_groups.draft_file(draft, draft.source_image_path)
+    assert client.post(reverse("webapp:group_retry", args=[pk])).status_code == 409
+    source = synthetic_image(10)
+    key = sent_digest(source, load_settings())
+    transport.labels[key] = "F210"
+    data = {"device_name": "Device", "request_key": str(uuid4()), "replace_id": pk, "crop": json.dumps(CROP),
+            "image": SimpleUploadedFile("replacement.png", source, content_type="image/png")}
+    result = client.post(reverse("webapp:group_prepare", args=[group]), data)
+    assert result.status_code == 200, result.content
+    reference_groups.wait_for_workers()
+    draft.refresh_from_db()
+    assert draft.state == "submitted" and old_source.read_bytes() == image.getvalue()
+    assert draft.row_dispositions["replacement_history"] and transport.calls == Counter([key])

@@ -4,9 +4,11 @@
     <div class="reference-group-head"><div class="reference-main"><b>{{ row.draft.device_class }}</b>
       <small>{% if row.can_expand %}{{ row.device_count }} detected device{{ row.device_count|pluralize }} · {{ row.ferrule_count }} ferrule observation{{ row.ferrule_count|pluralize }}{% else %}Reference image{% endif %}</small></div>
       <span class="count-pill">{% if row.publishing %}Processing{% elif row.draft.state == 'submitted' %}Completed{% elif row.approval_pending %}Inferred · Approval pending{% elif row.validation_pending %}Inferred · Validation pending{% elif row.draft.state == 'attention' or row.draft.state == 'ready' %}Needs attention{% elif row.draft.state == 'failed' %}Failed{% elif row.draft.state == 'queued' %}Queued{% elif row.draft.state == 'processing' %}Processing{% elif row.draft.state == 'submitting' %}Submitting{% else %}Prepared{% endif %}</span>
-      {% if row.draft.state == 'failed' %}<button type="button" class="button secondary small" data-retry-url="{% url 'webapp:group_retry' row.draft.id %}">Retry</button>{% endif %}
+      {% if row.can_retry %}<button type="button" class="button secondary small" data-retry-url="{% url 'webapp:group_retry' row.draft.id %}">Retry</button>{% endif %}
+      {% if row.can_replace_failed %}<button type="button" class="button secondary small" data-replace-id="{{ row.draft.id }}" data-replace-name="{{ row.draft.device_class }}" data-replace-group="{{ row.draft.reference_group_id }}">Replace image</button>{% endif %}
     </div>
     {% if row.draft.processing_error %}<p class="table-note">{{ row.draft.processing_error }}</p>{% endif %}
+    {% if row.failure %}<p class="table-note">{{ row.failure.stage }} · {{ row.failure.category }} · {{ row.failure.advice }}</p>{% endif %}
     {% if row.can_expand %}<details data-device-details data-detail-url="{% url 'webapp:group_device_detail' row.draft.id %}">
       <summary>Expand reference</summary><div data-detail-content></div>
     </details>{% endif %}

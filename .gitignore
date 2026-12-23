@@ -1,6 +1,8 @@
 .env
 .env.*
 !.env.example
+.panelsight-dev-secret
+.panelsight-dev-secret.*
 .venv/
 venv/
 __pycache__/

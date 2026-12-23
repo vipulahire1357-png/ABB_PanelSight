@@ -1,6 +1,7 @@
 """Inspection Setup endpoints for vertical Golden References."""
 import hashlib
 import json
+import logging
 import uuid
 
 from django.db.models import Count, Q
@@ -21,6 +22,8 @@ from .services.storage import draft_file
 from .services.history import HistoryError, file_spec, open_verified
 from . import views
 from inspection_engine.exceptions import PanelSightError
+
+log = logging.getLogger(__name__)
 
 
 def error(message, status=400):
@@ -47,6 +50,20 @@ def create(request):
         request.session.create()
     try:
         group = groups.create_group(project=project, user=request.user, session_key=request.session.session_key, **data)
+    except groups.GroupConflict as exc:
+        existing = exc.group
+        action = None
+        if existing.state == ReferenceGroup.State.COMPLETED:
+            action = {"type": "open", "url": reverse("webapp:group_detail", args=[existing.pk]),
+                      "group_id": str(existing.pk)}
+        elif existing.created_by_id == request.user.pk:
+            kind = "open" if existing.session_key == request.session.session_key else "resume"
+            action = {"type": kind, "url": reverse("webapp:group_resume", args=[existing.pk]),
+                      "group_id": str(existing.pk)}
+        message = f"{exc} Status: {existing.get_state_display()}."
+        if not action:
+            message += " The creating administrator can resume it."
+        return JsonResponse({"ok": False, "error": message, "conflict_action": action}, status=409)
     except ValueError as exc:
         return error(exc, 409)
     request.session["panelsight_admin"] = group.admin_name
@@ -77,7 +94,8 @@ def prepare(request, group_id):
         return error(f"{exc.code}: {exc}", 409)
     except (ValueError, OSError) as exc:
         return error(exc, 409)
-    except Exception:
+    except Exception as exc:
+        log.warning("Reference preparation failed for group %s (%s)", group.pk, type(exc).__name__)
         return error("The image could not be validated or stored.")
     return JsonResponse({"ok": True, "draft_id": str(draft.pk)})
 
@@ -116,12 +134,14 @@ def retry(request, draft_id):
 
 def device_rows(group):
     rows = []
-    for draft in group.devices.only("id", "device_class", "state", "revision", "processing_error",
+    for draft in group.devices.only("id", "reference_group_id", "device_class", "state", "revision", "processing_error",
                                     "perception", "published_reference_id", "claim_token", "created_at").order_by("created_at", "id"):
         p = draft.perception or {}
         devices = [*p.get("devices", []), *p.get("partial_devices", [])]
         ferrules = sum(len(d.get(k, [])) for d in devices for k in ("upper", "lower", "unassigned")) + len(p.get("unassigned", []))
-        rows.append({"draft": draft, "device_count": len(devices), "ferrule_count": ferrules,
+        failure = groups.failure_details(draft.processing_error) if draft.state == "failed" or (
+            draft.state == "attention" and draft.processing_error.startswith("annotation_failed:")) else None
+        rows.append({"draft": draft, "device_count": len(devices), "ferrule_count": ferrules, "failure": failure,
                      "publishing": bool(draft.claim_token),
                      "approval_pending": draft.processing_error.startswith("wiring_approval_pending:"),
                      "validation_pending": draft.processing_error.startswith(("reference_validation:", "reference_publication_failed:")),
@@ -131,13 +151,18 @@ def device_rows(group):
 
 def group_fragment(request, group):
     rows = device_rows(group)
+    manage = group.created_by_id == request.user.pk and group.session_key == request.session.session_key
+    for row in rows:
+        row["can_retry"] = bool(manage and row["failure"] and row["failure"]["retry"])
+        row["can_replace_failed"] = bool(manage and row["draft"].state == "failed" and
+                                          row["failure"] and not row["failure"]["retry"])
     completed = sum(row["draft"].state == "submitted" for row in rows)
     signature = hashlib.sha256(json.dumps(
         [group.state, [(str(r["draft"].pk), r["draft"].state, r["draft"].revision, r["draft"].processing_error)
                        for r in rows]], default=str).encode()).hexdigest()
     return {"group": group, "rows": rows, "completed": completed, "total": len(rows),
             "signature": signature, "can_edit": group.state == ReferenceGroup.State.PREPARING,
-            "can_manage": group.created_by_id == request.user.pk and group.session_key == request.session.session_key,
+            "can_manage": manage, "can_replace_failed": any(row["can_replace_failed"] for row in rows),
             "can_resume": group.created_by_id == request.user.pk and group.session_key != request.session.session_key}
 
 
@@ -151,7 +176,8 @@ def status(request, group_id):
     context = group_fragment(request, group)
     return JsonResponse({"ok": True, "state": group.state, "signature": context["signature"],
         "completed": context["completed"], "total": context["total"],
-        "html": render_to_string("webapp/_reference_workspace.html", context, request=request)})
+        "html": render_to_string("webapp/_reference_workspace.html", context, request=request),
+        "detail_html": render_to_string("webapp/_reference_group_detail.html", context, request=request)})
 
 
 @require_GET
@@ -203,9 +229,10 @@ def device_detail(request, draft_id):
         try:
             crop = groups.image_bytes(draft)
             context["wiring_proposal"] = approval_proposal(draft.perception, crop, draft=draft)
-        except Exception:
+        except Exception as exc:
+            log.warning("Wiring proposal failed for reference device %s (%s)", draft.pk, type(exc).__name__)
             # A missing proposal must never permit approval.
-            context["wiring_error"] = "Wiring evidence is unavailable. Check the stored image and reload."
+            context["wiring_error"] = "Wiring evidence is unavailable. Check the stored image and server diagnostics."
     return JsonResponse({"ok": True, "html": render_to_string("webapp/_reference_device_detail.html",
                            context, request=request)})
 

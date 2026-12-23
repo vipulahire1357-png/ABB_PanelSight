@@ -9,7 +9,7 @@ from django.core.paginator import Paginator
 from django.db.models import Count, Exists, OuterRef, Q
 from django.urls import reverse
 from inspection_engine.v2_labels import label_assessment
-from inspection_engine.issue_policy import operator_perception_notes
+from inspection_engine.issue_policy import is_technical, operator_perception_notes
 
 from ..models import Inspection, InspectionDraft, PanelInspectionBatch
 from .comparison_policy import POLICY_ALGORITHMS, RECOMPARISON, record_policy_current
@@ -172,7 +172,8 @@ def review_data(draft):
         display_status = ("Readable" if status == "ok" and group != "Device" else
                           "Visible" if status == "ok" else status.replace("_", " ").capitalize())
         row = {"id": obs["obs_id"], "group": group, "device_group": device_group,
-               "text": (obs.get("text") if hierarchical else draft.golden_reference.registered_name) if group == "Device"
+               "text": (obs.get("text") if hierarchical else
+                        getattr(draft, "device_class", None) or draft.golden_reference.registered_name) if group == "Device"
                else obs.get("text"), "status": status, "display_status": display_status,
                "box": box if valid else None, "editable": group != "Device" and (not hierarchical or valid)}
         rows.append(row)

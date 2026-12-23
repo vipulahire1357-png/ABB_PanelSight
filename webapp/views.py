@@ -552,7 +552,12 @@ def publish_reference(draft, payload, *, user, session_key=None):
         metadata["phase4"] = phase4
     if phase5 is not None:
         metadata["phase5"] = phase5
-    metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), load_settings().secrets()))
+    if group:
+        from .services.perception import load_web_engine_settings
+        engine_settings = load_web_engine_settings()
+    else:
+        engine_settings = load_settings()
+    metadata = json.loads(redact(json.dumps(metadata, ensure_ascii=False), engine_settings.secrets()))
     claim_token = uuid.uuid4() if group else None
     claim_values = {"state": "submitting"}
     if group:
